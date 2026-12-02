@@ -17,7 +17,7 @@ MODULE DarwinKernel;
 		VAR i, zero: INTEGER;
 	BEGIN
 		ASSERT(words >= 0);
-		i := 0;
+		i := 0; zero := 0;
 		WHILE i < words DO
 			SYSTEM.PUT(address, zero);
 			INC(address, SIZE(INTEGER)); INC(i)
@@ -46,4 +46,15 @@ MODULE DarwinKernel;
 		IF count > 0 THEN kt := SYSTEM.ADR(kinds[0]); vt := SYSTEM.ADR(values[0]) END;
 		RETURN Host.NativeCall(target, resultKind, kt, vt, count, result) # 0
 	END Call;
+	(* Kernel.Signature and flattened Meta parameters. SignatureBytes is
+	   the available descriptor extent, not the length of the parameter array. *)
+	PROCEDURE CallSignature* (target, signature: SYSTEM.ADDRESS; signatureBytes: INTEGER;
+		IN values: ARRAY OF LONGINT; count: INTEGER; OUT result: LONGINT): BOOLEAN;
+		VAR vt: SYSTEM.ADDRESS;
+	BEGIN
+		IF (count < 0) OR (count > LEN(values)) THEN RETURN FALSE END;
+		vt := 0;
+		IF count > 0 THEN vt := SYSTEM.ADR(values[0]) END;
+		RETURN Host.SignatureCall(target, signature, signatureBytes, vt, count, result) # 0
+	END CallSignature;
 END DarwinKernel.

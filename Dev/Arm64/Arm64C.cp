@@ -854,7 +854,7 @@ MODULE DevArm64C;
 			formal := p.link
 		ELSIF n.left.typ.form = T.ProcTyp THEN
 			callee := Expr(n.left); formal := n.left.typ.link;
-			Indent; Put("if (!"); Temp(callee); Put(") __builtin_trap()"); EndStatement
+			Indent; Put("if (!"); Temp(callee); Put(") cp_trap(203)"); EndStatement
 		ELSE Error("unsupported call designator"); RETURN
 		END;
 
@@ -1125,7 +1125,7 @@ MODULE DevArm64C;
 		VAR value: INTEGER;
 	BEGIN
 		IF branch = NIL THEN
-			IF trap THEN Line("__builtin_trap();") ELSE Statements(otherwise, exit) END
+			IF trap THEN Line("cp_trap(129);") ELSE Statements(otherwise, exit) END
 		ELSE
 			value := Expr(branch.left);
 			Indent; Put("if ("); Temp(value); Put(") {"); out.WriteLn; INC(indentation);
@@ -1160,7 +1160,7 @@ MODULE DevArm64C;
 		END;
 		IF ~first THEN Open("else {") END;
 		IF n.right.conval.setval # {} THEN Statements(n.right.right, exit)
-		ELSE Line("__builtin_trap();")
+		ELSE Line("cp_trap(130);")
 		END;
 		IF ~first THEN End END
 	END CaseStatement;
@@ -1314,7 +1314,8 @@ MODULE DevArm64C;
 					value := ValueFor(n.left, n.obj.typ);
 					Indent; Put("return "); Narrow(n.obj.typ, value); EndStatement
 				END
-			| nTrap: Line("__builtin_trap();")
+			| nTrap:
+				Indent; Put("cp_trap("); Number(n.right.conval.intval); Put(")"); EndStatement
 			ELSE Error("unsupported statement")
 			END;
 			n := n.link
@@ -1339,6 +1340,12 @@ MODULE DevArm64C;
 		Line('_Static_assert(__CHAR_BIT__ == 8 && sizeof(short) == 2, "short integer widths");');
 		Line('_Static_assert(sizeof(int) == 4 && sizeof(long long) == 8, "integer widths");');
 		Line("#define CP_INLINE static inline __attribute__((unused))");
+		Line("#ifdef BBCP_USE_KERNEL_TRAPS");
+		Line("extern _Noreturn void bbcp_kernel_raise(int, long long);");
+		Line("#define cp_trap(code) bbcp_kernel_raise((code), 0)");
+		Line("#else");
+		Line("#define cp_trap(code) __builtin_trap()");
+		Line("#endif");
 		Line("struct cp_frame { struct cp_frame *parent; void **slots; };");
 		Line("struct cp_array { void *data; long long length; };");
 		Line("typedef void (*cp_method)(void);");
@@ -1355,10 +1362,10 @@ MODULE DevArm64C;
 		Line("    for (; type; type = type->base) {");
 		Line("        if (slot < type->count && type->methods[slot]) return type->methods[slot];");
 		Line("    }");
-		Line("    __builtin_trap();");
+		Line("    cp_trap(202);");
 		Line("}");
 		Line("CP_INLINE void cp_require_type(const struct cp_type *type, const struct cp_type *target) {");
-		Line("    if (!cp_is(type, target)) __builtin_trap();");
+		Line("    if (!cp_is(type, target)) cp_trap(132);");
 		Line("}");
 		Line("#ifdef __APPLE__");
 		Line('#define CP_C_SYMBOL "_"');
@@ -1367,22 +1374,23 @@ MODULE DevArm64C;
 		Line("#endif");
 		Line("CP_INLINE long long cp_add(long long a, long long b) {");
 		Line("    long long r;");
-		Line("    if (__builtin_add_overflow(a, b, &r)) __builtin_trap();");
+		Line("    if (__builtin_add_overflow(a, b, &r)) cp_trap(138);");
 		Line("    return r;");
 		Line("}");
 		Line("CP_INLINE long long cp_sub(long long a, long long b) {");
 		Line("    long long r;");
-		Line("    if (__builtin_sub_overflow(a, b, &r)) __builtin_trap();");
+		Line("    if (__builtin_sub_overflow(a, b, &r)) cp_trap(138);");
 		Line("    return r;");
 		Line("}");
 		Line("CP_INLINE long long cp_mul(long long a, long long b) {");
 		Line("    long long r;");
-		Line("    if (__builtin_mul_overflow(a, b, &r)) __builtin_trap();");
+		Line("    if (__builtin_mul_overflow(a, b, &r)) cp_trap(138);");
 		Line("    return r;");
 		Line("}");
 		Line("CP_INLINE long long cp_abs(long long a) { return a < 0 ? cp_sub(0, a) : a; }");
 		Line("CP_INLINE void cp_check_divisor(long long a, long long b) {");
-		Line("    if (!b || (a == -__LONG_LONG_MAX__ - 1 && b == -1)) __builtin_trap();");
+		Line("    if (!b) cp_trap(139);");
+		Line("    if (a == -__LONG_LONG_MAX__ - 1 && b == -1) cp_trap(138);");
 		Line("}");
 		Line("CP_INLINE long long cp_div(long long a, long long b) {");
 		Line("    cp_check_divisor(a, b);");
@@ -1396,11 +1404,11 @@ MODULE DevArm64C;
 		Line("}");
 		Line("CP_INLINE long long cp_narrow(long long a, int bits) {");
 		Line("    long long bound = 1ll << (bits - 1);");
-		Line("    if (a < -bound || a >= bound) __builtin_trap();");
+		Line("    if (a < -bound || a >= bound) cp_trap(134);");
 		Line("    return a;");
 		Line("}");
 		Line("CP_INLINE unsigned cp_char(long long n, unsigned max) {");
-		Line("    if (n < 0 || (unsigned long long)n > max) __builtin_trap();");
+		Line("    if (n < 0 || (unsigned long long)n > max) cp_trap(134);");
 		Line("    return (unsigned)n;");
 		Line("}");
 		Line("CP_INLINE float cp_real32(unsigned bits) {");
@@ -1412,7 +1420,7 @@ MODULE DevArm64C;
 		Line("    return repr.value;");
 		Line("}");
 		Line("CP_INLINE long long cp_floor(double x) {");
-		Line("    if (!(x >= -0x1p63 && x < 0x1p63)) __builtin_trap();");
+		Line("    if (!(x >= -0x1p63 && x < 0x1p63)) cp_trap(134);");
 		Line("    long long n = (long long)x;");
 		Line("    return n - ((double)n > x);");
 		Line("}");
@@ -1420,13 +1428,13 @@ MODULE DevArm64C;
 		Line("#ifdef BBCP_USE_BOEHM_GC");
 		Line("extern void *GC_malloc(__SIZE_TYPE__);");
 		Line("#endif");
-		Line("CP_INLINE void *cp_nonnull(void *p) { if (!p) __builtin_trap(); return p; }");
+		Line("CP_INLINE void *cp_nonnull(void *p) { if (!p) cp_trap(203); return p; }");
 		Line("CP_INLINE long long cp_index(long long i, long long length) {");
-		Line("    if (i < 0 || i >= length) __builtin_trap();");
+		Line("    if (i < 0 || i >= length) cp_trap(135);");
 		Line("    return i;");
 		Line("}");
 		Line("CP_INLINE void *cp_allocate(long long n, __SIZE_TYPE__ size) {");
-		Line("    if (n <= 0 || (__SIZE_TYPE__)n > (__SIZE_TYPE__)-1 / size) __builtin_trap();");
+		Line("    if (n <= 0 || !size || (__SIZE_TYPE__)n > (__SIZE_TYPE__)-1 / size) cp_trap(134);");
 		Line("    __SIZE_TYPE__ count = (__SIZE_TYPE__)n;");
 		Line("#ifdef BBCP_USE_BOEHM_GC");
 		Line("    return cp_nonnull(GC_malloc(count * size));");
@@ -1435,7 +1443,7 @@ MODULE DevArm64C;
 		Line("#endif");
 		Line("}");
 		Line("CP_INLINE void *cp_new_record(__SIZE_TYPE__ size, const struct cp_type *type) {");
-		Line("    if (size > (__SIZE_TYPE__)-1 - sizeof(union cp_header)) __builtin_trap();");
+		Line("    if (size > (__SIZE_TYPE__)-1 - sizeof(union cp_header)) cp_trap(134);");
 		Line("    union cp_header *p = cp_allocate(1, sizeof(*p) + size);");
 		Line("    p->type = type;");
 		Line("    *type->live = 1;");
@@ -1446,7 +1454,7 @@ MODULE DevArm64C;
 		Line("    if (shift < 0) return cp_div(n, 1ll << -shift);");
 		Line("    if (!n) return 0;");
 		Line("    if (shift == 63 && n == -1) return -__LONG_LONG_MAX__ - 1;");
-		Line("    if (shift >= 63) __builtin_trap();");
+		Line("    if (shift >= 63) cp_trap(138);");
 		Line("    return cp_mul(n, 1ll << shift);");
 		Line("}");
 		Line("CP_INLINE void cp_copy_string(void *dst, long long capacity, int dw,");
@@ -1458,15 +1466,15 @@ MODULE DevArm64C;
 		Line("        else ((unsigned short *)dst)[i] = ch;");
 		Line("        if (!ch) return;");
 		Line("    }");
-		Line("    __builtin_trap();");
+		Line("    cp_trap(202);");
 		Line("}");
 		Line("CP_INLINE unsigned cp_bit(long long bit) {");
-		Line("    if (bit < 0 || bit >= 32) __builtin_trap();");
+		Line("    if (bit < 0 || bit >= 32) cp_trap(134);");
 		Line("    return 1u << bit;");
 		Line("}");
 		Line("CP_INLINE unsigned cp_range(long long low, long long high) {");
 		Line("    unsigned l = cp_bit(low), h = cp_bit(high);");
-		Line("    if (low > high) __builtin_trap();");
+		Line("    if (low > high) cp_trap(134);");
 		Line("    return (h | (h - 1)) & ~(l - 1);");
 		Line("}");
 		Line("CP_INLINE long long cp_set_int(unsigned bits) {");
@@ -1516,7 +1524,7 @@ MODULE DevArm64C;
 			IF p.mnolev > 0 THEN Put("cp_parent") ELSE Put("0") END;
 			Put(", cp_locals}"); EndStatement;
 			Statements(info.node.right, 0);
-			IF p.typ.form # T.NoTyp THEN Line("__builtin_trap();") END;
+			IF p.typ.form # T.NoTyp THEN Line("cp_trap(131);") END;
 			End; info := info.next
 		END;
 		current := NIL

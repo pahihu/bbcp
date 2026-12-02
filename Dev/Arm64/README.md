@@ -205,14 +205,66 @@ Kernel call bridge. Copy the generated C with `SAVE_GENERATED`, then pass
 that directory to the same script on Darwin to use the SDK's libffi.
 
 
+## Original Kernel integration seed
+
+`Darwin/Mod/port-kernel-source.py` takes the plain-text 64-bit Kernel source
+exported from `System/Mod64/Kernel.odc` with POSIX variants selected, and
+writes a separate CP source. It substitutes `Next`, `MarkLocals`, `Call`,
+`InitFpu` and `Try`, and routes software trap information to the existing
+`HandleTrap`. It does not modify the original ODC. It retains
+`MarkGlobals`, `Mark`, `CheckCandidates`, `Sweep`, and the original
+finalizer and cluster algorithms. The generated port seed is not yet
+compilable by the ARM64 backend.
+
+The root scanner visits the current thread's nonvolatile ARM64 registers
+and overlapping stack words (four-byte steps, matching the existing
+collector). The existing candidate buffer, sorting, interior-pointer rules
+and mark routine remain the responsibility of Kernel. Scan failure traps
+before sweep. Do not use this for a multithreaded heap or to scan an
+alternate signal stack.
+
+`Kernel.Signature` uses the packed layout actually emitted by
+`DevCPE.OutSignature` (64-bit result type, 32-bit count, 12 bytes per
+parameter). The bridge handles scalar value/reference parameters, pointer
+and procedure descriptors, the C backend's indirect record value and
+address/tag record reference convention, and one-dimensional open array
+references with an address/length pair. The descriptor pointers must
+refer to valid resident metadata. The supplied size bounds the packed
+signature itself, not the referenced metadata. This is not an OCF
+validator. Unsupported modes/types or a mismatched parameter count
+are rejected before the call. In particular, fixed arrays, ANYREC,
+variadics, and BYTE (encoded as type zero, also used for no result)
+need additional backend metadata; do not use this bridge for them.
+The bridge is for the C backend ABI, not the legacy amd64 stack ABI.
+
+Build one shared runtime with `make kernel-shared`; link participating
+modules against it and set `CPPFLAGS=-DBBCP_USE_KERNEL_TRAPS` and
+`CFLAGS="-O2 -Wall -Wextra -fno-omit-frame-pointer"`. Do not link a
+private runtime object into each module when enabling traps. Generated
+HALT/ASSERT and runtime guards then pass their trap numbers to the
+native bridge. A protected Try invokes its reporting callback on the
+live stack, restores the outer thread-local trap context, and unwinds
+only the protected activation. Unprotected software traps abort.
+Hardware signal faults are not recovered, and this does not supply a
+hardware trap unwinder.
+
+`Check/DarwinArm64/run-runtime` tests the bridge through generated CP
+modules and through a C fixture with a record reference, open array,
+root held in a nonvolatile register, and nested Try contexts.
+
 ## Work remaining
 
-The Darwin Kernel primitives still need integration with the full
-`System/Mod64/Kernel.odc` runtime. It needs a Darwin trap and stack unwinder,
-reflective signature conversion, the original heap and finalizer integration
-and a Darwin platform hook. The scalar call bridge covers neither aggregate
-nor variadic native signatures. The floating-point environment uses the
-platform default. It leaves out the x87 control-word and trap behavior.
+The full Kernel cannot yet be translated: the backend's private
+`cp_header` and `cp_type` are not the original Kernel block and type
+descriptors. Do not connect `cp_allocate` to the old collector until
+the allocation/header layout, pointer maps, module globals, finalizers
+and unload lifetimes agree. A real Darwin Platform implementation
+(virtual memory, bootstrap/module metadata, stack/frame discovery,
+hardware trap handling and thread policy) is also still needed. The
+floating-point environment uses the platform default rather than x87
+control-word behavior. The source integration seed retains remaining
+compiler-specific routines including COM and bootstrap code; it is not
+a full system build.
 
 A self-hosting rebuild also needs broader array and string semantics and the
 remaining platform services. Full rich-text layout and interactive embedded

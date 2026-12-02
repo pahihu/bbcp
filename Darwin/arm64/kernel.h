@@ -12,4 +12,35 @@ int bbcp_kernel_fpu(void);
 int bbcp_kernel_stack(long long *low, long long *high);
 int bbcp_kernel_call(long long target, int result_kind, long long kinds,
                      long long values, int count, long long *result);
+
+/* Kernel.Signature as serialized by DevCPE.OutSignature (64-bit OCF):
+ * 8-byte result descriptor, 4-byte count, then count packed (id, descriptor)
+ * pairs of 4 and 8 bytes. Non-immediate descriptors must be valid resident
+ * Kernel.Type objects; this entry point is not an untrusted OCF parser.
+ * Values follow Kernel.Call's flattened address/tag and address/length ABI.
+ */
+int bbcp_kernel_call_signature(long long target, long long signature,
+                              int signature_bytes, long long values,
+                              int count, long long *result);
+
+/* Visit conservative roots without allocating or changing the existing heap.
+ * The visitor must not collect recursively or retain addresses into this frame.
+ * Stack bounds are those of the calling thread; only that thread is scanned.
+ * Returns zero if the stack cannot be scanned safely (caller must not sweep).
+ */
+typedef void (*BbRootVisitor)(long long candidate);
+int bbcp_kernel_scan_roots(BbRootVisitor visit);
+
+/* Software traps are delivered on the still-live CP activation stack.
+ * Only a protected call may recover. Hardware faults remain fatal until
+ * the platform has a safe alternate-stack / machine-context implementation. */
+typedef void (*BbTryHandler)(long long, long long, long long);
+typedef void (*BbTrapHandler)(void);
+int bbcp_kernel_try(BbTryHandler body, long long a, long long b, long long c,
+                    BbTrapHandler handler);
+int bbcp_kernel_try_address(long long body, long long a, long long b, long long c,
+                            long long handler);
+int bbcp_kernel_trap_info(long long *pc, long long *sp, long long *fp,
+                          int *error, long long *value, int *recursive);
+_Noreturn void bbcp_kernel_raise(int error, long long value);
 #endif

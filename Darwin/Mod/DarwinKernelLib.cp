@@ -1,10 +1,27 @@
 MODULE DarwinKernelLib ["bbcp-kernel"];
 	IMPORT SYSTEM;
 
+	TYPE
+		RootVisitor* = PROCEDURE [ccall] (candidate: LONGINT);
+		TryHandler* = PROCEDURE [ccall] (a, b, c: SYSTEM.ADDRESS);
+		TrapHandler* = PROCEDURE [ccall];
+
 	PROCEDURE [ccall] InitFpu* ["bbcp_kernel_fpu"] (): INTEGER;
 	PROCEDURE [ccall] StackBounds* ["bbcp_kernel_stack"]
 		(VAR low, high: SYSTEM.ADDRESS): INTEGER;
 	PROCEDURE [ccall] NativeCall* ["bbcp_kernel_call"]
 		(target: SYSTEM.ADDRESS; resultKind: INTEGER; kinds, values: SYSTEM.ADDRESS;
 			count: INTEGER; VAR result: LONGINT): INTEGER;
+	PROCEDURE [ccall] SignatureCall* ["bbcp_kernel_call_signature"]
+		(target, signature: SYSTEM.ADDRESS; signatureBytes: INTEGER;
+			values: SYSTEM.ADDRESS; count: INTEGER; VAR result: LONGINT): INTEGER;
+	PROCEDURE [ccall] ScanRoots* ["bbcp_kernel_scan_roots"] (visit: RootVisitor): INTEGER;
+	PROCEDURE [ccall] Try* ["bbcp_kernel_try"]
+		(body: TryHandler; a, b, c: SYSTEM.ADDRESS; handler: TrapHandler): INTEGER;
+	PROCEDURE [ccall] TryAddress* ["bbcp_kernel_try_address"]
+		(body, a, b, c, handler: SYSTEM.ADDRESS): INTEGER;
+	PROCEDURE [ccall] TrapInfo* ["bbcp_kernel_trap_info"]
+		(VAR pc, sp, fp: SYSTEM.ADDRESS; VAR error: INTEGER;
+			VAR value: SYSTEM.ADDRESS; VAR recursive: INTEGER): INTEGER;
+	PROCEDURE [ccall] Raise* ["bbcp_kernel_raise"] (error: INTEGER; value: SYSTEM.ADDRESS);
 END DarwinKernelLib.

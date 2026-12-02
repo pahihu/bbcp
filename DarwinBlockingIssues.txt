@@ -1,18 +1,25 @@
-~~~
++++
 The backend still needs compound types, pointers, floating-point values, and
 native calls before it can translate the compiler and most of the system.
+
+???
 Self-hosting also requires the Darwin runtime services, including the
 architecture-specific Kernel and garbage collector. The native module ABI
-currently serves this backend's scalar modules. The BBCP OCF loader, reflective
-module metadata, and the full BlackBox editor and document GUI still need a
-Darwin port.
+currently serves this backend's scalar modules.
+The full Kernel port, needs the integration of the new primitives with
+the existing garbage collector, trap handling, and reflective
+Kernel.Signature format.
+
+~~~
+The BBCP OCF loader, reflective module metadata, and the full BlackBox
+editor and document GUI still need a Darwin port.
 
 ~~~
 The full BlackBox desktop, rich-text rendering, interactive embedded views,
 and the ARM64 system rebuild are still pending.
 
-
-~~~
-The remaining blockers include cross-module records and variables, dynamic 
-type guards and dispatch, and ARM64 replacements for inline x86 code in Math 
++++
+The remaining blockers include cross-module records and variables, dynamic
+type guards and dispatch, and ARM64 replacements for inline x86 code in Math
 and Kernel.
+
