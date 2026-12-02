@@ -285,14 +285,14 @@ static int LoadDll (char* name)
     return 1;
 }
 
-/* trampolines: ripBased disp32 не дотягивается из арены (<4 ГБ) до libc (~140 ТБ).
-   Создаём в арене стаб mov rax,imm64; jmp rax и отдаём его адрес — он в ±2 ГБ. */
+/* A rel32 call reaches the stub in the arena. The indirect jump preserves
+   the incoming argument registers, including AL for variadic SysV calls. */
 static intptr_t StubFor (intptr_t target)
 {
-    char* p = AllocMem(16);
-    p[0] = 0x48; p[1] = 0xB8;              /* mov rax, imm64 */
-    memcpy(p + 2, &target, 8);
-    p[10] = 0xFF; p[11] = 0xE0;            /* jmp rax */
+    unsigned char* p = AllocMem(16);
+    static const unsigned char jump[] = {0xFF, 0x25, 0, 0, 0, 0};
+    memcpy(p, jump, sizeof jump);           /* jmp [rip+0] */
+    memcpy(p + sizeof jump, &target, sizeof target);
     return (intptr_t)p;
 }
 

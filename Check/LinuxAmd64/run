@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+build=$(realpath -- "${1:-$tests/../../build/linux-amd64}")
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+cp "$tests"/*.cp .
+
+if ! "$build/run-BlackBoxInterp" > check.log 2>&1 <<'DATA'
+ConsCompiler.Compile('', 'AbiMath.cp')
+ConsCompiler.Compile('', 'AbiLibc.cp')
+ConsCompiler.Compile('', 'AbiMissing.cp')
+ConsCompiler.Compile('', 'AbiCheck.cp')
+AbiCheck.Run
+DATA
+then
+	cat check.log >&2
+	exit 1
+fi
+cat check.log
+grep -qx 'Linux amd64 ABI checks passed' check.log

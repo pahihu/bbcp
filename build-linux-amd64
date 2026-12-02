@@ -1,0 +1,105 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -gt 1 ] || [ "$(uname -s):$(uname -m)" != Linux:x86_64 ]; then
+	printf 'Usage on Linux x86_64: %s [output-directory]\n' "$0" >&2
+	exit 1
+fi
+
+repo=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+output=$(realpath -m -- "${1:-$repo/build/linux-amd64}")
+if [ -e "$output" ]; then
+	printf 'Output directory already exists: %s\n' "$output" >&2
+	exit 1
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+cd "$work"
+subsystems='Lin System Std Cons Text Fig Form Dev Comm Obx Xhtml Sql Paket'
+
+# A flat source tree gives both compiler generations the same Mod64 overrides.
+# Each generation gets a fresh Code and Sym tree.
+for sub in $subsystems; do
+	mkdir -p "$sub/Mod"
+	cp -pR "$repo/$sub/Mod/." "$sub/Mod/"
+	if [ -d "$repo/$sub/Mod64" ]; then
+		cp -pR "$repo/$sub/Mod64/." "$sub/Mod/"
+	fi
+	for category in Rsrc Docu; do
+		if [ -d "$repo/$sub/$category" ]; then
+			cp -pR "$repo/$sub/$category" "$sub/"
+		fi
+	done
+done
+mkdir stage1 stage2
+
+seed() {
+	# A runner (for example qemu-i386 with its sysroot) receives the seed path.
+	export BB_STANDART_DIR="$work" BB_STANDARD_DIR="$work" BB_USE_DIR="$work"
+	export BB_PACKED_NAME=dev0Linux BB_PACKED_FIRST=
+	if [ -n "${BBCP_I386_RUNNER:-}" ]; then
+		"$BBCP_I386_RUNNER" "$work/dev0Linux"
+	else
+		"$work/dev0Linux"
+	fi
+}
+
+commands() {
+	stage=$1
+	printf "DevLibrarian.EnableDevLib('%s','Mod')\n" "$stage"
+	printf 'DevCompiler64.InitLogMarks\n'
+	printf 'DevCompiler64.CompileSubs @Lin %s\n' "$subsystems"
+	printf "DevLinker1.LinkElfExe64 '%s/blackboxInterpLinux' := Kernel+ Utf LinKernel Files LinEnv LinFiles StdLoader LinIntLoader\n" "$stage"
+	if [ "$stage" = stage2 ]; then
+		printf "DevLinker1.LinkElfExe64 '%s/blackboxLinux' := Kernel+ Utf LinKernel Files LinEnv LinFiles LinGui StdLoader LinLoader\n" "$stage"
+	fi
+}
+
+check_log() {
+	cat "$1"
+	# ConsInterp can exit successfully after a failed compile or link command.
+	if grep -Eq '(^failed$|^command error:|error(s)? detected|TRAP REPORT)' "$1"; then
+		return 1
+	fi
+}
+
+cp -p "$repo/dev0Linux" .
+printf 'Building the first amd64 compiler with the i686 seed\n'
+commands stage1 > stage1.in
+if ! seed < stage1.in > stage1.log 2>&1 || ! check_log stage1.log ||
+	[ ! -x stage1/blackboxInterpLinux ]; then
+	tail -n 35 stage1.log >&2
+	printf 'The i686 seed did not produce the first amd64 interpreter.\n' >&2
+	exit 1
+fi
+
+printf 'Rebuilding with the native amd64 compiler\n'
+commands stage2 > stage2.in
+if ! env BB_STANDARD_DIR="$work/stage1" BB_USE_DIR="$work" \
+	stage1/blackboxInterpLinux < stage2.in > stage2.log 2>&1 ||
+	! check_log stage2.log || [ ! -x stage2/blackboxInterpLinux ] || [ ! -x stage2/blackboxLinux ]; then
+	tail -n 35 stage2.log >&2
+	printf 'The native compiler did not produce both amd64 executables.\n' >&2
+	exit 1
+fi
+
+for sub in $subsystems; do
+	cp -pR "$sub/." "stage2/$sub/"
+done
+cp -pR "$repo/Docu" stage2/
+cp -p "$repo/version.txt" "$repo/run-BlackBox" "$repo/run-BlackBoxInterp" stage2/
+
+printf "StdLog.String('amd64 bootstrap ok')\n" > check.in
+if ! (cd stage2 && ./run-BlackBoxInterp) < check.in > check.log 2>&1 ||
+	[ "$(cat check.log)" != "amd64 bootstrap ok" ]; then
+	cat check.log >&2
+	printf 'The rebuilt interpreter failed to load and run a command.\n' >&2
+	exit 1
+fi
+
+mkdir -p -- "$(dirname -- "$output")"
+mkdir -- "$output"
+cp -pR stage2/. "$output/"
+printf 'Linux amd64 build written to %s\n' "$output"

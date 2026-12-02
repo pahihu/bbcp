@@ -10,6 +10,7 @@ BlackBoxMDI.exe
 BlackBoxInterp.exe
 blackboxLinux
 blackboxInterpLinux
+/build/linux-amd64/
 blackboxFreeBSD
 blackboxInterpFreeBSD
 blackboxOpenBSD

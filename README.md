@@ -96,6 +96,28 @@ Replace `<jail path>` with the path to your jail root (for example, `/usr/jails/
 
 	./build-linux
 
+#### Bootstrap native GNU/Linux amd64
+
+On x86-64 Linux with glibc, run:
+
+	./build-linux-amd64
+	cd build/linux-amd64
+	./run-BlackBoxInterp
+
+The first build uses the checked-in i686 `dev0Linux` seed and requires an i386
+glibc runtime. The generated amd64 interpreter then rebuilds the compiler and
+links the native interpreter and GUI. The output uses separate module and symbol
+directories. Pass an unused output path to `build-linux-amd64` to change it.
+
+On systems that cannot execute i686 binaries directly, set
+`BBCP_I386_RUNNER` to the absolute path of a wrapper that runs its executable
+argument under `qemu-i386` with an i386 glibc sysroot. If the seed cannot enumerate
+source files on your filesystem, set `TMPDIR` to a writable, executable tmpfs.
+
+Run `./run-BlackBox` from the output directory to start the GUI. It requires
+amd64 GTK 2 libraries and an X display. From the repository root,
+`./Check/LinuxAmd64/run` exercises the native compiler and dynamic loader.
+
 #### Build OpenBSD version
 
 	./build-openbsd
