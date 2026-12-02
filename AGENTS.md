@@ -1,0 +1,72 @@
+# BBCP agent working instructions
+
+## Scope and architecture
+
+- This repository is BlackBox Component Pascal (BBCP). Work on the `64bit`
+  branch for the native AMD64 and Apple Silicon ports unless the user requests
+  another branch. Do not revert or overwrite unrelated user changes.
+- Prefer Component Pascal for the compiler, Kernel and platform-independent
+  code. Limit assembly and C to instruction generation, target-specific OS/ABI
+  interfaces and bootstrap/test support where necessary.
+- The original 64-bit `Kernel.Type`, `Kernel.Module`, `Kernel.Signature` and
+  heap-block representations are the canonical target ABI. Apple ARM64
+  machine calling conventions are a separate concern. Do not design a second
+  object model for the permanent ARM64 compiler.
+- `Dev/Arm64/Arm64C.cp` is a temporary cross-compilation/bootstrap backend
+  and executable semantic reference, not the permanent ARM64 backend.
+  The permanent backend should generate AArch64 instructions directly using
+  the existing Component Pascal frontend, symbols, metadata conventions and
+  object-file infrastructure. Do not introduce a mandatory C compiler into
+  the finished self-hosting system.
+- Use the existing 64-bit Kernel mark/sweep collector and finalizer scheme
+  as the target. Do not replace it with another collector, disable runtime
+  checks, or weaken assertions to get a test to pass.
+
+## Canonical 64-bit ABI invariants
+
+Consult `System/Mod64/Kernel.odc` and `Dev/Mod/CPE.odc` (not just existing
+temporary C structs) when changing metadata. For the currently selected
+64-bit layout:
+- A record's descriptor address is stored at object address minus 8 bytes.
+  Low tag bits 0 and 1 are used by GC for marking and array discrimination.
+- Descriptor prefix: size at 0, module at 8, id at 16, base array at 24,
+  fields at 152, pointer offsets at 160. Size and offsets are 32-bit;
+  addresses and method slots are 64-bit.
+- Method slot n is at descriptor address - 8*(n+1). Slot zero is reserved
+  for FINALIZE; inherited slots keep their numbering. A terminator marker
+  of all ones precedes the method table.
+- Base descriptors are indexed by extension level, including the type
+  itself. Preserve hidden pointer offsets imported through symbol files,
+  nested fixed arrays, the negative pointer-map terminator, and the
+  separate interface-pointer list terminator.
+- Original NewBlock rounds (size + 23) DIV 16 * 16 with a 32-byte minimum.
+  NewArr returns the address of its last/actual/first header, followed by
+  32-bit dimension lengths and contiguous data; distinguish that heap
+  representation from temporary open-array call argument views.
+- Never hand a bootstrap calloc/Boehm object to the original collector
+  merely because its byte layout matches: cluster ownership, global roots,
+  finalization and module lifetime must also be registered. Keep module
+  descriptors/methods resident while live objects or finalizers refer to them.
+- Bump executable/module ABI versions when metadata or callable procedure
+  layouts change; reject incompatible images instead of binding them.
+
+## Testing and delivery
+
+- Preserve the original ODC files and their variants. A source conversion
+  script or text export must be clearly distinguished from an ODC that has
+  been compiled.
+- Build the existing native amd64 compiler with `./build-linux-amd64`;
+  the second generation must rebuild using the newly generated compiler.
+- Exercise `Check/DarwinArm64/run`, `run-modules`, `run-backend` and
+  `run-runtime` where tools are available. Include positive and negative
+  cases for pointers, arrays, method dispatch, private fields, descriptor
+  bytes, range/type/bounds checks and module unload. Use real ARM64 execution
+  (QEMU is useful for instruction/ABI checks) and compile Mach-O where
+  possible. Do not claim native Darwin execution from Linux/QEMU results.
+- For direct code generation, verify emitted instruction encodings, branch
+  range/relocations, stack alignment, integer and floating-point ABI,
+  register preservation, and GC roots across calls. Run both static and
+  dynamic module tests before attempting self-hosting.
+- End a porting stage with a reproducible patch or commit and test status.
+  Do not push changes to a remote unless asked. Document outstanding
+  blockers and unsupported cases explicitly.

@@ -304,6 +304,76 @@ method-table marker and inheritance, private pointer maps, Module.ptrs,
 the record header, one-dimensional integer arrays and fixed pointer
 arrays. It runs with the existing runtime suite.
 
+## Direct ARM64 machine-code foundation
+
+`Dev/Arm64/CPLarm64.cp` (DevCPLarm64) and
+`Dev/Arm64/CPCarm64.cp` (DevCPCarm64) are the first two direct
+machine-code modules, written in Component Pascal. They compile with the
+existing native amd64 compiler. They emit 32-bit AArch64 instruction
+words directly, without an assembler or C code generation.
+
+DevCPLarm64 provides typed constant/register/memory operands and checked
+bit-field encoding of integer operations,
+immediate/variable shifts, signed and unsigned loads, unscaled and paired
+memory operations, PC-relative addresses and literals, branches, scalar
+FP operations and conversions, BRK and SVC. Signed branch and memory
+displacements are checked before encoding, rather than truncated.
+
+DevCPCarm64 provides:
+- bounded instruction buffers, labels, local branch fixups and explicit
+  external CALL26/JUMP26/PAGE21/LOW12 relocation records;
+- materialization of full-width integer constants, typed integer/FP
+  operand loads and stores, checked integer narrowing and arithmetic,
+  and signed floor DIV/MOD;
+- separate volatile and nonvolatile integer/FP register pools, with x18,
+  frame/link registers and argument registers excluded from allocation;
+- 16-byte-aligned stack frames, x29/x30 linkage, preservation of used
+  x19..x28 and d8..d15, explicit pointer spill/reload slots;
+- scalar arguments in separate x0..x7 and v0..v7 banks, Darwin packed
+  stack arguments and generic AAPCS64 eight-byte stack slots;
+- explicit nil/bounds/type guards and original Kernel.Type-based method
+  dispatch (tag at object-8, ancestor table at +24, method n at -8*(n+1)).
+
+The relocation records are an intermediate representation, not yet
+written into OCF or applied by a Darwin linker. Register allocation is a
+bounded pool, not a complete liveness analysis or automatic spilling
+allocator. Callers must plan argument moves without clobbering a live
+source, reserve outgoing stack space, spill live managed pointers at
+safepoints, and preserve them across calls. Aggregate/HFA/variadic ABI,
+checked floating-point to integer conversion, stack-overflow probes,
+hardware trap recovery and automatic GC root handling remain future
+work. The modules are not yet connected to DevCPV or DevCPE, so they do
+not replace Arm64C.cp as the system compiler yet.
+
+### Test the direct machine-code modules
+
+On Linux with an amd64 BBCP interpreter, LLVM/Clang, LLD, llvm-objcopy and
+AArch64 QEMU user-mode available:
+
+```sh
+BBCP_AMD64_INTERP=/path/to/run-BlackBoxInterp \
+    CLANG=clang LLVM_OBJCOPY=llvm-objcopy QEMU_AARCH64=qemu-aarch64 \
+    ./Check/DarwinArm64/run-machine
+```
+
+The test compiles the CP modules using the native amd64 interpreter,
+compares the instruction words against independent assembler mnemonics,
+then executes the raw CP-generated instruction bytes under AArch64
+QEMU (the assembler only carries the raw bytes and supplies a test
+entry point). It verifies local calls, backward/forward branches,
+callee-preserved GPR and FP state, SP restoration, unaligned memory
+access, explicit GC spills, floor DIV/MOD, checked arithmetic, canonical
+record/method lookup, Darwin scalar stack argument packing, and trap
+codes. Encoder errors and unresolved local labels must trap as
+precondition failures. The same raw instructions are also carried in
+an arm64 Mach-O object; that is not native macOS execution.
+
+The maintainer publishes an optional prebuilt amd64 Linux seed at
+https://github.com/pahihu/bbcp/releases/download/201202/bbcp-linux-amd64-2.0-a1.tgz .
+Use the compatible interpreter from that release as
+`BBCP_AMD64_INTERP` to avoid rebuilding the i686 seed in every session.
+A source rebuild is still required when verifying compiler self-hosting.
+
 ## Replacing the C backend
 
 Implement a direct AArch64 backend in Component Pascal while retaining
@@ -315,11 +385,11 @@ self-hosting succeeds:
    data-layout implementation with AMD64 rather than marking ARM code as
    AMD64. Separate target architecture from pointer width in DevCPM,
    DevCPT and DevCPE.
-2. **DevCPLarm64**: define operand representations, integer/FP register
+2. **DevCPLarm64** (initial encoder implemented): define operand representations, integer/FP register
    classes, addressing modes and immediate encodings. Add a testable
    encoder for loads/stores, ALU operations, branches, FP instructions,
    calls, prologues and epilogues.
-3. **DevCPCarm64**: implement register allocation, stack frames and
+3. **DevCPCarm64** (initial primitives implemented): implement register allocation, stack frames and
    spills, integer overflow and floor DIV/MOD, FP operations and
    conversions, procedure calls, type guards, method dispatch, and
    allocation calls. Keep SP 16-byte aligned, respect reserved x18

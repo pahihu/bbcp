@@ -1,0 +1,26 @@
+#!/bin/sh
+# Compile the *Component Pascal* instruction generator with the native amd64
+# interpreter, compare output to an assembler and execute raw words on QEMU.
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+runner=${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInterp}
+runner=$(realpath "$runner")
+[ -x "$runner" ] || { echo "Set BBCP_AMD64_INTERP to the native interpreter." >&2; exit 1; }
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+cp "$repo/Dev/Arm64/CPLarm64.cp" "$repo/Dev/Arm64/CPCarm64.cp" "$tests/Arm64Machine.cp" "$work/"
+cd "$work"
+printf "%s\n" "ConsCompiler.Compile('', 'CPLarm64.cp')" "ConsCompiler.Compile('', 'CPCarm64.cp')" \
+    "ConsCompiler.Compile('', 'Arm64Machine.cp')" "CheckArm64Machine.Run" |
+    "$runner" > machine.log 2>&1
+if ! grep -Fxq 'ARM64 MACHINE OK' machine.log || ! grep -Fxq 'METADATA OK' machine.log ||
+    grep -Eq 'TRAP REPORT|error\(s\) detected|^failed$|^command error:' machine.log; then
+    cat machine.log >&2; exit 1
+fi
+for command in BadBranch BadOffset BadFixup; do
+    printf 'CheckArm64Machine.%s\n' "$command" | "$runner" > "$command.log" 2>&1 || :
+    grep -q '20 (precondition violated)' "$command.log" || { cat "$command.log" >&2; exit 1; }
+done
+python3 "$tests/check-machine.py" "$tests/arm64-encodings.s" machine.log
