@@ -41,14 +41,16 @@ fi
 printf 'Keep this file\n' > "$work/unmodified.c"
 cat > "$work/Unsupported.cp" <<'CP'
 MODULE Unsupported;
-	VAR data: ARRAY 2 OF INTEGER;
+	PROCEDURE Work (IN data: ARRAY OF ARRAY OF INTEGER);
+	BEGIN
+	END Work;
 	PROCEDURE Main* (): INTEGER;
-	BEGIN RETURN data[0]
+	BEGIN RETURN 0
 	END Main;
 END Unsupported.
 CP
 if "$emit" "$work/Unsupported.cp" "$work/unmodified.c" > "$work/error.log" 2>&1 ||
-	! grep -q 'only scalar variable and parameter types are supported' "$work/error.log" ||
+	! grep -q 'only one-dimensional tagged open arrays are supported' "$work/error.log" ||
 	[ "$(cat "$work/unmodified.c")" != "Keep this file" ]; then
 	cat "$work/error.log" >&2
 	exit 1

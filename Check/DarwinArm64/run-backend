@@ -1,0 +1,37 @@
+#!/bin/sh
+set -eu
+
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+
+case $# in
+	0)
+		"$repo/Dev/Arm64/emit-modules" "$work/modules" "$tests/HostMath.cp" "$tests/HostSort.cp" \
+			"$repo/System/Mod/Utf.odc" "$tests/Backend.cp"
+		;;
+	1)
+		mkdir "$work/modules"
+		cp "$1/"*.c "$work/modules/"
+		;;
+	*)
+		printf 'Usage: %s [generated-source-directory]\n' "$0" >&2
+		exit 1
+		;;
+esac
+
+if [ -n "${SAVE_GENERATED:-}" ]; then
+	mkdir "$SAVE_GENERATED"
+	cp "$work/modules/"*.c "$SAVE_GENERATED/"
+fi
+
+make -C "$repo/Darwin/arm64" CC="${CC:-cc}" BUILD="$work/bin" \
+	MODULES="$work/modules" LDLIBS="${LDLIBS:--lm}" all ocf
+status=0
+"$work/bin/bbcp-run" "$work/modules" Backend Main || status=$?
+if [ "$status" -ne 37 ]; then
+	printf 'ARM64 backend fixture returned %d instead of 37\n' "$status" >&2
+	exit 1
+fi
+printf 'Compound, pointer, floating-point, native call, callback and System Utf checks passed\n'

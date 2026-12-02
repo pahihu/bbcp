@@ -113,20 +113,40 @@ A program is a standalone module with an exported
 `PROCEDURE Main* (): INTEGER`. Its module body runs before `Main`, and its
 `CLOSE` body runs after `Main` returns.
 
-The backend accepts signed integer and Boolean variables, direct procedures
-including recursion, scalar value and variable parameters, assignment,
-usual integer arithmetic including floor `DIV` and `MOD`, comparisons,
-short-circuit Boolean expressions, conditionals, `WHILE`, `REPEAT`,
-`LOOP` with `EXIT`, `RETURN`, and `ASSERT`. Integer overflow and invalid
-division trap. Unsupported constructs are reported before the generated C
-is published.
+The backend emits C for signed integers, characters, Booleans, sets, IEEE
+binary32 `SHORTREAL`, and binary64 `REAL`. It supports arithmetic and
+comparisons, floor `DIV` and `MOD`, `ENTIER`, `CASE`, loops, `ASSERT`,
+and nested procedures that reference locals in their enclosing scopes.
+
+Fixed arrays and records use C aggregates. Records support fields and
+static inheritance with the frontend's default layout. Clang checks the
+generated sizes and field offsets. The backend supports one-dimensional
+open arrays passed by reference, character string literals and copies,
+pointer allocation and dereference, and noncapturing procedure values.
+Array bounds and pointer dereferences are checked. `NEW` uses zero-initialized
+allocations. By default these allocations live for the process lifetime.
+Where Boehm GC is available, pass `CPPFLAGS=-DBBCP_USE_BOEHM_GC` and include
+`-lgc` in `LDLIBS` to use its conservative collector.
 
 Native modules can import and export scalar procedures, including scalar
-reference parameters. The compiler uses temporary portable symbol files to
-check calls and calculate fingerprints. The CLI and GTK launcher expose
-parameterless exported procedures with either no result or an `INTEGER`
-result. The loader consumes the native image descriptor in
-`Darwin/arm64/module.h`.
+reference parameters and one-dimensional open arrays of scalars. The
+temporary portable symbol files supply type information and fingerprints.
+Rebuild callers and suppliers together for procedures that take or return
+`BOOLEAN`. Earlier images used a C `int` for `BOOLEAN`. The loader checks a
+different fingerprint for these signatures to avoid crossing the two layouts.
+
+A library interface module declared with `MODULE Name ["library"]` can
+provide fixed-signature `[ccall]` declarations. The backend emits C
+declarations for the imported symbols, including aliases and callback
+types. Clang handles the target C ABI. Specify the native libraries in
+`LDLIBS` when building the modules. The library interface supplies symbol
+metadata and does not become an OCF dependency. See
+`Check/DarwinArm64/HostMath.cp` and `Check/DarwinArm64/HostSort.cp` for
+native calls and a callback.
+
+The CLI and GTK launcher expose parameterless exported procedures with no
+result or an `INTEGER` result. The loader consumes the native image descriptor
+in `Darwin/arm64/module.h`.
 
 ## Cross checks
 
@@ -147,14 +167,19 @@ in BlackBox, edits it with the Darwin codec, and reopens it in BlackBox. It
 also verifies an edit to a checked-in styled document and rejects a truncated
 file. This check uses the amd64 interpreter and GLib development headers.
 
+`./Check/DarwinArm64/run-backend` exercises the additional language features,
+native calls to `sqrt` and `frexp`, a `qsort` callback, and the unmodified
+`System/Mod/Utf.odc` across a module boundary. Set `SAVE_GENERATED` on Linux
+and pass that directory as an argument to run the same check on Darwin.
+
 ## Work remaining
 
-The backend still needs compound types, pointers, floating-point values, and
-native calls before it can translate the compiler and most of the system.
-Self-hosting also requires the Darwin runtime services, including the
-architecture-specific Kernel and garbage collector. The native module ABI
-currently serves this backend's scalar modules. The original reflective
-module metadata, full rich-text layout, in-place embedded views, and the
-BlackBox desktop still need a Darwin port.
+A self-hosting rebuild still needs exported records and module variables,
+dynamic type guards and dispatch, broader array and string semantics, and
+the Darwin runtime services. The existing `Math`, `SMath`, and Kernel
+sources include x86 inline code that needs portable or ARM64 implementations.
+The native OCF ABI currently serves a subset of Component Pascal modules.
+The original reflective metadata, complete BlackBox heap semantics, full
+rich-text layout, and interactive embedded views still need to be ported.
 
 [Apple arm64 calling conventions](https://developer.apple.com/documentation/xcode/writing-arm64-code-for-apple-platforms)

@@ -47,4 +47,4 @@ $(BUILD)/bbcp-gtk2: $(LOADER) gtk2.c editor.c editor.h odc.c odc.h $(LOADER_HEAD
 
 %.$(SUFFIX): %.c module.h
 	$(CC) $(ARCH_FLAGS) $(CPPFLAGS) $(CFLAGS) -std=c11 -I. -fPIC -fvisibility=hidden \
-	    $(SHARED_FLAGS) "$<" $(LDFLAGS) -o "$@"
+	    $(SHARED_FLAGS) "$<" $(LDFLAGS) $(LDLIBS) -o "$@"
