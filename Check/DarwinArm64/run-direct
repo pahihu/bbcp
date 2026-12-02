@@ -1,0 +1,37 @@
+#!/bin/sh
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+"$repo/Dev/Arm64/emit-direct" "$tests/DirectSmoke.cp" "$work/code.bin"
+cd "$work"
+cat > start.S <<'ASM'
+.text
+.global _start
+_start:
+    bl generated
+    mov x8,#93
+    svc #0
+.p2align 2
+generated:
+    .incbin "code.bin"
+ASM
+"${CLANG:-clang}" --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static start.S -o direct
+ulimit -c 0
+status=0
+"${QEMU_AARCH64:-qemu-aarch64}" ./direct || status=$?
+[ "$status" -eq 37 ] || { echo "direct compiler returned $status" >&2; exit 1; }
+cat > Unsupported.cp <<'CP'
+MODULE Unsupported;
+VAR global: INTEGER;
+PROCEDURE Main* (): INTEGER;
+BEGIN RETURN global END Main;
+END Unsupported.
+CP
+printf 'untouched' > reject.bin
+if "$repo/Dev/Arm64/emit-direct" Unsupported.cp reject.bin > reject.log 2>&1 ||
+    [ "$(cat reject.bin)" != untouched ] || ! grep -q 'unsupported global declaration' reject.log; then
+    cat reject.log >&2; exit 1
+fi
+echo "Direct syntax-tree lowering passed (status 37, rejected unsupported globals)"

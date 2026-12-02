@@ -1,0 +1,29 @@
+#!/bin/sh
+# Compile a supported standalone CP module to raw little-endian ARM64 words.
+set -eu
+[ "$#" -eq 2 ] || { echo "Usage: $0 source.cp|source.odc output.bin" >&2; exit 1; }
+module=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$module/../.." && pwd)
+runner=$(realpath "${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInterp}")
+[ -x "$runner" ] || { echo "Set BBCP_AMD64_INTERP to the native amd64 interpreter." >&2; exit 1; }
+case "$1" in *.cp) input=Input.cp;; *.odc) input=Input.odc;; *) exit 1;; esac
+if [ "$1" -ef "$2" ] || [ -d "$2" ]; then echo "Use distinct output file" >&2; exit 1; fi
+output=$(realpath -m "$2")
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+cp "$1" "$work/$input"
+cp "$module/CPLarm64.cp" "$module/CPCarm64.cp" "$module/CPVarm64.cp" "$work/"
+cd "$work"
+printf "%s\n" "ConsCompiler.Compile('', 'CPLarm64.cp')" "ConsCompiler.Compile('', 'CPCarm64.cp')" \
+    "ConsCompiler.Compile('', 'CPVarm64.cp')" "DevCPVarm64.Compile('$input')" > commands
+if ! "$runner" < commands > compile.log 2>&1 || ! grep -Fxq 'arm64 direct translation complete' compile.log ||
+    [ ! -s Output.words ] || grep -Eq 'TRAP REPORT|error\(s\) detected|^failed$|^command error:' compile.log; then
+    cat compile.log >&2; exit 1
+fi
+python3 - "$output" <<'PY'
+import pathlib,struct,sys
+words=list(map(int,pathlib.Path("Output.words").read_text().split()))
+assert words and all(-(1<<31)<=w<(1<<31) for w in words)
+pathlib.Path(sys.argv[1]).write_bytes(struct.pack("<"+"I"*len(words),*(w&0xffffffff for w in words)))
+PY

@@ -36,12 +36,26 @@ MODULE DevCPCarm64;
 			gprs, fprs: SET;
 			valid: BOOLEAN
 		END;
+		Value = RECORD
+			used, defined, floating, root: BOOLEAN;
+			bytes, reg, pins: INTEGER
+		END;
+		Allocator* = POINTER TO RECORD
+			code: Code; frame: Frame;
+			values: POINTER TO ARRAY OF Value;
+			base: INTEGER;
+			finished: BOOLEAN
+		END;
 		ArgState* = RECORD
 			gpr, fpr, stack: INTEGER;
-			darwin: BOOLEAN
+			darwin, unnamed: BOOLEAN
 		END;
 		ArgLocation* = RECORD
 			kind*, reg*, offset*, bytes*: INTEGER
+		END;
+		AggregateLocation* = RECORD
+			location*: ArgLocation;
+			bytes*, hfaCount*, hfaBytes*: INTEGER; indirect*: BOOLEAN
 		END;
 
 	PROCEDURE New* (capacity, maxLabels, maxFixups, maxRelocs: INTEGER): Code;
@@ -464,8 +478,176 @@ MODULE DevCPCarm64;
 		Emit(c, L.LoadStore(reload, FALSE, 8, reg, L.sp, offset))
 	END SpillRoot;
 
+	PROCEDURE Home (a: Allocator; id: INTEGER): INTEGER;
+	BEGIN RETURN a.base + 8 * id
+	END Home;
+
+	PROCEDURE CheckValue (a: Allocator; id: INTEGER);
+	BEGIN ASSERT((a # NIL) & ~a.finished & (id >= 0) & (id < LEN(a.values)) & a.values[id].used, 20)
+	END CheckValue;
+
+	PROCEDURE BeginAllocator* (c: Code; localBytes, maxValues: INTEGER; OUT a: Allocator);
+	(* All virtual values have a reusable eight-byte home, addressed relative
+	   to FP (stable even while reserving outgoing argument space). *)
+		VAR i, locals: INTEGER;
+	BEGIN
+		ASSERT((localBytes >= 0) & (localBytes <= 32768) &
+			(maxValues > 0) & (maxValues <= (32768 - Round(localBytes, 8)) DIV 8), 20);
+		NEW(a); NEW(a.values, maxValues); a.code := c;
+		locals := Round(localBytes, 8);
+		BeginFrame(c, locals + maxValues * 8, {}, {}, a.frame);
+		a.base := -a.frame.size + locals;
+		FOR i := 0 TO maxValues - 1 DO
+			a.values[i].reg := -1;
+			Memory(c, FALSE, FALSE, 8, L.zr, L.fp, Home(a, i), L.x16)
+		END
+	END BeginAllocator;
+
+	PROCEDURE LocalOffset* (a: Allocator; offset: INTEGER): INTEGER;
+	BEGIN ASSERT((offset >= 0) & (offset < a.base + a.frame.size), 20);
+		RETURN offset - a.frame.size
+	END LocalOffset;
+
+	PROCEDURE NewValue* (a: Allocator; bytes: INTEGER; floating, root: BOOLEAN): INTEGER;
+		VAR i: INTEGER;
+	BEGIN
+		ASSERT(~a.finished & ((bytes = 1) OR (bytes = 2) OR (bytes = 4) OR (bytes = 8)), 20);
+		ASSERT(~floating OR (bytes >= 4), 20); ASSERT(~root OR (~floating & (bytes = 8)), 20);
+		i := 0;
+		WHILE (i < LEN(a.values)) & a.values[i].used DO INC(i) END;
+		ASSERT(i < LEN(a.values), 20);
+		a.values[i].used := TRUE; a.values[i].defined := FALSE;
+		a.values[i].floating := floating; a.values[i].root := root;
+		a.values[i].bytes := bytes; a.values[i].reg := -1; a.values[i].pins := 0;
+		RETURN i
+	END NewValue;
+
+	PROCEDURE Spill (a: Allocator; id: INTEGER);
+		VAR v: Value;
+	BEGIN
+		v := a.values[id]; ASSERT(v.used & (v.pins = 0), 20);
+		IF v.reg >= 0 THEN
+			ASSERT(v.defined, 20);
+			IF v.floating THEN Memory(a.code, FALSE, TRUE, v.bytes, v.reg, L.fp, Home(a, id), L.x16)
+			ELSE Memory(a.code, FALSE, FALSE, 8, v.reg, L.fp, Home(a, id), L.x16)
+			END;
+			a.values[id].reg := -1
+		END
+	END Spill;
+
+	PROCEDURE Ensure (a: Allocator; id: INTEGER; read: BOOLEAN): INTEGER;
+		VAR pool: SET; i, r, victim: INTEGER; floating: BOOLEAN;
+	BEGIN
+		CheckValue(a, id); ASSERT(~read OR a.values[id].defined, 20);
+		IF a.values[id].reg >= 0 THEN RETURN a.values[id].reg END;
+		floating := a.values[id].floating;
+		IF floating THEN pool := volatileFprs ELSE pool := volatileGprs END;
+		victim := -1;
+		FOR i := 0 TO LEN(a.values) - 1 DO
+			IF a.values[i].used & (a.values[i].floating = floating) & (a.values[i].reg >= 0) THEN
+				EXCL(pool, a.values[i].reg);
+				IF (victim < 0) & (a.values[i].pins = 0) THEN victim := i END
+			END
+		END;
+		IF pool = {} THEN
+			ASSERT(victim >= 0, 20); r := a.values[victim].reg; Spill(a, victim)
+		ELSE
+			r := 0; WHILE ~(r IN pool) DO INC(r) END
+		END;
+		a.values[id].reg := r;
+		IF read THEN
+			IF floating THEN Memory(a.code, TRUE, TRUE, a.values[id].bytes, r, L.fp, Home(a, id), L.x16)
+			ELSE Memory(a.code, TRUE, FALSE, 8, r, L.fp, Home(a, id), L.x16)
+			END
+		END;
+		RETURN r
+	END Ensure;
+
+	PROCEDURE ReadValue* (a: Allocator; id: INTEGER): INTEGER;
+		VAR r: INTEGER;
+	BEGIN r := Ensure(a, id, TRUE); INC(a.values[id].pins); RETURN r
+	END ReadValue;
+
+	PROCEDURE WriteValue* (a: Allocator; id: INTEGER): INTEGER;
+		VAR r: INTEGER;
+	BEGIN
+		CheckValue(a, id); ASSERT(a.values[id].pins = 0, 20);
+		r := Ensure(a, id, FALSE); a.values[id].defined := TRUE;
+		INC(a.values[id].pins); RETURN r
+	END WriteValue;
+
+	PROCEDURE Unpin* (a: Allocator; id: INTEGER);
+	BEGIN CheckValue(a, id); ASSERT(a.values[id].pins > 0, 20); DEC(a.values[id].pins)
+	END Unpin;
+
+	PROCEDURE FreeValue* (a: Allocator; id: INTEGER);
+	BEGIN
+		CheckValue(a, id); ASSERT(a.values[id].pins = 0, 20);
+		IF a.values[id].root THEN Memory(a.code, FALSE, FALSE, 8, L.zr, L.fp, Home(a, id), L.x16) END;
+		a.values[id].used := FALSE; a.values[id].reg := -1
+	END FreeValue;
+
+	PROCEDURE FlushValues* (a: Allocator);
+	(* Call before a safepoint/call or a control-flow edge. All defined live
+	   values (including managed roots) are in conservative stack homes. *)
+		VAR i: INTEGER;
+	BEGIN
+		FOR i := 0 TO LEN(a.values) - 1 DO
+			IF a.values[i].used THEN ASSERT(a.values[i].defined, 20); Spill(a, i) END
+		END
+	END FlushValues;
+
+	PROCEDURE ValueHome* (a: Allocator; id: INTEGER): INTEGER;
+	BEGIN CheckValue(a, id); ASSERT(a.values[id].defined & (a.values[id].reg < 0), 20); RETURN Home(a, id)
+	END ValueHome;
+
+	PROCEDURE RootHome* (a: Allocator; id: INTEGER): INTEGER;
+	BEGIN CheckValue(a, id); ASSERT(a.values[id].root & a.values[id].defined, 20); RETURN Home(a, id)
+	END RootHome;
+
+	PROCEDURE FinishAllocator* (a: Allocator);
+		VAR i: INTEGER;
+	BEGIN
+		ASSERT(~a.finished, 20);
+		FOR i := 0 TO LEN(a.values) - 1 DO ASSERT(~a.values[i].used, 20) END;
+		EndFrame(a.code, a.frame); a.finished := TRUE
+	END FinishAllocator;
+
+	PROCEDURE CheckedFloatToInt* (c: Code; fpWidth, intWidth, rd, source, rounded, bound, scratch: INTEGER; floor: BOOLEAN);
+		VAR high, low: LONGINT;
+	BEGIN
+		ASSERT((fpWidth = 32) OR (fpWidth = 64), 20); ASSERT((intWidth = 32) OR (intWidth = 64), 20);
+		ASSERT((rounded # bound) & (source # bound), 20); Gpr(rd); Gpr(scratch);
+		IF fpWidth = 32 THEN
+			IF intWidth = 32 THEN high := 4F000000L; low := 0CF000000L
+			ELSE high := 5F000000L; low := 0DF000000L END
+		ELSE
+			IF intWidth = 32 THEN high := 41E0000000000000L; low := 0C1E0000000000000L
+			ELSE high := 43E0000000000000L; low := 0C3E0000000000000L END
+		END;
+		Emit(c, L.FloatRound(fpWidth, floor, rounded, source));
+		LoadConstant(c, fpWidth, scratch, low); Emit(c, L.FloatBits(TRUE, fpWidth, bound, scratch));
+		Emit(c, L.FloatCompare(fpWidth, rounded, bound)); TrapUnless(c, L.ge, 134);
+		LoadConstant(c, fpWidth, scratch, high); Emit(c, L.FloatBits(TRUE, fpWidth, bound, scratch));
+		Emit(c, L.FloatCompare(fpWidth, rounded, bound)); TrapUnless(c, L.mi, 134);
+		Emit(c, L.FloatConvert(FALSE, intWidth, fpWidth, rd, rounded))
+	END CheckedFloatToInt;
+
+	PROCEDURE CheckedFloatResize* (c: Code; rd, source, bound, scratch: INTEGER);
+	(* Double -> single; reject NaN and values outside finite binary32. *)
+	BEGIN
+		ASSERT(source # bound, 20);
+		LoadConstant(c,64,scratch,0C7EFFFFFE0000000L);
+		Emit(c,L.FloatBits(TRUE,64,bound,scratch));
+		Emit(c,L.FloatCompare(64,source,bound)); TrapUnless(c,L.ge,134);
+		LoadConstant(c,64,scratch,47EFFFFFE0000000L);
+		Emit(c,L.FloatBits(TRUE,64,bound,scratch));
+		Emit(c,L.FloatCompare(64,source,bound)); TrapUnless(c,L.ls,134);
+		Emit(c,L.FloatResize(FALSE,rd,source))
+	END CheckedFloatResize;
+
 	PROCEDURE InitArgs* (OUT a: ArgState; darwin: BOOLEAN);
-	BEGIN a.gpr := 0; a.fpr := 0; a.stack := 0; a.darwin := darwin
+	BEGIN a.gpr := 0; a.fpr := 0; a.stack := 0; a.darwin := darwin; a.unnamed := FALSE
 	END InitArgs;
 
 	PROCEDURE PlaceScalar* (VAR a: ArgState; floating: BOOLEAN; bytes: INTEGER; OUT loc: ArgLocation);
@@ -474,14 +656,200 @@ MODULE DevCPCarm64;
 		ASSERT((bytes = 1) OR (bytes = 2) OR (bytes = 4) OR (bytes = 8), 20);
 		ASSERT(~floating OR (bytes = 4) OR (bytes = 8), 20);
 		loc.bytes := bytes; loc.offset := -1; loc.reg := -1;
-		IF floating & (a.fpr < 8) THEN loc.kind := argFpr; loc.reg := a.fpr; INC(a.fpr)
-		ELSIF ~floating & (a.gpr < 8) THEN loc.kind := argGpr; loc.reg := a.gpr; INC(a.gpr)
+		ASSERT(~a.unnamed OR ((~floating & (bytes >= 4)) OR (floating & (bytes = 8))), 20);
+		IF floating & (a.fpr < 8) & ~(a.darwin & a.unnamed) THEN loc.kind := argFpr; loc.reg := a.fpr; INC(a.fpr)
+		ELSIF ~floating & (a.gpr < 8) & ~(a.darwin & a.unnamed) THEN loc.kind := argGpr; loc.reg := a.gpr; INC(a.gpr)
 		ELSE
-			IF a.darwin THEN align := bytes; slot := bytes ELSE align := 8; slot := 8 END;
+			IF a.darwin & ~a.unnamed THEN align := bytes; slot := bytes ELSE align := 8; slot := 8 END;
 			loc.kind := argStack; loc.offset := Round(a.stack, align);
 			ASSERT(loc.offset <= MAX(INTEGER) - slot, 20); a.stack := loc.offset + slot
 		END
 	END PlaceScalar;
+
+	PROCEDURE BeginVariadic* (VAR a: ArgState);
+	(* Named arguments are already placed. C default promotions are required
+	   for unnamed arguments (float->double, smaller integers->int). *)
+	BEGIN
+		ASSERT(~a.unnamed, 20); a.unnamed := TRUE;
+		IF a.darwin THEN a.stack := Round(a.stack, 8); a.gpr := 8; a.fpr := 8 END
+	END BeginVariadic;
+
+	PROCEDURE PlaceAggregate* (VAR a: ArgState; bytes, align, hfaCount, hfaBytes: INTEGER; OUT agg: AggregateLocation);
+		VAR regs, slot, stackAlign: INTEGER;
+	BEGIN
+		ASSERT((bytes > 0) & ((align = 1) OR (align = 2) OR (align = 4) OR (align = 8) OR (align = 16)), 20);
+		ASSERT((hfaCount = 0) OR ((hfaCount >= 1) & (hfaCount <= 4) &
+			((hfaBytes = 4) OR (hfaBytes = 8)) & (bytes = hfaCount * hfaBytes)), 20);
+		agg.bytes := bytes; agg.hfaCount := hfaCount; agg.hfaBytes := hfaBytes;
+		agg.indirect := (hfaCount = 0) & (bytes > 16);
+		IF agg.indirect THEN PlaceScalar(a, FALSE, 8, agg.location); RETURN END;
+		agg.location.bytes := bytes; agg.location.reg := -1; agg.location.offset := -1;
+		IF hfaCount > 0 THEN
+			IF a.fpr + hfaCount <= 8 THEN
+				agg.location.kind := argFpr; agg.location.reg := a.fpr; INC(a.fpr, hfaCount); RETURN
+			END;
+			a.fpr := 8
+		ELSE
+			regs := (bytes + 7) DIV 8;
+			IF ~a.darwin & (align = 16) THEN a.gpr := Round(a.gpr, 2) END;
+			IF a.gpr + regs <= 8 THEN
+				agg.location.kind := argGpr; agg.location.reg := a.gpr; INC(a.gpr, regs); RETURN
+			END;
+			a.gpr := 8
+		END;
+		IF a.darwin & ~a.unnamed & (hfaCount > 0) THEN stackAlign := align; slot := bytes
+		ELSE stackAlign := MAX(8, align); slot := Round(bytes, 8)
+		END;
+		agg.location.kind := argStack; agg.location.offset := Round(a.stack, stackAlign);
+		ASSERT(agg.location.offset <= MAX(INTEGER) - slot, 20); a.stack := agg.location.offset + slot
+	END PlaceAggregate;
+
+	PROCEDURE AggregateResult* (bytes, hfaCount, hfaBytes: INTEGER; OUT agg: AggregateLocation);
+		VAR a: ArgState;
+	BEGIN
+		InitArgs(a, TRUE); PlaceAggregate(a, bytes, 8, hfaCount, hfaBytes, agg);
+		IF agg.indirect THEN agg.location.kind := argGpr; agg.location.reg := 8 END
+	END AggregateResult;
+
+	PROCEDURE CopyAggregate* (c: Code; source, destination, bytes, tmp: INTEGER);
+	(* Nonoverlapping source and destination. x16 is reserved address scratch.
+	   Exact byte count, including an odd-size final chunk, no overread. *)
+		VAR i, n: INTEGER;
+	BEGIN
+		Gpr(source); Gpr(destination); Gpr(tmp);
+		ASSERT((bytes >= 0) & (source # destination) & (tmp # source) &
+			(tmp # destination) & (tmp # 16) & (source # 16) & (destination # 16), 20);
+		i := 0;
+		WHILE i < bytes DO
+			n := 8; WHILE n > bytes - i DO n := n DIV 2 END;
+			Memory(c, TRUE, FALSE, n, tmp, source, i, 16);
+			Memory(c, FALSE, FALSE, n, tmp, destination, i, 16); INC(i, n)
+		END
+	END CopyAggregate;
+
+	PROCEDURE ^ PassScalar* (c: Code; IN loc: ArgLocation; floating, signed: BOOLEAN; source, scratch: INTEGER);
+
+	PROCEDURE PassAggregate* (c: Code; IN agg: AggregateLocation; source, copy, tmp: INTEGER);
+	(* Caller chooses a nonoverlapping, correctly aligned copy for large
+	   aggregates and reserves the classified outgoing stack area. *)
+		VAR i, n, r, shift, chunk: INTEGER;
+	BEGIN
+		Gpr(source); Gpr(tmp); ASSERT((source >= 9) & (tmp >= 9) &
+			(source # tmp) & (source # 16) & (tmp # 16), 20);
+		IF agg.indirect THEN
+			CopyAggregate(c, source, copy, agg.bytes, tmp);
+			PassScalar(c, agg.location, FALSE, FALSE, copy, 16)
+		ELSIF agg.location.kind = argFpr THEN
+			FOR i := 0 TO agg.hfaCount - 1 DO
+				Memory(c, TRUE, TRUE, agg.hfaBytes, agg.location.reg + i, source, i * agg.hfaBytes, 16)
+			END
+		ELSIF agg.location.kind = argStack THEN
+			i := 0;
+			WHILE i < agg.bytes DO
+				n := 8; WHILE n > agg.bytes - i DO n := n DIV 2 END;
+				Memory(c, TRUE, FALSE, n, tmp, source, i, 16);
+				Memory(c, FALSE, FALSE, n, tmp, L.sp, agg.location.offset + i, 16); INC(i, n)
+			END
+		ELSE
+			i := 0; r := agg.location.reg;
+			WHILE i < agg.bytes DO
+				n := MIN(8, agg.bytes - i);
+				IF n = 8 THEN Memory(c, TRUE, FALSE, 8, r, source, i, 16); INC(i, 8)
+				ELSE
+					LoadConstant(c, 64, r, 0); shift := 0;
+					WHILE n > 0 DO
+						chunk := 4; WHILE chunk > n DO chunk := chunk DIV 2 END;
+						Memory(c, TRUE, FALSE, chunk, tmp, source, i, 16);
+						Emit(c, L.LogicalReg(64, L.orr, FALSE, r, r, tmp, L.lsl, shift));
+						INC(i, chunk); DEC(n, chunk); INC(shift, chunk * 8)
+					END
+				END;
+				INC(r)
+			END
+		END
+	END PassAggregate;
+
+	PROCEDURE PrepareAggregateResult* (c: Code; IN agg: AggregateLocation; buffer: INTEGER);
+	BEGIN
+		ASSERT(agg.indirect & (agg.location.reg = 8),20);
+		Move(c,64,8,buffer)
+	END PrepareAggregateResult;
+
+	PROCEDURE ReceiveAggregate* (c: Code; IN agg: AggregateLocation; destination,tmp: INTEGER);
+	(* Store direct result registers into the caller's result object. An
+	   indirect result has already been written through x8. *)
+		VAR i,n,r,chunk: INTEGER;
+	BEGIN
+		Gpr(destination); Gpr(tmp);
+		ASSERT((destination >= 9) & (tmp >= 9) & (destination # tmp) &
+			(destination # 16) & (tmp # 16),20);
+		IF agg.indirect THEN RETURN END;
+		IF agg.location.kind = argFpr THEN
+			FOR i := 0 TO agg.hfaCount-1 DO
+				Memory(c,FALSE,TRUE,agg.hfaBytes,agg.location.reg+i,destination,i*agg.hfaBytes,16)
+			END
+		ELSE
+			ASSERT(agg.location.kind=argGpr,20); i := 0; r := agg.location.reg;
+			WHILE i < agg.bytes DO
+				n := MIN(8,agg.bytes-i);
+				IF n=8 THEN Memory(c,FALSE,FALSE,8,r,destination,i,16); INC(i,8)
+				ELSE
+					Move(c,64,tmp,r);
+					WHILE n>0 DO
+						chunk:=4; WHILE chunk>n DO chunk:=chunk DIV 2 END;
+						Memory(c,FALSE,FALSE,chunk,tmp,destination,i,16);
+						INC(i,chunk); DEC(n,chunk);
+						IF n>0 THEN Emit(c,L.ShiftImm(64,L.lsr,tmp,tmp,chunk*8)) END
+					END
+				END;
+				INC(r)
+			END
+		END
+	END ReceiveAggregate;
+
+	PROCEDURE ReturnAggregate* (c: Code; IN agg: AggregateLocation; source,savedBuffer,tmp: INTEGER);
+	(* Callee saves the incoming x8 buffer before any nested call. *)
+	BEGIN
+		IF agg.indirect THEN CopyAggregate(c,source,savedBuffer,agg.bytes,tmp)
+		ELSE PassAggregate(c,agg,source,savedBuffer,tmp)
+		END
+	END ReturnAggregate;
+
+	PROCEDURE DarwinVaStart* (c: Code; IN named: ArgState; cursor,scratch: INTEGER);
+	BEGIN
+		Gpr(cursor); Gpr(scratch); ASSERT(named.darwin & ~named.unnamed & (cursor # scratch),20);
+		LoadConstant(c,64,scratch,LONG(Round(named.stack,8))+16);
+		Emit(c,L.AddExtended(FALSE,FALSE,cursor,L.fp,scratch))
+	END DarwinVaStart;
+
+	PROCEDURE DarwinVaScalar* (c: Code; cursor, destination, bytes: INTEGER; floating: BOOLEAN);
+	BEGIN
+		Gpr(cursor); ASSERT((bytes=4) OR (bytes=8),20); ASSERT(~floating OR (bytes=8),20);
+		ASSERT(floating OR (cursor # destination),20);
+		Emit(c,L.LoadStore(TRUE,floating,bytes,destination,cursor,0));
+		Emit(c,L.AddSubImm(64,FALSE,FALSE,cursor,cursor,8,0))
+	END DarwinVaScalar;
+
+	PROCEDURE DarwinVaAggregate* (c: Code; cursor,destination,bytes,align,hfaCount,scratch: INTEGER);
+	(* Return an address of the argument, valid until the caller's frame
+	   is unwound. An indirect argument is represented by a pointer. *)
+		VAR slot, shift: INTEGER; indirect: BOOLEAN;
+	BEGIN
+		Gpr(cursor); Gpr(destination); Gpr(scratch);
+		ASSERT((cursor # destination) & (cursor # scratch) & (destination # scratch) &
+			(hfaCount>=0) & (hfaCount<=4) & (bytes>0) & ((align=1) OR (align=2) OR (align=4) OR (align=8) OR (align=16)),20);
+		indirect := (hfaCount=0) & (bytes>16);
+		IF indirect THEN slot:=8; shift:=3 ELSE slot:=Round(bytes,8);
+			IF align=16 THEN shift:=4 ELSE shift:=3 END
+		END;
+		Emit(c,L.AddSubImm(64,FALSE,FALSE,cursor,cursor,ASH(1,shift)-1,0));
+		Emit(c,L.ShiftImm(64,L.lsr,cursor,cursor,shift));
+		Emit(c,L.ShiftImm(64,L.lsl,cursor,cursor,shift));
+		IF indirect THEN Emit(c,L.LoadStore(TRUE,FALSE,8,destination,cursor,0))
+		ELSE Move(c,64,destination,cursor)
+		END;
+		LoadConstant(c,64,scratch,slot); Emit(c,L.AddSubReg(64,FALSE,FALSE,cursor,cursor,scratch,L.lsl,0))
+	END DarwinVaAggregate;
 
 	PROCEDURE StackArgBytes* (IN a: ArgState): INTEGER;
 	BEGIN RETURN Round(a.stack, 16)

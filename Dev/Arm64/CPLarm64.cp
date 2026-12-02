@@ -366,6 +366,14 @@ MODULE DevCPLarm64;
 		RETURN Bits(1E260000L + Width(width) + FloatWidth(width) + Flag(toFloat, 10000L) + rn * 32 + rd)
 	END FloatBits;
 
+	PROCEDURE FloatRound* (width: INTEGER; floor: BOOLEAN; rd, rn: INTEGER): Word;
+		VAR base: LONGINT;
+	BEGIN
+		Reg(rd); Reg(rn);
+		IF floor THEN base := 1E254000L ELSE base := 1E25C000L END;
+		RETURN Bits(base + FloatWidth(width) + rn * 32 + rd)
+	END FloatRound;
+
 	PROCEDURE FloatResize* (toDouble: BOOLEAN; rd, rn: INTEGER): Word;
 		VAR base: LONGINT;
 	BEGIN

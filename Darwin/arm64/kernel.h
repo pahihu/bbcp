@@ -32,12 +32,18 @@ typedef void (*BbRootVisitor)(long long candidate);
 int bbcp_kernel_scan_roots(BbRootVisitor visit);
 
 /* Software traps are delivered on the still-live CP activation stack.
- * Only a protected call may recover. Hardware faults remain fatal until
- * the platform has a safe alternate-stack / machine-context implementation. */
+ * Only a protected call may recover. Native hardware faults use the
+ * explicitly bounded generated-code entry point below. */
 typedef void (*BbTryHandler)(long long, long long, long long);
 typedef void (*BbTrapHandler)(void);
 int bbcp_kernel_try(BbTryHandler body, long long a, long long b, long long c,
                     BbTrapHandler handler);
+/* 1=success, 0=trapped, -1=unsupported/setup failure.
+ * [low,high) must be mapped readable executable generated ARM64 code.
+ * Hardware reporting occurs after unwinding; raw context is diagnostic only. */
+int bbcp_kernel_try_native(BbTryHandler body, long long a, long long b, long long c,
+                           BbTrapHandler handler, long long low, long long high);
+int bbcp_kernel_native_context(long long *pc, long long *sp, long long *fp);
 int bbcp_kernel_try_address(long long body, long long a, long long b, long long c,
                             long long handler);
 int bbcp_kernel_trap_info(long long *pc, long long *sp, long long *fp,

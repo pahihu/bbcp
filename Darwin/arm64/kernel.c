@@ -1,5 +1,7 @@
 #if defined(__linux__)
 #define _GNU_SOURCE
+#elif defined(__APPLE__)
+#define _DARWIN_C_SOURCE
 #endif
 #include "kernel.h"
 
@@ -312,10 +314,14 @@ int bbcp_kernel_scan_roots(BbRootVisitor visit)
 /* Keep this state in one shared runtime image, never in each module. */
 #include <setjmp.h>
 #include <stdlib.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <ucontext.h>
 
 typedef struct TrapScope {
-    jmp_buf env;
+    sigjmp_buf env;
     struct TrapScope *outer;
+    uintptr_t code_low, code_high;
 } TrapScope;
 
 typedef struct {
@@ -323,26 +329,221 @@ typedef struct {
     int error, recursive;
 } TrapInfo;
 
-static _Thread_local TrapScope *active_scope;
+static _Thread_local _Atomic(TrapScope *) active_scope;
 static _Thread_local TrapInfo active_trap;
 static _Thread_local BbTrapHandler active_handler;
+
+/* Hardware recovery is opt-in for a bounded, mapped generated-code range.
+ * Only the thread's innermost native scope can recover. Never execute
+ * Kernel callbacks or allocate memory from a signal handler. */
+static _Thread_local volatile sig_atomic_t native_pending, native_error;
+static _Thread_local _Atomic uintptr_t native_pc, native_sp, native_fp, native_value;
+static _Thread_local TrapInfo native_context;
+#if defined(__aarch64__) || defined(__arm64__)
+static const int fault_signals[] = {SIGTRAP, SIGSEGV, SIGBUS, SIGILL, SIGFPE};
+static struct sigaction prior_actions[sizeof fault_signals / sizeof fault_signals[0]];
+static pthread_mutex_t native_lock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned native_users;
+
+static void forward_fault(int sig, siginfo_t *info, void *context)
+{
+    for (size_t i = 0; i < sizeof fault_signals / sizeof fault_signals[0]; ++i) {
+        if (fault_signals[i] != sig) continue;
+        const struct sigaction *old = &prior_actions[i];
+        if (old->sa_handler == SIG_IGN) return;
+        if (old->sa_handler == SIG_DFL) {
+            if (sigaction(sig, old, NULL) != 0) _Exit(128 + sig);
+            raise(sig);
+            return;
+        }
+        if (old->sa_flags & SA_SIGINFO) old->sa_sigaction(sig, info, context);
+        else old->sa_handler(sig);
+        return;
+    }
+    _Exit(128 + sig);
+}
+
+static void native_fault(int sig, siginfo_t *info, void *raw_context)
+{
+    TrapScope *scope = atomic_load_explicit(&active_scope, memory_order_relaxed);
+    ucontext_t *uc = raw_context;
+    uintptr_t pc, sp, fp;
+#ifdef __APPLE__
+#if defined(__arm64e__)
+    pc = (uintptr_t)__darwin_arm_thread_state64_get_pc(uc->uc_mcontext->__ss);
+    sp = (uintptr_t)__darwin_arm_thread_state64_get_sp(uc->uc_mcontext->__ss);
+    fp = (uintptr_t)__darwin_arm_thread_state64_get_fp(uc->uc_mcontext->__ss);
+#else
+    pc = uc->uc_mcontext->__ss.__pc;
+    sp = uc->uc_mcontext->__ss.__sp;
+    fp = uc->uc_mcontext->__ss.__fp;
+#endif
+#else
+    pc = uc->uc_mcontext.pc;
+    sp = uc->uc_mcontext.sp;
+    fp = uc->uc_mcontext.regs[29];
+#endif
+    if (!scope || !scope->code_low || !info || info->si_code <= 0 ||
+        pc < scope->code_low || pc >= scope->code_high || native_pending) {
+        forward_fault(sig, info, raw_context);
+        return;
+    }
+    int number = sig == SIGSEGV || sig == SIGBUS ? 203 :
+                 sig == SIGFPE ? 139 : 202;
+    if (sig == SIGTRAP && scope->code_high - pc >= 4 && !(pc & 3)) {
+        /* The opt-in range is required to be readable executable code. */
+        uint32_t instruction = *(const volatile uint32_t *)pc;
+        if ((instruction & UINT32_C(0xffe0001f)) == UINT32_C(0xd4200000))
+            number = (instruction >> 5) & 0xffff;
+    }
+    atomic_store_explicit(&native_pc, pc, memory_order_relaxed);
+    atomic_store_explicit(&native_sp, sp, memory_order_relaxed);
+    atomic_store_explicit(&native_fp, fp, memory_order_relaxed);
+    atomic_store_explicit(&native_value, (uintptr_t)info->si_addr, memory_order_relaxed);
+    native_error = number;
+    native_pending = 1;
+    siglongjmp(scope->env, 2);
+}
+
+static int acquire_fault_handlers(void)
+{
+    if (!atomic_is_lock_free(&active_scope) || !atomic_is_lock_free(&native_pc) ||
+        !atomic_is_lock_free(&native_sp) || !atomic_is_lock_free(&native_fp) ||
+        !atomic_is_lock_free(&native_value)) return 0;
+    if (pthread_mutex_lock(&native_lock) != 0) return 0;
+    if (native_users) {
+        ++native_users;
+        pthread_mutex_unlock(&native_lock);
+        return 1;
+    }
+    /* Do not replace a debugger, runtime, or application signal handler.
+     * An existing custom action requires an explicit platform adapter. */
+    for (size_t j = 0; j < sizeof fault_signals / sizeof fault_signals[0]; ++j) {
+        if (sigaction(fault_signals[j], NULL, &prior_actions[j]) != 0 ||
+            prior_actions[j].sa_handler != SIG_DFL) {
+            pthread_mutex_unlock(&native_lock);
+            return 0;
+        }
+    }
+    struct sigaction action;
+    memset(&action, 0, sizeof action);
+    sigemptyset(&action.sa_mask);
+    for (size_t i = 0; i < sizeof fault_signals / sizeof fault_signals[0]; ++i)
+        sigaddset(&action.sa_mask, fault_signals[i]);
+    action.sa_sigaction = native_fault;
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    size_t i = 0;
+    for (; i < sizeof fault_signals / sizeof fault_signals[0]; ++i) {
+        if (sigaction(fault_signals[i], &action, NULL) != 0) {
+            while (i) {
+                --i;
+                sigaction(fault_signals[i], &prior_actions[i], NULL);
+            }
+            pthread_mutex_unlock(&native_lock);
+            return 0;
+        }
+    }
+    native_users = 1;
+    pthread_mutex_unlock(&native_lock);
+    return 1;
+}
+
+static void release_fault_handlers(void)
+{
+    if (pthread_mutex_lock(&native_lock) != 0) abort();
+    if (!native_users) abort();
+    if (!--native_users) {
+        for (size_t i = 0; i < sizeof fault_signals / sizeof fault_signals[0]; ++i)
+            if (sigaction(fault_signals[i], &prior_actions[i], NULL) != 0) abort();
+    }
+    pthread_mutex_unlock(&native_lock);
+}
+#endif
+
+static int protected_call(BbTryHandler body, long long a, long long b, long long c,
+                          BbTrapHandler handler, uintptr_t low, uintptr_t high)
+{
+    if (!body) return 0;
+    TrapScope scope;
+    scope.outer = atomic_load(&active_scope);
+    scope.code_low = low;
+    scope.code_high = high;
+    BbTrapHandler previous_handler = active_handler;
+    TrapInfo previous = active_trap, previous_native = native_context;
+    active_handler = handler;
+    memset(&native_context, 0, sizeof native_context);
+    int raised = sigsetjmp(scope.env, 1);
+    if (!raised) {
+        atomic_store(&active_scope, &scope);
+        body(a, b, c);
+    } else if (raised == 2 && native_pending) {
+        native_context.pc = (long long)atomic_load(&native_pc);
+        native_context.sp = (long long)atomic_load(&native_sp);
+        native_context.fp = (long long)atomic_load(&native_fp);
+        native_context.error = native_error;
+        native_context.value = (long long)atomic_load(&native_value);
+        native_context.recursive = previous.pc != 0;
+        native_pending = 0;
+        active_trap = native_context;
+        /* The original activation has unwound. Do not hand a stale frame
+         * pointer or stack pointer to Kernel's live-frame walker. */
+        active_trap.fp = 0;
+        active_trap.sp = 0;
+        BbTrapHandler report = active_handler;
+        active_handler = NULL;
+        if (report) report();
+    }
+    atomic_store(&active_scope, scope.outer);
+    active_trap = previous;
+    native_context = previous_native;
+    active_handler = previous_handler;
+    return !raised;
+}
 
 int bbcp_kernel_try(BbTryHandler body, long long a, long long b, long long c,
                     BbTrapHandler handler)
 {
-    if (!body) return 0;
-    TrapScope scope;
-    scope.outer = active_scope;
-    BbTrapHandler previous_handler = active_handler;
-    active_handler = handler;
-    TrapInfo previous = active_trap;
-    active_scope = &scope;
-    int raised = setjmp(scope.env);
-    if (!raised) body(a, b, c);
-    active_scope = scope.outer;
-    active_trap = previous;
-    active_handler = previous_handler;
-    return !raised;
+    return protected_call(body, a, b, c, handler, 0, 0);
+}
+
+int bbcp_kernel_try_native(BbTryHandler body, long long a, long long b, long long c,
+                           BbTrapHandler handler, long long low, long long high)
+{
+#if defined(__aarch64__) || defined(__arm64__)
+    if (!body || low <= 0 || high <= low || (low & 3) || (high & 3)) return -1;
+    stack_t prior, alt;
+    void *memory = NULL;
+    if (sigaltstack(NULL, &prior) != 0 || (prior.ss_flags & SS_ONSTACK)) return -1;
+    if (prior.ss_flags & SS_DISABLE) {
+        size_t size = SIGSTKSZ > 65536 ? (size_t)SIGSTKSZ : 65536;
+        memory = malloc(size);
+        if (!memory) return -1;
+        alt.ss_sp = memory;
+        alt.ss_size = size;
+        alt.ss_flags = 0;
+        if (sigaltstack(&alt, NULL) != 0) { free(memory); return -1; }
+    } else if (prior.ss_size < (size_t)MINSIGSTKSZ) return -1;
+    int result = -1;
+    if (acquire_fault_handlers()) {
+        result = protected_call(body, a, b, c, handler, (uintptr_t)low, (uintptr_t)high);
+        release_fault_handlers();
+    }
+    if (memory) {
+        if (sigaltstack(&prior, NULL) != 0) abort();
+        free(memory);
+    }
+    return result;
+#else
+    (void)body; (void)a; (void)b; (void)c; (void)handler; (void)low; (void)high;
+    return -1;
+#endif
+}
+
+int bbcp_kernel_native_context(long long *pc, long long *sp, long long *fp)
+{
+    if (!pc || !sp || !fp || !native_context.pc) return 0;
+    *pc = native_context.pc; *sp = native_context.sp; *fp = native_context.fp;
+    return 1;
 }
 
 int bbcp_kernel_try_address(long long body, long long a, long long b, long long c,
@@ -391,5 +592,5 @@ _Noreturn void bbcp_kernel_raise(int error, long long value)
     BbTrapHandler report = active_handler;
     active_handler = NULL;
     if (report) report();
-    longjmp(scope->env, 1);
+    siglongjmp(scope->env, 1);
 }

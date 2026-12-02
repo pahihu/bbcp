@@ -157,6 +157,106 @@ MODULE CheckArm64Machine;
 		C.LoadConstant(c, 64, 0, 37); C.Emit(c, L.Return(L.lr)); Finish(c)
 	END AbiCalls;
 
+	PROCEDURE Advanced;
+		VAR c: C.Code; a: C.Allocator; ids: ARRAY 40 OF INTEGER;
+			i,r,root,home,callee: INTEGER; item: L.Item;
+	BEGIN
+		Start("advanced"); c := C.New(4096,256,256,4);
+		C.BeginAllocator(c,16,64,a);
+		FOR i := 0 TO 19 DO
+			ids[i] := C.NewValue(a,8,FALSE,FALSE); r := C.WriteValue(a,ids[i]);
+			C.LoadConstant(c,64,r,i+100); C.Unpin(a,ids[i])
+		END;
+		FOR i := 20 TO 39 DO
+			ids[i] := C.NewValue(a,8,TRUE,FALSE); r := C.WriteValue(a,ids[i]);
+			C.LoadConstant(c,64,16,i); C.Emit(c,L.FloatConvert(TRUE,64,64,r,16));
+			C.Unpin(a,ids[i])
+		END;
+		root := C.NewValue(a,8,FALSE,TRUE); r := C.WriteValue(a,root);
+		C.LoadConstant(c,64,r,12345678L); C.Unpin(a,root); home := C.RootHome(a,root);
+		C.FlushValues(a); C.AdjustSP(c,TRUE,16);
+		C.Memory(c,TRUE,FALSE,8,9,L.fp,home,16); CheckReg(c,64,9,12345678L);
+		callee := C.NewLabel(c); C.CallLabel(c,callee); C.AdjustSP(c,FALSE,16);
+		FOR i := 0 TO 19 DO
+			r := C.ReadValue(a,ids[i]); CheckReg(c,64,r,i+100);
+			C.Unpin(a,ids[i]); C.FreeValue(a,ids[i])
+		END;
+		FOR i := 20 TO 39 DO
+			r := C.ReadValue(a,ids[i]); C.Emit(c,L.FloatConvert(FALSE,64,64,9,r));
+			CheckReg(c,64,9,i); C.Unpin(a,ids[i]); C.FreeValue(a,ids[i])
+		END;
+		r := C.ReadValue(a,root); CheckReg(c,64,r,12345678L);
+		C.Unpin(a,root); C.FreeValue(a,root);
+		C.Memory(c,TRUE,FALSE,8,9,L.fp,home,16); CheckReg(c,64,9,0);
+		L.Constant(0BFF4000000000000L,8,TRUE,FALSE,item); C.LoadItem(c,item,16,16);
+		C.CheckedFloatToInt(c,64,32,9,16,17,18,16,TRUE); CheckReg(c,32,9,-2);
+		C.LoadConstant(c,64,16,0C3E0000000000000L); C.Emit(c,L.FloatBits(TRUE,64,16,16));
+		C.CheckedFloatToInt(c,64,64,9,16,17,18,16,TRUE); CheckReg(c,64,9,MIN(LONGINT));
+		C.LoadConstant(c,32,16,0BF800000L); C.Emit(c,L.FloatBits(TRUE,32,16,16));
+		C.CheckedFloatToInt(c,32,32,9,16,17,18,16,TRUE); CheckReg(c,32,9,-1);
+		C.LoadConstant(c,64,16,3FF0000000000000L); C.Emit(c,L.FloatBits(TRUE,64,16,16));
+		C.CheckedFloatResize(c,17,16,18,16);
+		C.Emit(c,L.FloatConvert(FALSE,32,32,9,17)); CheckReg(c,32,9,1);
+		C.LoadConstant(c,64,0,37); C.FinishAllocator(a);
+		C.Bind(c,callee);
+		FOR i := 9 TO 15 DO C.LoadConstant(c,64,i,0) END;
+		C.LoadConstant(c,64,16,0);
+		FOR i := 16 TO 31 DO C.Emit(c,L.FloatBits(TRUE,64,i,16)) END;
+		C.Emit(c,L.Return(L.lr)); Finish(c)
+	END Advanced;
+
+	PROCEDURE Aggregate;
+		VAR c: C.Code; f,calleeFrame: C.Frame; a: C.ArgState; agg: C.AggregateLocation;
+			loc: C.ArgLocation; callee,i: INTEGER;
+	BEGIN
+		Start("aggregate"); c := C.New(1024,128,128,4);
+		C.BeginFrame(c,0,{19,20},{},f); C.Move(c,64,19,0); C.Move(c,64,20,1);
+		C.InitArgs(a,TRUE); C.PlaceAggregate(a,12,4,0,0,agg);
+		ASSERT((agg.location.kind=C.argGpr) & (agg.location.reg=0));
+		C.PassAggregate(c,agg,19,20,9);
+		C.PlaceAggregate(a,16,8,2,8,agg);
+		ASSERT((agg.location.kind=C.argFpr) & (agg.location.reg=0));
+		C.Emit(c,L.AddSubImm(64,FALSE,FALSE,10,19,16,0));
+		C.PassAggregate(c,agg,10,20,9);
+		C.PlaceAggregate(a,24,8,0,0,agg); ASSERT(agg.indirect & (agg.location.reg=2));
+		C.Emit(c,L.AddSubImm(64,FALSE,FALSE,10,19,32,0));
+		C.PassAggregate(c,agg,10,20,9);
+		C.BeginVariadic(a); C.PlaceScalar(a,FALSE,4,loc); ASSERT(loc.offset=0);
+		C.AdjustSP(c,TRUE,32); C.LoadConstant(c,32,9,41); C.PassScalar(c,loc,FALSE,TRUE,9,16);
+		C.PlaceScalar(a,TRUE,8,loc); ASSERT(loc.offset=8);
+		C.LoadConstant(c,64,9,5); C.Emit(c,L.FloatConvert(TRUE,64,64,16,9));
+		C.PassScalar(c,loc,TRUE,FALSE,16,16);
+		C.PlaceAggregate(a,12,4,0,0,agg); ASSERT(agg.location.offset=16);
+		C.PassAggregate(c,agg,19,20,9); ASSERT(C.StackArgBytes(a)=32);
+		callee := C.NewLabel(c);
+		C.CallLabel(c,callee); C.AdjustSP(c,FALSE,32);
+		C.AggregateResult(12,0,0,agg); C.ReceiveAggregate(c,agg,20,9);
+		C.Memory(c,TRUE,FALSE,8,9,20,0,16); CheckReg(c,64,9,7);
+		C.Memory(c,TRUE,FALSE,4,9,20,8,16); CheckReg(c,32,9,9);
+		C.LoadConstant(c,64,0,37); C.EndFrame(c,f);
+		C.Bind(c,callee); C.BeginFrame(c,0,{},{},calleeFrame);
+		CheckReg(c,64,0,7); CheckReg(c,32,1,9);
+		C.Emit(c,L.FloatConvert(FALSE,64,64,9,0)); CheckReg(c,64,9,3);
+		C.Emit(c,L.FloatConvert(FALSE,64,64,9,1)); CheckReg(c,64,9,4);
+		C.Memory(c,TRUE,FALSE,8,9,2,16,16); CheckReg(c,64,9,33);
+		C.InitArgs(a,TRUE); C.PlaceAggregate(a,12,4,0,0,agg);
+		C.PlaceAggregate(a,16,8,2,8,agg); C.PlaceAggregate(a,24,8,0,0,agg);
+		C.DarwinVaStart(c,a,10,16); C.DarwinVaScalar(c,10,9,4,FALSE); CheckReg(c,32,9,41);
+		C.DarwinVaScalar(c,10,16,8,TRUE);
+		C.Emit(c,L.FloatConvert(FALSE,64,64,9,16)); CheckReg(c,64,9,5);
+		C.DarwinVaAggregate(c,10,11,12,4,0,16);
+		C.Memory(c,TRUE,FALSE,8,9,11,0,16); CheckReg(c,64,9,7);
+		C.Memory(c,TRUE,FALSE,4,9,11,8,16); CheckReg(c,32,9,9);
+		C.AggregateResult(12,0,0,agg); C.ReturnAggregate(c,agg,11,12,9);
+		C.EndFrame(c,calleeFrame); Finish(c);
+		C.InitArgs(a,TRUE);
+		FOR i := 0 TO 7 DO C.PlaceScalar(a,FALSE,4,loc) END;
+		C.PlaceScalar(a,FALSE,1,loc); ASSERT(loc.offset=0);
+		C.PlaceAggregate(a,3,1,0,0,agg); ASSERT(agg.location.offset=8);
+		C.PlaceScalar(a,FALSE,1,loc); ASSERT(loc.offset=16);
+		C.AggregateResult(24,0,0,agg); ASSERT(agg.indirect & (agg.location.reg=8))
+	END Aggregate;
+
 	PROCEDURE Traps;
 		VAR c: C.Code;
 	BEGIN
@@ -177,7 +277,19 @@ MODULE CheckArm64Machine;
 		C.BoundsCheck(c, 32, 9, 10); C.Emit(c, L.Return(L.lr)); Finish(c);
 		Start("narrow"); c := C.New(16, 4, 4, 4);
 		C.LoadConstant(c, 32, 9, 128); C.CheckNarrow(c, 32, 8, 9, 14, TRUE);
-		C.Emit(c, L.Return(L.lr)); Finish(c)
+		C.Emit(c, L.Return(L.lr)); Finish(c);
+		Start("fpnan"); c := C.New(64,16,16,4);
+		C.LoadConstant(c,64,16,7FF8000000000000L); C.Emit(c,L.FloatBits(TRUE,64,16,16));
+		C.CheckedFloatToInt(c,64,64,9,16,17,18,16,TRUE);
+		C.Emit(c,L.Return(L.lr)); Finish(c);
+		Start("fpoverflow"); c := C.New(64,16,16,4);
+		C.LoadConstant(c,64,16,43E0000000000000L); C.Emit(c,L.FloatBits(TRUE,64,16,16));
+		C.CheckedFloatToInt(c,64,64,9,16,17,18,16,TRUE);
+		C.Emit(c,L.Return(L.lr)); Finish(c);
+		Start("fpresize"); c := C.New(64,16,16,4);
+		C.LoadConstant(c,64,16,47F0000000000000L); C.Emit(c,L.FloatBits(TRUE,64,16,16));
+		C.CheckedFloatResize(c,17,16,18,16);
+		C.Emit(c,L.Return(L.lr)); Finish(c)
 	END Traps;
 
 	PROCEDURE Metadata;
@@ -213,7 +325,7 @@ MODULE CheckArm64Machine;
 	END Metadata;
 
 	PROCEDURE Run*;
-	BEGIN Encodings; Metadata; Execute; AbiCalls; Traps; StdLog.String("ARM64 MACHINE OK"); StdLog.Ln
+	BEGIN Encodings; Metadata; Execute; AbiCalls; Advanced; Aggregate; Traps; StdLog.String("ARM64 MACHINE OK"); StdLog.Ln
 	END Run;
 
 	PROCEDURE BadBranch*;

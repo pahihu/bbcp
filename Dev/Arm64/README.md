@@ -335,15 +335,10 @@ DevCPCarm64 provides:
   dispatch (tag at object-8, ancestor table at +24, method n at -8*(n+1)).
 
 The relocation records are an intermediate representation, not yet
-written into OCF or applied by a Darwin linker. Register allocation is a
-bounded pool, not a complete liveness analysis or automatic spilling
-allocator. Callers must plan argument moves without clobbering a live
-source, reserve outgoing stack space, spill live managed pointers at
-safepoints, and preserve them across calls. Aggregate/HFA/variadic ABI,
-checked floating-point to integer conversion, stack-overflow probes,
-hardware trap recovery and automatic GC root handling remain future
-work. The modules are not yet connected to DevCPV or DevCPE, so they do
-not replace Arm64C.cp as the system compiler yet.
+written into OCF or applied by a Darwin linker. The original low-level
+register pool remains useful to codegen callers; the advanced allocator
+and direct syntax-tree lowering are described below. The modules do not
+yet replace Arm64C.cp as the full system compiler.
 
 ### Test the direct machine-code modules
 
@@ -373,6 +368,90 @@ https://github.com/pahihu/bbcp/releases/download/201202/bbcp-linux-amd64-2.0-a1.
 Use the compatible interpreter from that release as
 `BBCP_AMD64_INTERP` to avoid rebuilding the i686 seed in every session.
 A source rebuild is still required when verifying compiler self-hosting.
+
+## Advanced direct backend and first DevCPVarm64 lowering
+
+The direct emitter now provides virtual-value spilling in
+`DevCPCarm64`: `BeginAllocator`, `NewValue`, `ReadValue`,
+`WriteValue`, `Unpin`, `FreeValue` and `FlushValues`. A value
+has a reusable eight-byte FP-relative home. A register is pinned only
+while emitting the current operation; register pressure automatically
+evicts an unpinned value and stores it to its home. Reloading a live
+value is automatic. The allocation pool uses volatile GPR/FP registers,
+so all live values are flushed before calls or control-flow joins.
+The frontend still supplies value lifetimes and a maximum simultaneous
+value count; this is not a whole-program liveness or graph-coloring
+optimizer. An exhausted pinned register pool or home capacity fails
+explicitly instead of clobbering live operands.
+
+Tagged pointer temporaries are marked as roots. Root homes are initialized
+to zero, populated at safepoints and erased on lifetime end. Scalar
+pointer arguments remain in their homes until the call returns. These
+are ordinary conservative stack roots for the original Kernel collector,
+not a new heap or a shadow stack. The original collector, descriptor
+registration and dynamic module metadata are not yet connected to the
+direct code generator. Automatic pointer discovery for compound locals
+and unlowered AST forms remains work for the full frontend integration.
+
+The call layer now classifies ordinary aggregates up to 16 bytes,
+homogeneous float/double aggregates of one to four members, large
+caller-owned indirect copies, and direct/indirect return values
+(including the x8 result buffer). Exact-size copies avoid overreading
+partial words. Darwin named scalar and HFA stack packing is distinct
+from rounded ordinary aggregate slots. Darwin unnamed arguments are
+stack based, with default C promotions checked at placement.
+DarwinVaStart/Scalar/Aggregate support the variadic callee cursor.
+The caller supplies HFA classification, stable aggregate addresses,
+copy/result buffers, and non-destructive argument moves. SIMD vectors,
+C++ nontrivial aggregate types, generic AAPCS64 register-save-area
+va_list traversal and full aggregate/variadic AST lowering are not yet
+implemented. See Apple ARM64 ABI and Arm AAPCS64 specifications.
+
+CheckedFloatToInt supports floor/truncation to signed 32/64 bits,
+rejecting NaN, infinity and out-of-range values before FCVTZS.
+CheckedFloatResize checks the finite binary32 range before narrowing
+binary64. These are conversion checks, not a global policy trapping
+every IEEE floating-point arithmetic operation.
+
+The native runtime exports TryNative and NativeContext. Native recovery
+is explicit and bounded by a readable executable ARM64 code range.
+It uses an alternate signal stack, captures machine context from
+SIGTRAP/SEGV/BUS/ILL/FPE, decodes BRK's immediate, then unwinds to a
+protected command boundary before executing the report hook. Raw PC,
+SP and FP are diagnostic only; the live-frame walker receives zero
+SP/FP after unwind. It does not take over pre-existing custom signal
+handlers, recover arbitrary foreign-library faults, or execute Kernel
+callbacks in a signal handler. Signal dispositions are restored after
+the last protected native scope. The OCF loader must supply trusted
+code ranges and integrate command boundaries before this is the
+normal Kernel.Try path. Linux AArch64 recovery is tested; Darwin's
+ucontext adapter requires verification on a real Darwin system.
+
+`Dev/Arm64/CPVarm64.cp` (DevCPVarm64) now uses the real DevCPP/
+DevCPB/DevCPT checked syntax tree and emits direct AArch64 instructions
+through DevCPCarm64. The initial standalone subset supports scalar
+locals, named scalar procedure calls (including recursion and stacked
+arguments), integer/FP arithmetic, comparisons, short-circuit booleans,
+IF/WHILE/REPEAT/LOOP/EXIT, RETURN, HALT/ASSERT, scalar conversions,
+and nil/pointer values. Unsupported declarations and operations fail
+without replacing output. It does not yet lower globals, imports,
+module initialization, nested routines, VAR/open-array parameters,
+aggregate types or allocation/record operations, and does not emit OCF
+or complete reflective metadata.
+
+Run the direct tests on the compiler host:
+
+```sh
+./Check/DarwinArm64/run-machine
+./Check/DarwinArm64/run-direct
+```
+
+For a standalone raw binary use `Dev/Arm64/emit-direct`. The CP
+translator emits signed instruction words; the script serializes them
+as little-endian bytes. The test harness provides a tiny ELF carrier,
+not a production linker. `run-native-trap` builds the native recovery
+fixture on Linux with an ARM64 C compiler/sysroot and libffi; set
+AARCH64_CC and QEMU_AARCH64 or QEMU_LD_PREFIX as appropriate.
 
 ## Replacing the C backend
 

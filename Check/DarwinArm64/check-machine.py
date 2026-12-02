@@ -32,7 +32,7 @@ for line in pathlib.Path(sys.argv[2]).read_text().splitlines():
         name = None
 
 expected = {"encodings", "execute", "abicalls", "overflow", "divzero",
-            "muloverflow", "divoverflow", "bounds", "narrow"}
+            "muloverflow", "divoverflow", "bounds", "narrow", "advanced", "aggregate", "fpnan", "fpoverflow", "fpresize"}
 assert set(sections) == expected and all(sections.values())
 for name, words in sections.items():
     pathlib.Path(name + ".bin").write_bytes(struct.pack("<" + "I" * len(words), *words))
@@ -137,8 +137,29 @@ def execute(name, source, expected_status):
 
 execute("execute", ASM, (37,))
 execute("abicalls", ABI, (37,))
+execute("advanced", TRAP.format(name="advanced").replace("mov x0,#0", "nop"), (37,))
+AGG = """
+.text
+.global _start
+_start:
+    adr x0, input
+    adr x1, copy
+    bl generated
+    mov x8,#93
+    svc #0
+.p2align 2
+generated: .incbin "aggregate.bin"
+.data
+.p2align 4
+input:
+    .quad 7, 9
+    .quad 0x4008000000000000, 0x4010000000000000
+    .quad 11,22,33
+copy: .space 32
+"""
+execute("aggregate", AGG, (37,))
 for name, trap in (("overflow", 138), ("divzero", 139), ("muloverflow", 138),
-                   ("divoverflow", 138), ("bounds", 135), ("narrow", 134)):
+                   ("divoverflow", 138), ("bounds", 135), ("narrow", 134), ("fpnan",134), ("fpoverflow",134), ("fpresize",134)):
     assert (0xd4200000 | trap << 5) in sections[name]
     execute(name, TRAP.format(name=name), (-signal.SIGTRAP, 128 + signal.SIGTRAP))
 

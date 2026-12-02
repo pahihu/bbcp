@@ -20,6 +20,11 @@ MODULE DarwinKernelLib ["bbcp-kernel"];
 		(body: TryHandler; a, b, c: SYSTEM.ADDRESS; handler: TrapHandler): INTEGER;
 	PROCEDURE [ccall] TryAddress* ["bbcp_kernel_try_address"]
 		(body, a, b, c, handler: SYSTEM.ADDRESS): INTEGER;
+	PROCEDURE [ccall] TryNative* ["bbcp_kernel_try_native"]
+		(body: TryHandler; a, b, c: SYSTEM.ADDRESS; handler: TrapHandler;
+			low, high: SYSTEM.ADDRESS): INTEGER;
+	PROCEDURE [ccall] NativeContext* ["bbcp_kernel_native_context"]
+		(VAR pc, sp, fp: SYSTEM.ADDRESS): INTEGER;
 	PROCEDURE [ccall] TrapInfo* ["bbcp_kernel_trap_info"]
 		(VAR pc, sp, fp: SYSTEM.ADDRESS; VAR error: INTEGER;
 			VAR value: SYSTEM.ADDRESS; VAR recursive: INTEGER): INTEGER;
