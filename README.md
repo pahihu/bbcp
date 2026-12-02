@@ -159,6 +159,11 @@ That rebuild uses the x64 compiler throughout. The x64 build includes the
 Windows IDE and command-line compiler. The legacy `Com`, `Ctl`, and `Ole`
 subsystems require 32-bit COM interface support.
 
+#### Apple Silicon cross-compiler
+
+The [ARM64 C backend](Dev/Arm64/README.md) cross-compiles standalone
+Component Pascal programs for macOS from the Linux amd64 interpreter.
+
 ## Install
 
 ### Install dependencies

@@ -1,0 +1,44 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 2 ]; then
+	printf 'Usage: %s source.cp|source.odc generated.c\n' "$0" >&2
+	exit 1
+fi
+
+module=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$module/../.." && pwd)
+runner=${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInterp}
+if ! runner=$(realpath -- "$runner" 2>/dev/null) || [ ! -x "$runner" ]; then
+	printf 'Build the Linux amd64 interpreter or set BBCP_AMD64_INTERP.\n' >&2
+	exit 1
+fi
+
+case $1 in
+	*.cp) input=Input.cp ;;
+	*.odc) input=Input.odc ;;
+	*)
+		printf 'Expected a .cp or .odc source file.\n' >&2
+		exit 1
+		;;
+esac
+if [ "$1" -ef "$2" ] || [ -d "$2" ]; then
+	printf 'Use a distinct output file for the generated C.\n' >&2
+	exit 1
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+cp -- "$1" "$work/$input"
+cp -- "$module/Arm64C.cp" "$work/"
+{
+	printf "ConsCompiler.Compile('', 'Arm64C.cp')\n"
+	printf "DevArm64C.Compile('%s')\n" "$input"
+} > "$work/commands"
+if ! (cd "$work" && "$runner" < commands > compile.log 2>&1) ||
+	! grep -qx 'arm64 C translation complete' "$work/compile.log" || [ ! -s "$work/Output.c" ]; then
+	cat "$work/compile.log" >&2
+	exit 1
+fi
+cp -- "$work/Output.c" "$2"

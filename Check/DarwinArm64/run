@@ -1,0 +1,56 @@
+#!/bin/sh
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+emit=$tests/../../Dev/Arm64/emit-c
+clang=${CLANG:-clang}
+qemu=${QEMU_AARCH64:-qemu-aarch64}
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+
+"$emit" "$tests/Smoke.cp" "$work/smoke.c"
+"$clang" --target=arm64-apple-macos11 -ffreestanding -Wall -Wextra -Werror \
+	-c "$work/smoke.c" -o "$work/smoke.o"
+python3 - "$work/smoke.o" <<'PY'
+import struct
+import sys
+
+with open(sys.argv[1], "rb") as obj:
+    magic, cpu, subtype, kind = struct.unpack("<4I", obj.read(16))
+    assert magic == 0xFEEDFACF and cpu == 0x0100000C and kind == 1
+PY
+
+# Use the same generated C with the Linux entry point to execute the ARM64
+# instructions independently of availability of the macOS loader.
+cat > "$work/start.S" <<'ASM'
+.text
+.global _start
+_start:
+    bl main
+    mov x8, #93
+    svc #0
+ASM
+"$clang" --target=aarch64-linux-gnu -fuse-ld=lld -ffreestanding -fno-stack-protector \
+	-nostdlib -static "$work/smoke.c" "$work/start.S" -o "$work/smoke"
+status=0
+"$qemu" "$work/smoke" || status=$?
+if [ "$status" -ne 37 ]; then
+	printf 'ARM64 program returned %s instead of 37.\n' "$status" >&2
+	exit 1
+fi
+
+printf 'Keep this file\n' > "$work/unmodified.c"
+cat > "$work/Unsupported.cp" <<'CP'
+MODULE Unsupported;
+	VAR data: ARRAY 2 OF INTEGER;
+	PROCEDURE Main* (): INTEGER;
+	BEGIN RETURN data[0]
+	END Main;
+END Unsupported.
+CP
+if "$emit" "$work/Unsupported.cp" "$work/unmodified.c" > "$work/error.log" 2>&1 ||
+	! grep -q 'only scalar variable and parameter types are supported' "$work/error.log" ||
+	[ "$(cat "$work/unmodified.c")" != "Keep this file" ]; then
+	cat "$work/error.log" >&2
+	exit 1
+fi
+printf 'ARM64 Mach-O object and execution checks passed\n'
