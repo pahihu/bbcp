@@ -46,7 +46,29 @@ esac
 for modules in "$work/good" "$work/bad"; do
 	make -C "$host" CC="$cc" MODULES="$modules" modules
 done
-"$cc" -std=c11 -Wall -Wextra -Werror -I"$host" "$host/loader.c" "$tests/loader-smoke.c" \
+"$cc" -std=c11 -Wall -Wextra -Werror -I"$host" "$host/loader.c" "$host/ocf.c" "$tests/loader-smoke.c" \
 	"$@" -o "$work/loader-smoke"
 "$work/loader-smoke" "$work/good" "$work/bad"
-printf 'Native module initialization, command dispatch, rollback, unloading and import checks passed\n'
+
+for modules in "$work/good" "$work/bad"; do
+	make -C "$host" CC="$cc" BUILD="$work/bin" MODULES="$modules" ocf all
+	rm -f "$modules/"*.dylib "$modules/"*.so
+done
+mkdir "$work/staging"
+TMPDIR="$work/staging" "$work/loader-smoke" "$work/good" "$work/bad"
+test -z "$(ls -A "$work/staging")"
+
+# A legacy object or corrupt native file should be diagnosed before loading.
+printf '\106\103\117\157\014\000\000\000' > "$work/good/Native/Code/Worker.ocf"
+if "$work/bin/bbcp-run" "$work/good" NativeWorker Main > "$work/error.log" 2>&1 ||
+	! grep -q 'Legacy AMD64 OCF requires recompilation' "$work/error.log"; then
+	cat "$work/error.log" >&2
+	exit 1
+fi
+printf '\106\103\117' > "$work/good/Native/Code/Worker.ocf"
+if "$work/bin/bbcp-run" "$work/good" NativeWorker Main > "$work/error.log" 2>&1 ||
+	! grep -q 'Invalid OCF signature' "$work/error.log"; then
+	cat "$work/error.log" >&2
+	exit 1
+fi
+printf 'Native module initialization, command dispatch, rollback, unloading and OCF checks passed\n'

@@ -5,6 +5,7 @@
 
 #include "loader.h"
 #include "module.h"
+#include "ocf.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -12,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #ifdef __APPLE__
 #define MODULE_SUFFIX ".dylib"
@@ -46,24 +48,6 @@ static void errorf(BbLoader *loader, const char *fmt, ...)
     va_start(args, fmt);
     vsnprintf(loader->error, sizeof loader->error, fmt, args);
     va_end(args);
-}
-
-static int is_letter(unsigned char c)
-{
-    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
-}
-
-static int is_identifier(const char *name)
-{
-    if (!name || !is_letter((unsigned char)*name)) {
-        return 0;
-    }
-    for (const unsigned char *p = (const unsigned char *)name + 1; *p; ++p) {
-        if (!is_letter(*p) && !(*p >= '0' && *p <= '9') && *p != '_') {
-            return 0;
-        }
-    }
-    return 1;
 }
 
 static int valid_module(const BbModule *module, const char *name)
@@ -133,13 +117,22 @@ static int depends_on(const BbModule *module, const char *name)
 
 static void *open_image(BbLoader *loader, const char *name)
 {
-    size_t size = strlen(loader->directory) + strlen(name) + sizeof MODULE_SUFFIX + 1;
-    char *path = malloc(size);
-    if (!path) {
-        errorf(loader, "Out of memory loading %s", name);
+    char error[BB_OCF_ERROR_SIZE];
+    char *path;
+    enum BbOcfResult ocf = bb_ocf_extract(loader->directory, name, &path, error);
+    if (ocf == BB_OCF_INVALID) {
+        errorf(loader, "%s: %s", name, error);
         return NULL;
     }
-    snprintf(path, size, "%s/%s" MODULE_SUFFIX, loader->directory, name);
+    if (ocf == BB_OCF_MISSING) {
+        size_t size = strlen(loader->directory) + strlen(name) + sizeof MODULE_SUFFIX + 1;
+        path = malloc(size);
+        if (!path) {
+            errorf(loader, "Out of memory loading %s", name);
+            return NULL;
+        }
+        snprintf(path, size, "%s/%s" MODULE_SUFFIX, loader->directory, name);
+    }
     int flags = RTLD_NOW | RTLD_LOCAL;
 #ifdef RTLD_FIRST
     flags |= RTLD_FIRST;
@@ -149,6 +142,9 @@ static void *open_image(BbLoader *loader, const char *name)
         const char *detail = dlerror();
         errorf(loader, "%s: %s", name, detail ? detail : "cannot open image");
     }
+    if (ocf == BB_OCF_READY) {
+        unlink(path);
+    }
     free(path);
     return handle;
 }
@@ -157,7 +153,7 @@ static int bind_imports(BbLoader *loader, const BbModule *module)
 {
     for (unsigned i = 0; i < module->import_count; ++i) {
         const BbImport *need = &module->imports[i];
-        if (!is_identifier(need->module) || !is_identifier(need->name)) {
+        if (!bb_ocf_identifier(need->module) || !bb_ocf_identifier(need->name)) {
             errorf(loader, "%s: invalid import name", module->name);
             return 0;
         }
@@ -183,7 +179,7 @@ static int bind_imports(BbLoader *loader, const BbModule *module)
 
 static Image *load(BbLoader *loader, const char *name, const Loading *parent)
 {
-    if (!is_identifier(name)) {
+    if (!bb_ocf_identifier(name)) {
         errorf(loader, "Invalid module name");
         return NULL;
     }
@@ -266,7 +262,7 @@ void bb_loader_destroy(BbLoader *loader)
 int bb_loader_call(BbLoader *loader, const char *module, const char *command, int *result)
 {
     loader->error[0] = '\0';
-    if (!is_identifier(command)) {
+    if (!bb_ocf_identifier(command)) {
         errorf(loader, "Invalid command name");
         return 0;
     }
@@ -294,7 +290,7 @@ int bb_loader_call(BbLoader *loader, const char *module, const char *command, in
 int bb_loader_unload(BbLoader *loader, const char *module)
 {
     loader->error[0] = '\0';
-    if (!is_identifier(module)) {
+    if (!bb_ocf_identifier(module)) {
         errorf(loader, "Invalid module name");
         return 0;
     }

@@ -163,7 +163,8 @@ subsystems require 32-bit COM interface support.
 
 The [ARM64 C backend](Dev/Arm64/README.md) cross-compiles standalone
 Component Pascal programs and loadable modules for macOS from the Linux
-amd64 interpreter. The Darwin host includes a CLI and a GTK 2 module launcher.
+amd64 interpreter. The Darwin host includes a native OCF loader, a CLI, and
+a GTK 2 shell with a BlackBox text document editor.
 
 ## Install
 

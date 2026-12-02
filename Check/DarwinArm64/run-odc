@@ -1,0 +1,39 @@
+#!/bin/sh
+set -eu
+
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+host=$repo/Darwin/arm64
+runner=${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInterp}
+runner=$(realpath "$runner")
+cc=${CC:-cc}
+pkg_config=${PKG_CONFIG:-pkg-config}
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+
+cp "$tests/DocumentFixture.cp" "$work/"
+(
+	cd "$work"
+	printf 'Plain document\nŐrség\n' > Sample.txt
+	printf "ConsCompiler.Compile('', 'DocumentFixture.cp')\nDocumentFixture.Write\n" |
+		"$runner" > write.log 2>&1
+	test -s Sample.odc || { cat write.log >&2; exit 1; }
+)
+head -c 100 "$work/Sample.odc" > "$work/Truncated.odc"
+"$cc" -std=c11 -Wall -Wextra -Werror -I"$host" $("$pkg_config" --cflags gio-2.0) \
+	"$host/odc.c" "$tests/odc-smoke.c" $("$pkg_config" --libs gio-2.0) -o "$work/odc-smoke"
+"$work/odc-smoke" "$work/Sample.odc" "$work/Edited.odc" "$repo/Text/Mod/Models.odc" \
+	"$work/Rich.odc" "$work/Truncated.odc"
+(
+	cd "$work"
+	printf "DocumentFixture.Read\n" | "$runner" > read.log 2>&1
+	test -s Edited.txt || { cat read.log >&2; exit 1; }
+	printf 'Kő és tűz\nEdited document.\n' > expected.txt
+	cmp expected.txt Edited.txt
+	mv Rich.odc Edited.odc
+	rm Edited.txt
+	printf "DocumentFixture.Read\n" | "$runner" > read.log 2>&1
+	test -s Edited.txt || { cat read.log >&2; exit 1; }
+	grep -q 'MODULE TextModelsEdited;' Edited.txt
+)
+printf 'BlackBox plain and styled text document round trips passed\n'

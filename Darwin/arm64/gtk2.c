@@ -1,4 +1,5 @@
 #include "loader.h"
+#include "editor.h"
 
 #include <gtk/gtk.h>
 #include <stdio.h>
@@ -52,6 +53,20 @@ static GtkEntry *add_entry(GtkWidget *table, unsigned row, const gchar *prompt)
     return GTK_ENTRY(entry);
 }
 
+static void open_document(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+    bb_editor_choose(GTK_WINDOW(data));
+}
+
+static gboolean confirm_exit(GtkWidget *widget, GdkEvent *event, gpointer data)
+{
+    (void)widget;
+    (void)event;
+    (void)data;
+    return !bb_editor_close_all();
+}
+
 static void close_window(GtkWidget *widget, gpointer data)
 {
     (void)widget;
@@ -65,8 +80,8 @@ int main(int argc, char **argv)
         fputs("Could not initialize the GTK 2 display\n", stderr);
         return 1;
     }
-    if (argc != 2) {
-        fprintf(stderr, "Usage: %s module-directory\n", argv[0]);
+    if (argc < 2) {
+        fprintf(stderr, "Usage: %s module-directory [document.odc ...]\n", argv[0]);
         return 1;
     }
     BbLoader *loader = bb_loader_create(argv[1]);
@@ -78,6 +93,7 @@ int main(int argc, char **argv)
     gtk_window_set_title(GTK_WINDOW(window), "BBCP Module Launcher");
     gtk_window_set_default_size(GTK_WINDOW(window), 420, 160);
     gtk_container_set_border_width(GTK_CONTAINER(window), 12);
+    g_signal_connect(window, "delete-event", G_CALLBACK(confirm_exit), NULL);
     g_signal_connect(window, "destroy", G_CALLBACK(close_window), NULL);
 
     GtkWidget *box = gtk_vbox_new(FALSE, 8);
@@ -103,6 +119,10 @@ int main(int argc, char **argv)
     gtk_box_pack_start(GTK_BOX(actions), unload, TRUE, TRUE, 0);
     g_signal_connect(unload, "clicked", G_CALLBACK(unload_module), &app);
 
+    GtkWidget *open = gtk_button_new_with_mnemonic("_Open Document…");
+    gtk_box_pack_start(GTK_BOX(box), open, FALSE, FALSE, 0);
+    g_signal_connect(open, "clicked", G_CALLBACK(open_document), window);
+
     GtkWidget *status = gtk_label_new("");
     app.status = GTK_LABEL(status);
     gtk_label_set_selectable(app.status, TRUE);
@@ -110,6 +130,9 @@ int main(int argc, char **argv)
     gtk_box_pack_start(GTK_BOX(box), status, TRUE, TRUE, 0);
 
     gtk_widget_show_all(window);
+    for (int i = 2; i < argc; ++i) {
+        bb_editor_open(GTK_WINDOW(window), argv[i]);
+    }
     gtk_main();
     bb_loader_destroy(loader);
     return 0;
