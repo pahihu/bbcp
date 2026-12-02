@@ -138,6 +138,27 @@ On Windows, these commands can be run from [MSYS2](https://www.msys2.org/)
 
 There is also a *build-windows.bat* script that can be used to build the Windows version from Windows or Wine
 
+#### Bootstrap native Windows x64
+
+From Command Prompt on Windows x64, run:
+
+	build-windows-amd64.bat
+	Check\WindowsAmd64\run.bat
+
+The script uses the checked-in i686 `dev0.exe` under WOW64 for the initial
+bootstrap. The first x64 interpreter then rebuilds the compiler and links
+`BlackBoxInterp.exe`, `BlackBox.exe`, and `BlackBoxMDI.exe` as PE32+ executables
+in `build\windows-amd64`.
+
+To rebuild with an existing x64 installation, supply a new output directory
+and the directory containing the existing interpreter and its code files:
+
+	build-windows-amd64.bat build\windows-amd64-next build\windows-amd64
+
+That rebuild uses the x64 compiler throughout. The x64 build includes the
+Windows IDE and command-line compiler. The legacy `Com`, `Ctl`, and `Ole`
+subsystems require 32-bit COM interface support.
+
 ## Install
 
 ### Install dependencies

@@ -11,6 +11,7 @@ BlackBoxInterp.exe
 blackboxLinux
 blackboxInterpLinux
 /build/linux-amd64/
+/build/windows-amd64/
 blackboxFreeBSD
 blackboxInterpFreeBSD
 blackboxOpenBSD
