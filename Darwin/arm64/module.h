@@ -3,10 +3,10 @@
 
 /* Native C backend ABI for images loaded by dyld (or dlopen on Linux).
  * The arm64 symbol files are consumed by the compiler only. */
-#define BBCP_MODULE_ABI 1u
-#define BBCP_MODULE_SYMBOL "bbcp_module_v1"
+#define BBCP_MODULE_ABI 2u
+#define BBCP_MODULE_SYMBOL "bbcp_module_v2"
 /* Optional query for modules with heap record tags resident in their image. */
-#define BBCP_RECORDS_SYMBOL "bbcp_module_records_live_v1"
+#define BBCP_RECORDS_SYMBOL "bbcp_module_records_live_v2"
 
 typedef void (*BbProc)(void);
 

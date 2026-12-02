@@ -24,7 +24,7 @@ MODULE DevArm64C;
 		Args = ARRAY 32 OF INTEGER;
 		TypeInfo = POINTER TO RECORD
 			typ: T.Struct;
-			id: INTEGER;
+			id, nameIndex: INTEGER;
 			written: BOOLEAN;
 			next: TypeInfo
 		END;
@@ -40,7 +40,7 @@ MODULE DevArm64C;
 
 	VAR out: TextMappers.Formatter; nextId, indentation: INTEGER;
 		failed, moduleMode: BOOLEAN;
-		importCount, exportCount, dependencyCount: INTEGER;
+		importCount, exportCount, dependencyCount, rootId: INTEGER;
 		outputName: Files.Name;
 		compiled: Unit;
 		types: TypeInfo;
@@ -463,7 +463,7 @@ MODULE DevArm64C;
 		IF t.mno = 0 THEN
 			info := FindType(t);
 			IF info = NIL THEN Error("unprepared record type")
-			ELSE Put("&"); Name("cp_tag", info.id)
+			ELSE Put("(&"); Name("cp_tag", info.id); Put(".type)")
 			END
 		ELSE
 			o := TypeExport(T.GlbMod[t.mno].right, t);
@@ -529,7 +529,7 @@ MODULE DevArm64C;
 			ExportEntries(T.topScope.right); DEC(indentation); Line("};")
 		END;
 		Line('__attribute__((visibility("default")))');
-		Open("const BbModule bbcp_module_v1 = {");
+		Open("const BbModule bbcp_module_v2 = {");
 		Indent; Put("BBCP_MODULE_ABI, "); Quoted(T.SelfName); Put(","); out.WriteLn;
 		IF dependencyCount # 0 THEN
 			Indent; Put("cp_dependencies, "); Number(dependencyCount); Put(","); out.WriteLn
@@ -612,6 +612,7 @@ MODULE DevArm64C;
 				IF (o.typ.comp = openArr) & ((o.mode # varPar) OR ~ParamOf(p, o)) THEN
 					Error("open arrays require a reference parameter")
 				END
+			ELSIF p = NIL THEN (* generated together in WriteGlobals *)
 			ELSIF ParamOf(p, o) THEN
 				IF (o.mode = var) & (o.typ.comp = rec) THEN
 					Indent; CType(o.typ); Put(" "); Name("v", o.adr); EndStatement;
@@ -722,7 +723,13 @@ MODULE DevArm64C;
 			Indent; Put("cp_require_type("); RecordTag(n.left, base); Put(", "); Tag(n.typ);
 			Put(")"); EndStatement
 		END;
-		id := Fresh(); Indent; CType(n.typ); Put(" *"); Name("a", id); Put(" = ");
+		id := Fresh();
+		IF (n.class = nDeref) & (n.typ.comp = openArr) THEN
+			Indent; Put("struct cp_array "); Name("heap_view", id); Put(" = cp_heap_array_view("); Temp(base); Put(")"); EndStatement;
+			Indent; Put("struct cp_array *"); Name("a", id); Put(" = &"); Name("heap_view", id); EndStatement;
+			RETURN id
+		END;
+		Indent; CType(n.typ); Put(" *"); Name("a", id); Put(" = ");
 		CASE n.class OF
 		| nVar, nVarPar:
 			IF n.obj.mnolev < 0 THEN
@@ -737,7 +744,8 @@ MODULE DevArm64C;
 			Put("("); CType(n.typ); Put(" *)((unsigned char *)"); Name("a", base);
 			Put(" + "); Number(n.obj.adr); Put(")")
 		| nDeref:
-			Put("cp_nonnull("); Temp(base); Put(")")
+			IF n.typ.comp = arr THEN Put("cp_heap_array_data(") ELSE Put("cp_nonnull(") END;
+			Temp(base); Put(")")
 		| nGuard:
 			IF n.typ.comp # rec THEN Error("pointer guards are values") END;
 			Put("(void *)"); Name("a", base)
@@ -1221,8 +1229,18 @@ MODULE DevArm64C;
 		Name("stored", storage); Put(", sizeof("); CType(t); Put("))"); EndStatement
 	END SystemPut;
 
+	PROCEDURE ElementTag (t: T.Struct);
+	BEGIN
+		IF t.comp = rec THEN Tag(t)
+		ELSIF Scalar(t) OR (t.form IN {T.Pointer, T.ProcTyp}) THEN
+			Put("cp_element_type("); Number(t.size); Put(", ");
+			IF (t.form = T.Pointer) & ~t.untagged THEN Put("1") ELSE Put("0") END;
+			Put(")")
+		ELSE Error("unsupported array element type") END
+	END ElementTag;
+
 	PROCEDURE Assignment (n: T.Node);
-		VAR value, label, address: INTEGER; t: T.Struct;
+		VAR value, label, address, count: INTEGER; t, element: T.Struct;
 	BEGIN
 		IF n.subcl = put THEN SystemPut(n); RETURN END;
 		address := Address(n.left); t := n.left.typ;
@@ -1232,21 +1250,29 @@ MODULE DevArm64C;
 			ELSIF t.BaseTyp.comp = openArr THEN
 				IF (n.right = NIL) OR (n.right.link # NIL) THEN Error("expected one array length")
 				ELSE
+					element := t.BaseTyp.BaseTyp;
+					(* Kernel.NewArr puts one-dimensional data at payload+28,
+					   so C pointer dereferences require an explicit alignment policy. *)
+					IF (element.form IN {T.Int64, T.Real64, T.Pointer, T.ProcTyp}) OR
+						(element.comp = rec) & (element.align > 4) OR (element.comp = arr) THEN
+						Error("canonical open-array heap data requires unaligned access support"); RETURN
+					END;
 					value := Expr(n.right);
-					Indent; ReadAddress(address); Put(" = cp_allocate(1, sizeof(");
-					CType(t.BaseTyp); Put("))"); EndStatement;
-					Indent; Put("(("); CType(t.BaseTyp); Put(" *)"); ReadAddress(address); Put(")->length = ");
-					Temp(value); EndStatement;
-					Indent; Put("(("); CType(t.BaseTyp); Put(" *)"); ReadAddress(address);
-					Put(")->data = cp_allocate("); Temp(value); Put(", sizeof(");
-					CType(t.BaseTyp.BaseTyp); Put("))"); EndStatement
+					Indent; ReadAddress(address); Put(" = cp_new_array("); ElementTag(element);
+					Put(", "); Temp(value); Put(", 1)"); EndStatement
 				END
 			ELSIF t.BaseTyp.comp = rec THEN
 				Indent; ReadAddress(address); Put(" = cp_new_record(sizeof(");
 				CType(t.BaseTyp); Put("), "); Tag(t.BaseTyp); Put(")"); EndStatement
-			ELSE
-				Indent; ReadAddress(address); Put(" = cp_allocate(1, sizeof(");
-				CType(t.BaseTyp); Put("))"); EndStatement
+			ELSIF t.BaseTyp.comp = arr THEN
+				element := t.BaseTyp; count := 1;
+				WHILE element.comp = arr DO
+					IF count > MAX(INTEGER) DIV element.n THEN Error("array too large"); RETURN END;
+					count := count * element.n; element := element.BaseTyp
+				END;
+				Indent; ReadAddress(address); Put(" = cp_new_array("); ElementTag(element);
+				Put(", "); Number(count); Put(", 0)"); EndStatement
+			ELSE Error("unsupported allocation type")
 			END
 		ELSIF n.subcl = get THEN
 			IF ~Scalar(t) THEN Error("SYSTEM.GET requires a scalar destination") END;
@@ -1349,20 +1375,41 @@ MODULE DevArm64C;
 		Line("struct cp_frame { struct cp_frame *parent; void **slots; };");
 		Line("struct cp_array { void *data; long long length; };");
 		Line("typedef void (*cp_method)(void);");
-		Line("struct cp_type { const struct cp_type *base; const cp_method *methods; unsigned count; int *live; };");
-		Line("union cp_header { long double alignment; const struct cp_type *type; };");
+		Line("/* 64-bit Kernel.Module and Kernel.Type prefix; pointer maps follow the prefix. */");
+		Line("struct cp_module {");
+		Line("    struct cp_module *next; unsigned opts; int refcnt;");
+		Line("    signed char compTime[6], loadTime[6]; int ext, pad0;");
+		Line("    cp_method term; int nofimps, nofptrs, csize, dsize, rsize, pad1;");
+		Line("    long long code, data, refs, procBase, varBase;");
+		Line("    const unsigned char *names; const int *ptrs; struct cp_module **imports;");
+		Line("    void *export; unsigned char name[256];");
+		Line("};");
+		Line("struct cp_owner { struct cp_module module; int records_live; };");
+		Line("struct cp_type {");
+		Line("    int size, pad0; struct cp_module *mod; unsigned id, pad1;");
+		Line("    const struct cp_type *base[16]; const void *fields;");
+		Line("};");
+		Line('_Static_assert(sizeof(void *) == 8 && sizeof(struct cp_type) == 160, "Kernel.Type prefix");');
+		Line('_Static_assert(__builtin_offsetof(struct cp_type, base) == 24 && __builtin_offsetof(struct cp_type, fields) == 152, "Kernel.Type offsets");');
+		Line('_Static_assert(__builtin_offsetof(struct cp_module, names) == 112 && __builtin_offsetof(struct cp_module, name) == 144, "Kernel.Module offsets");');
 		Line("CP_INLINE const struct cp_type *cp_record_type(const void *p) {");
-		Line("    return p ? ((const union cp_header *)p)[-1].type : 0;");
+		Line("    __UINTPTR_TYPE__ tag = 0;");
+		Line("    if (p) __builtin_memcpy(&tag, (const unsigned char *)p - 8, 8);");
+		Line("    return (const struct cp_type *)(tag & ~(__UINTPTR_TYPE__)3);");
 		Line("}");
 		Line("CP_INLINE int cp_is(const struct cp_type *type, const struct cp_type *target) {");
-		Line("    for (; type; type = type->base) if (type == target) return 1;");
-		Line("    return 0;");
+		Line("    unsigned level = (target->id >> 4) & 15;");
+		Line("    return type && ((type->id >> 4) & 15) >= level && type->base[level] == target;");
+		Line("}");
+		Line("CP_INLINE cp_method cp_method_at(const struct cp_type *type, unsigned slot) {");
+		Line("    cp_method result; __builtin_memcpy(&result, (const unsigned char *)type - 8 * (slot + 1), 8);");
+		Line("    return result;");
 		Line("}");
 		Line("CP_INLINE cp_method cp_lookup_method(const struct cp_type *type, unsigned slot) {");
-		Line("    for (; type; type = type->base) {");
-		Line("        if (slot < type->count && type->methods[slot]) return type->methods[slot];");
-		Line("    }");
-		Line("    cp_trap(202);");
+		Line("    if (!type) cp_trap(203);");
+		Line("    cp_method result = cp_method_at(type, slot);");
+		Line("    if (!result) cp_trap(202);");
+		Line("    return result;");
 		Line("}");
 		Line("CP_INLINE void cp_require_type(const struct cp_type *type, const struct cp_type *target) {");
 		Line("    if (!cp_is(type, target)) cp_trap(132);");
@@ -1442,12 +1489,39 @@ MODULE DevArm64C;
 		Line("    return cp_nonnull(calloc(count, size));");
 		Line("#endif");
 		Line("}");
+		Line("/* Bootstrap allocation uses the original block bytes, not the original collector yet. */");
 		Line("CP_INLINE void *cp_new_record(__SIZE_TYPE__ size, const struct cp_type *type) {");
-		Line("    if (size > (__SIZE_TYPE__)-1 - sizeof(union cp_header)) cp_trap(134);");
-		Line("    union cp_header *p = cp_allocate(1, sizeof(*p) + size);");
-		Line("    p->type = type;");
-		Line("    *type->live = 1;");
-		Line("    return p + 1;");
+		Line("    if (size != (__SIZE_TYPE__)type->size || size > 2147483592u) cp_trap(134);");
+		Line("    __SIZE_TYPE__ stride = (size + 23) / 16 * 16;");
+		Line("    if (stride < 32) stride = 32;");
+		Line("    unsigned char *p = cp_allocate(1, stride + 8);");
+		Line("    __builtin_memcpy(p + 8, &type, 8);");
+		Line("    ((struct cp_owner *)type->mod)->records_live = 1;");
+		Line("    return p + 16;");
+		Line("}");
+		Line("CP_INLINE void *cp_new_array(const struct cp_type *element, long long count, int dimensions) {");
+		Line("    int header = 24 + 4 * dimensions;");
+		Line("    if (count < 0 || element->size <= 0 || count > (2147483592 - header) / element->size) cp_trap(134);");
+		Line("    __SIZE_TYPE__ size = header + count * element->size;");
+		Line("    __SIZE_TYPE__ stride = (size + 23) / 16 * 16;");
+		Line("    if (stride < 32) stride = 32;");
+		Line("    unsigned char *p = (unsigned char *)cp_allocate(1, stride + 8) + 16;");
+		Line("    __UINTPTR_TYPE__ tag = (__UINTPTR_TYPE__)element | 2;");
+		Line("    void *first = p + header, *last = (void *)((__UINTPTR_TYPE__)p + size - element->size);");
+		Line("    __builtin_memcpy(p - 8, &tag, 8);");
+		Line("    __builtin_memcpy(p, &last, 8);");
+		Line("    __builtin_memcpy(p + 16, &first, 8);");
+		Line("    if (dimensions) { int length = (int)count; __builtin_memcpy(p + 24, &length, 4); }");
+		Line("    ((struct cp_owner *)element->mod)->records_live = 1;");
+		Line("    return p;");
+		Line("}");
+		Line("CP_INLINE void *cp_heap_array_data(void *p) {");
+		Line("    void *data; __builtin_memcpy(&data, (unsigned char *)cp_nonnull(p) + 16, 8); return data;");
+		Line("}");
+		Line("CP_INLINE struct cp_array cp_heap_array_view(void *p) {");
+		Line("    int length; void *data = cp_heap_array_data(p);");
+		Line("    __builtin_memcpy(&length, (unsigned char *)p + 24, 4);");
+		Line("    return (struct cp_array){ data, length };");
 		Line("}");
 		Line("CP_INLINE long long cp_ash(long long n, long long shift) {");
 		Line("    if (shift <= -63) return n < 0 ? -1 : 0;");
@@ -1530,67 +1604,188 @@ MODULE DevArm64C;
 		current := NIL
 	END WriteProcedures;
 
+	PROCEDURE NumberMethodTree (m: T.Object; t: T.Struct);
+		VAR inherited: T.Object;
+	BEGIN
+		IF m = NIL THEN RETURN END;
+		NumberMethodTree(m.left, t);
+		IF m.mode = method THEN
+			T.FindBaseField(m.name^, t, inherited);
+			IF (inherited # NIL) & (inherited.mode = method) THEN m.num := inherited.num
+			ELSE m.num := t.n; INC(t.n)
+			END
+		END;
+		NumberMethodTree(m.right, t)
+	END NumberMethodTree;
+
 	PROCEDURE NumberMethods (t: T.Struct);
-		VAR m, inherited: T.Object;
 	BEGIN
 		IF (t = NIL) OR (t.comp # rec) OR (t.mno # 0) OR (t.n >= 0) THEN RETURN END;
 		NumberMethods(t.BaseTyp);
-		IF t.BaseTyp = NIL THEN t.n := 0 ELSE t.n := t.BaseTyp.n END;
-		IF t.strobj # NIL THEN
-			m := t.strobj.link;
-			WHILE m # NIL DO
-				T.FindBaseField(m.name^, t, inherited);
-				IF (inherited # NIL) & (inherited.mode = method) THEN m.num := inherited.num
-				ELSE m.num := t.n; INC(t.n)
-				END;
-				m := m.nlink
-			END
-		END
+		IF t.BaseTyp = NIL THEN t.n := 1 ELSE t.n := t.BaseTyp.n END;
+		NumberMethodTree(t.link, t)
 	END NumberMethods;
 
-	PROCEDURE WriteMethods (t: T.Struct; id: INTEGER);
-		VAR p: ProcInfo; m: T.Object; found: BOOLEAN;
+	(* The map offsets are those emitted by DevCPE.FindPtrs, including
+	   opaque imported pointer fields and nested fixed arrays. *)
+	PROCEDURE EmitPointerOffset (offset: INTEGER);
 	BEGIN
-		p := procedures; found := FALSE;
-		WHILE p # NIL DO
-			m := p.node.obj;
-			IF (m.mode = method) & (RecordType(m.link.typ) = t) THEN
-				IF ~found THEN
-					Indent; Put("static const cp_method "); Name("cp_methods", id); Put("[] = {");
-					out.WriteLn; INC(indentation); found := TRUE
-				END;
-				Indent; Put("["); Number(m.num); Put("] = (cp_method)"); Name("p", m.adr);
-				Put(","); out.WriteLn
-			END;
-			p := p.next
+		IF rootId # 0 THEN
+			Put("__builtin_offsetof(struct cp_globals, "); Name("v", rootId); Put(") + ")
 		END;
-		IF found THEN
-			DEC(indentation); Line("};");
-			Indent; Name("cp_tag", id); Put(".methods = "); Name("cp_methods", id); EndStatement;
-			Indent; Name("cp_tag", id); Put(".count = sizeof "); Name("cp_methods", id);
-			Put(" / sizeof(cp_method)"); EndStatement
-		END
-	END WriteMethods;
+		Number(offset); Put(", ")
+	END EmitPointerOffset;
 
-	PROCEDURE WriteTags (initialize: BOOLEAN);
-		VAR info: TypeInfo; t: T.Struct;
+	PROCEDURE PointerMap (t: T.Struct; offset: INTEGER; emit: BOOLEAN; VAR count: INTEGER);
+		VAR f: T.Object; i, previous: INTEGER;
 	BEGIN
-		info := types;
+		IF t = NIL THEN RETURN END;
+		IF (t.form = T.Pointer) & ~t.untagged THEN
+			IF emit THEN EmitPointerOffset(offset) END; INC(count)
+		ELSIF t.comp = rec THEN
+			PointerMap(t.BaseTyp, offset, emit, count);
+			f := t.link;
+			WHILE (f # NIL) & (f.mode = field) DO
+				IF f.name^ = DevCPM.HdPtrName THEN
+					IF emit THEN EmitPointerOffset(offset + f.adr) END; INC(count)
+				ELSE PointerMap(f.typ, offset + f.adr, emit, count)
+				END;
+				f := f.link
+			END
+		ELSIF t.comp = arr THEN
+			previous := count; PointerMap(t.BaseTyp, offset, emit, count);
+			IF count # previous THEN
+				FOR i := 1 TO t.n - 1 DO PointerMap(t.BaseTyp, offset + i * t.BaseTyp.size, emit, count) END
+			END
+		END
+	END PointerMap;
+
+	PROCEDURE GlobalFields (o: T.Object; macros: BOOLEAN);
+	BEGIN
+		IF o = NIL THEN RETURN END;
+		GlobalFields(o.left, macros);
+		IF o.mode = var THEN
+			IF macros THEN
+				Put("#define "); Name("v", o.adr); Put(" cp_global_storage."); Name("v", o.adr); out.WriteLn
+			ELSE
+				Indent; CType(o.typ); Put(" "); Name("v", o.adr); EndStatement
+			END
+		END;
+		GlobalFields(o.right, macros)
+	END GlobalFields;
+
+	PROCEDURE GlobalPointers (o: T.Object; VAR count: INTEGER);
+	BEGIN
+		IF o = NIL THEN RETURN END;
+		GlobalPointers(o.left, count);
+		IF o.mode = var THEN
+			rootId := o.adr; PointerMap(o.typ, 0, TRUE, count); rootId := 0
+		END;
+		GlobalPointers(o.right, count)
+	END GlobalPointers;
+
+	PROCEDURE WriteGlobals;
+		VAR count: INTEGER;
+	BEGIN
+		Open("struct cp_globals {"); Line("unsigned char reserved;");
+		GlobalFields(T.topScope.right, FALSE); DEC(indentation); Line("};");
+		Line("static struct cp_globals cp_global_storage __attribute__((unused));");
+		Put("static const int cp_global_ptrs[] = { ");
+		count := 0; GlobalPointers(T.topScope.right, count); Line("-1 };");
+		Line("CP_INLINE void cp_init_globals(void) {");
+		Line("    cp_owner.module.varBase = (long long)(__UINTPTR_TYPE__)&cp_global_storage;");
+		Line("    cp_owner.module.ptrs = cp_global_ptrs;");
+		Put("    cp_owner.module.nofptrs = "); Number(count); EndStatement;
+		Line("}");
+		GlobalFields(T.topScope.right, TRUE)
+	END WriteGlobals;
+
+	PROCEDURE WriteOwner;
+		VAR info: TypeInfo; i, offset: INTEGER; t: T.Struct;
+	BEGIN
+		Line("static const unsigned char cp_type_names[] = {0,");
+		offset := 1; info := types;
 		WHILE info # NIL DO
 			t := info.typ;
-			IF (t.comp = rec) & (t.mno = 0) THEN
-				IF ~initialize THEN
-					Put("static struct cp_type "); Name("cp_tag", info.id);
-					Put(" __attribute__((unused))"); EndStatement
-				ELSE
-					Indent; Name("cp_tag", info.id); Put(".live = &cp_records_live"); EndStatement;
-					IF t.BaseTyp # NIL THEN
-						Indent; Name("cp_tag", info.id); Put(".base = "); Tag(t.BaseTyp); EndStatement
+			IF (t.comp = rec) & (t.mno = 0) & (t.strobj # NIL) & (t.strobj.name # NIL) THEN
+				IF t.strobj.name[0] # 0X THEN
+					info.nameIndex := offset; i := 0; Indent;
+					WHILE t.strobj.name[i] # 0X DO
+						Number(ORD(t.strobj.name[i])); Put(", "); INC(i); INC(offset)
 					END;
-					WriteMethods(t, info.id)
+					Put("0,"); out.WriteLn; INC(offset)
 				END
 			END;
 			info := info.next
+		END;
+		Line("};");
+		Put("static struct cp_owner cp_owner __attribute__((unused)) = { .module = { .names = cp_type_names, .name = ");
+		Quoted(T.SelfName); Line(" } };");
+		Line("struct cp_element { __UINTPTR_TYPE__ marker; cp_method finalizer; struct cp_type type; int ptrs[3]; };");
+		Line("#define CP_ELEMENT(sz) { ~(__UINTPTR_TYPE__)0, 0, { sz, 0, &cp_owner.module, 1, 0, {0}, 0 }, {-4,-1,0} }");
+		Line("static struct cp_element cp_elements[] __attribute__((unused)) = {");
+		Line("    CP_ELEMENT(1), CP_ELEMENT(2), CP_ELEMENT(4), CP_ELEMENT(8),");
+		Line("    { ~(__UINTPTR_TYPE__)0, 0, {8, 0, &cp_owner.module, 1, 0, {0}, 0}, {0,-8,-1} }");
+		Line("};");
+		Line('_Static_assert(__builtin_offsetof(struct cp_element, ptrs) - __builtin_offsetof(struct cp_element, type) == 160, "array element descriptor map");');
+		Line("#undef CP_ELEMENT");
+		Line("CP_INLINE const struct cp_type *cp_element_type(int size, int pointer) {");
+		Line("    unsigned i = pointer ? 4 : size == 1 ? 0 : size == 2 ? 1 : size == 4 ? 2 : size == 8 ? 3 : 5;");
+		Line("    if (i >= 5) cp_trap(134);");
+		Line("    return &cp_elements[i].type;");
+		Line("}");
+	END WriteOwner;
+
+	PROCEDURE WriteTags (initialize: BOOLEAN);
+		VAR info: TypeInfo; t, base: T.Struct; count, attr, i, level, levels: INTEGER; p: ProcInfo; m: T.Object;
+	BEGIN
+		IF initialize THEN levels := 15 ELSE levels := 0 END;
+		FOR level := 0 TO levels DO
+		info := types;
+		WHILE info # NIL DO
+			t := info.typ;
+			IF (t.comp = rec) & (t.mno = 0) & (~initialize OR (t.extlev = level)) THEN
+				IF ~initialize THEN
+					count := 0; PointerMap(t, 0, FALSE, count);
+					Put("static struct { __UINTPTR_TYPE__ marker; cp_method methods["); Number(t.n);
+					Put("]; struct cp_type type; int ptrs["); Number(count + 2); Put("]; } ");
+					Name("cp_tag", info.id); Put(" __attribute__((unused)) = { .marker = ~(__UINTPTR_TYPE__)0, .type = { .size = ");
+					Number(t.size); Put(", .mod = &cp_owner.module, .id = ");
+					attr := 0;
+					IF t.attribute = T.extAttr THEN attr := 1
+					ELSIF t.attribute = T.limAttr THEN attr := 2
+					ELSIF t.attribute = T.absAttr THEN attr := 3 END;
+					Number(info.nameIndex * 256 + t.extlev * 16 + attr * 4 + 1);
+					Put(" }, .ptrs = { "); count := 0; PointerMap(t, 0, TRUE, count);
+					Number(-(4 * count + 4)); Put(", -1 } };"); out.WriteLn;
+					Put('_Static_assert(__builtin_offsetof(__typeof__('); Name("cp_tag", info.id); Put('), ptrs) - __builtin_offsetof(__typeof__(');
+					Name("cp_tag", info.id); Put('), type) == 160, "Kernel.Type map")'); EndStatement;
+				ELSE
+					(* Entire inheritance chain, in the same order as Kernel.Type.base. *)
+					base := t; i := t.extlev;
+					WHILE (base # NIL) & (i >= 0) DO
+						Indent; Name("cp_tag", info.id); Put(".type.base["); Number(i); Put("] = "); Tag(base); EndStatement;
+						base := base.BaseTyp; DEC(i)
+					END;
+					IF t.BaseTyp # NIL THEN
+						FOR i := 0 TO t.BaseTyp.n - 1 DO
+							Indent; Name("cp_tag", info.id); Put(".methods["); Number(t.n - 1 - i); Put("] = cp_method_at(");
+							Tag(t.BaseTyp); Put(", "); Number(i); Put(")"); EndStatement
+						END
+					END;
+					p := procedures;
+					WHILE p # NIL DO
+						m := p.node.obj;
+						IF (m.mode = method) & (RecordType(m.link.typ) = t) THEN
+							Indent; Name("cp_tag", info.id); Put(".methods["); Number(t.n - 1 - m.num);
+							Put("] = (cp_method)"); Name("p", m.adr); EndStatement
+						END;
+						p := p.next
+					END
+				END
+			END;
+			info := info.next
+		END
 		END
 	END WriteTags;
 
@@ -1624,10 +1819,10 @@ MODULE DevArm64C;
 		END;
 
 		Runtime;
-		Line("static int cp_records_live __attribute__((unused));");
+		WriteOwner;
 		IF moduleMode THEN
 			Line('__attribute__((visibility("default")))');
-			Line("int bbcp_module_records_live_v1(void) { return cp_records_live; }")
+			Line("int bbcp_module_records_live_v2(void) { return cp_owner.records_live; }")
 		END;
 		info := types;
 		WHILE info # NIL DO
@@ -1645,7 +1840,7 @@ MODULE DevArm64C;
 		FOR i := 1 TO T.nofGmod - 1 DO
 			IF T.GlbMod[i].library # NIL THEN ForeignDeclarations(T.GlbMod[i].right) END
 		END;
-		Scope(T.topScope.right, NIL, TRUE);
+		WriteGlobals;
 		WriteTags(FALSE);
 		IF moduleMode THEN
 			Line("static void __attribute__((unused)) cp_type_marker(void) {}");
@@ -1653,6 +1848,8 @@ MODULE DevArm64C;
 		END;
 		WriteProcedures;
 		Open("static void cp_init(void) {");
+		Line("cp_init_globals();");
+		Line("for (unsigned i = 0; i < 5; ++i) cp_elements[i].type.base[0] = &cp_elements[i].type;");
 		WriteTags(TRUE);
 		IF moduleMode THEN ResetGlobals(T.topScope.right) END;
 		Statements(program.right, 0); End;
@@ -1682,7 +1879,7 @@ MODULE DevArm64C;
 		DevCPP.Module(program);
 		IF DevCPM.noerr THEN
 			out.ConnectTo(target); nextId := 0; indentation := 0;
-			importCount := 0; exportCount := 0; dependencyCount := 0; types := NIL;
+			importCount := 0; exportCount := 0; dependencyCount := 0; rootId := 0; types := NIL;
 			current := NIL; procedures := NIL;
 			Generate(program); out.ConnectTo(NIL);
 			IF moduleMode & ~failed THEN

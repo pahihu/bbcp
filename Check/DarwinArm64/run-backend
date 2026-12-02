@@ -10,6 +10,19 @@ case $# in
 	0)
 		"$repo/Dev/Arm64/emit-modules" "$work/modules" "$tests/HostMath.cp" "$tests/HostSort.cp" \
 			"$repo/System/Mod/Utf.odc" "$tests/Backend.cp"
+		cat > "$work/WideHeap.cp" <<'CP'
+MODULE WideHeap;
+	TYPE Ref = POINTER TO ARRAY OF LONGINT;
+	PROCEDURE Main* (): INTEGER;
+		VAR p: Ref;
+	BEGIN NEW(p, 2); RETURN 0 END Main;
+END WideHeap.
+CP
+		if "$repo/Dev/Arm64/emit-modules" "$work/wide" "$work/WideHeap.cp" > "$work/error.log" 2>&1 ||
+			! grep -q 'canonical open-array heap data requires unaligned access support' "$work/error.log"; then
+			cat "$work/error.log" >&2
+			exit 1
+		fi
 		;;
 	1)
 		mkdir "$work/modules"

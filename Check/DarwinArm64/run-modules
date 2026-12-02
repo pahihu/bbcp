@@ -58,6 +58,18 @@ mkdir "$work/staging"
 TMPDIR="$work/staging" "$work/loader-smoke" "$work/good" "$work/bad"
 test -z "$(ls -A "$work/staging")"
 
+# ABI 1 libraries used an incompatible type/heap representation.
+mkdir "$work/old"
+cat > "$work/old/Old.c" <<'C'
+__attribute__((visibility("default"))) const unsigned bbcp_module_v1 = 1;
+C
+make -C "$host" CC="$cc" MODULES="$work/old" modules
+if "$work/bin/bbcp-run" "$work/old" Old Main > "$work/error.log" 2>&1 ||
+    ! grep -q 'invalid native module descriptor' "$work/error.log"; then
+    cat "$work/error.log" >&2
+    exit 1
+fi
+
 # A legacy object or corrupt native file should be diagnosed before loading.
 printf '\106\103\117\157\014\000\000\000' > "$work/good/Native/Code/Worker.ocf"
 if "$work/bin/bbcp-run" "$work/good" NativeWorker Main > "$work/error.log" 2>&1 ||

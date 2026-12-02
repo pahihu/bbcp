@@ -128,15 +128,23 @@ open arrays passed by reference, character string literals and copies,
 pointer allocation and dereference, and noncapturing procedure values.
 Array bounds and pointer dereferences are checked. `NEW` uses zero-initialized
 allocations. By default these allocations live for the process lifetime.
-Where Boehm GC is available, pass `CPPFLAGS=-DBBCP_USE_BOEHM_GC` and include
-`-lgc` in `LDLIBS` to use its conservative collector.
+The current bootstrap allocator is still separate from the original
+Kernel cluster heap. The optional Boehm mode is transitional, not the
+target collector. Where Boehm GC is available, pass
+`CPPFLAGS=-DBBCP_USE_BOEHM_GC` and include `-lgc` in `LDLIBS`.
+One-dimensional heap arrays with eight-byte-aligned elements and nested
+fixed array elements are rejected for now: the original payload offset
+28 is only four-byte aligned, so a C-level typed access would not be
+portable. The direct machine-code backend must implement those accesses.
 
 Native modules can import and export scalar constants, named types,
 variables of supported scalar, pointer and fixed aggregate types, and
 procedures with scalar, pointer or record parameters and one-dimensional
 open arrays of scalars passed by reference. The temporary portable symbol
 files supply layouts and fingerprints. Native data accessors return the
-original module storage. A tagged type used outside its owning module
+original module storage. Native module ABI 2 replaces ABI 1; rebuild all
+modules together, including earlier OCF carriers. The loader rejects v1
+module descriptors even though the OCF container structure is unchanged. A tagged type used outside its owning module
 needs a public record type or a public pointer type naming that record.
 A module whose record types have been allocated stays loaded until the
 loader shuts down, since live objects can still refer to its method code.
@@ -252,22 +260,105 @@ hardware trap unwinder.
 modules and through a C fixture with a record reference, open array,
 root held in a nonvolatile register, and nested Try contexts.
 
-## Work remaining
+## Canonical Kernel object ABI (bootstrap stage)
 
-The full Kernel cannot yet be translated: the backend's private
-`cp_header` and `cp_type` are not the original Kernel block and type
-descriptors. Do not connect `cp_allocate` to the old collector until
-the allocation/header layout, pointer maps, module globals, finalizers
-and unload lifetimes agree. A real Darwin Platform implementation
-(virtual memory, bootstrap/module metadata, stack/frame discovery,
-hardware trap handling and thread policy) is also still needed. The
-floating-point environment uses the platform default rather than x87
-control-word behavior. The source integration seed retains remaining
-compiler-specific routines including COM and bootstrap code; it is not
-a full system build.
+The generated record descriptor now has the original 64-bit Kernel.Type
+prefix. Its first eight bytes hold size and pad, followed by the module
+pointer, packed id, pad, sixteen ancestor addresses, and field-directory
+pointer. The pointer map begins at byte 160. It includes inherited and
+private imported pointers and pointers in fixed arrays. For N ordinary
+pointers the terminator is -(4*N+4), followed by the interface-pointer
+terminator -1. COM/interface pointer maps remain unsupported. The method
+table is in descending address order before the descriptor, with slot 0
+reserved for FINALIZE and an all-ones marker before the table. Method
+numbers follow the original amd64 compiler's tree traversal.
 
-A self-hosting rebuild also needs broader array and string semantics and the
-remaining platform services. Full rich-text layout and interactive embedded
-views still need to be ported.
+A generated record allocation has an eight-byte tag at object-8 and the
+original minimum 32-byte, 16-byte-rounded block stride. Tagged heap arrays
+use the original last/actual/first header with dimension lengths and
+contiguous elements, including the array flag in the tag. Open-array
+formal arguments still use the temporary C address/length view; they are
+not heap objects.
+
+Global variables now occupy a module data structure with offsets relative
+to its varBase and the module descriptor supplies ptrs and nofptrs. The
+descriptor also supplies the module name, type names and ownership
+addresses. Full field and export directories, code/reference ranges,
+import table, registration and reflective signatures for generated
+modules are still to be emitted. The bootstrap loader's BbModule
+descriptor remains in use; it is NOT Kernel.Module registered in the
+system module list.
+
+The allocation is still bootstrap calloc (optionally Boehm) and the
+bootstrap owner has a separate conservative unload pin. **Do not
+register these allocations with the existing collector.** They are
+layout-compatible blocks, not cluster-managed allocations. Full Kernel
+integration must route NEW to Kernel.NewRec and Kernel.NewArr after the
+collector and module registry are available; NewArr's descriptor/address
+argument and its SHORT(ADR(...)) conversions need to be made
+pointer-width-safe. The permanent Kernel implementation determines
+finalization and unload eligibility, not the bootstrap pin.
+
+`Check/DarwinArm64/CanonicalAbi.cp` checks actual descriptor bytes,
+method-table marker and inheritance, private pointer maps, Module.ptrs,
+the record header, one-dimensional integer arrays and fixed pointer
+arrays. It runs with the existing runtime suite.
+
+## Replacing the C backend
+
+Implement a direct AArch64 backend in Component Pascal while retaining
+the C backend as a cross-compile bootstrap and semantic oracle until
+self-hosting succeeds:
+
+1. **Target registration and layouts**: add a distinct ARM64 processor ID,
+   architecture selector and compiler entry point; share the 64-bit
+   data-layout implementation with AMD64 rather than marking ARM code as
+   AMD64. Separate target architecture from pointer width in DevCPM,
+   DevCPT and DevCPE.
+2. **DevCPLarm64**: define operand representations, integer/FP register
+   classes, addressing modes and immediate encodings. Add a testable
+   encoder for loads/stores, ALU operations, branches, FP instructions,
+   calls, prologues and epilogues.
+3. **DevCPCarm64**: implement register allocation, stack frames and
+   spills, integer overflow and floor DIV/MOD, FP operations and
+   conversions, procedure calls, type guards, method dispatch, and
+   allocation calls. Keep SP 16-byte aligned, respect reserved x18
+   and callee-saved register rules, and preserve GC roots across
+   allocation/collection safepoints.
+4. **DevCPVarm64**: lower the complete checked syntax tree (not just
+   the current C subset): records, unaligned data, arrays, open arrays,
+   VAR/IN/OUT, nested procedures/static links, sets, strings,
+   SYSTEM operations, finalizers, traps and native calls. Define the
+   internal CP calling convention explicitly and use Apple's ABI
+   at foreign-call/callback boundaries. Keep Kernel.Call consistent
+   with the chosen internal convention, including aggregate and open
+   array arguments.
+5. **DevCPE and loader/linker**: use the existing metadata, fingerprints,
+   object directories and reference format, extend OCF relocations
+   for ARM64 branches, addresses, imports and literal pools. Extend
+   the native linker with Mach-O ARM64 output, symbol/import
+   resolution, module startup and termination; enforce code/data
+   protection and instruction-cache synchronization. Select and test
+   a Darwin-supported executable mapping/signing policy for dynamic
+   code; do not assume arbitrary writable executable mappings.
+6. **Darwin platform and original Kernel**: implement VM/cluster
+   reservation, stack discovery, trap context and lifecycle hooks;
+   remove x86-only instructions or replace them with portable CP or
+   narrowly scoped ARM64 routines. Register complete Kernel.Module
+   descriptors before initialization, route allocation through the
+   original heap, preserve original finalizers and unload checks.
+   Test repeated collection, interior roots, finalization and unloading.
+7. **Bootstrap**: compile the compiler and required system modules
+   from the working amd64 host using the new direct backend, run
+   the resulting ARM64 compiler, rebuild all system/compiler modules
+   with it, and repeat with the rebuilt compiler. Verify the native
+   loader and editor on Apple Silicon. Only then retire the
+   temporary C backend as the normal build path.
+
+The current source integration seed still contains machine-dependent
+Kernel code, including COM and bootstrap operations, and is not a full
+native Kernel build. The direct backend, original collector registration,
+hardware traps, full reflective metadata and rich document GUI remain
+work items.
 
 [Apple arm64 calling conventions](https://developer.apple.com/documentation/xcode/writing-arm64-code-for-apple-platforms)

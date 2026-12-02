@@ -7,7 +7,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
 if [ "$#" -eq 0 ]; then
-	"$repo/Dev/Arm64/emit-modules" "$work/modules" 		"$tests/Model.cp" "$tests/UseModel.cp" 		"$repo/Darwin/Mod/DarwinMathLib.cp" "$repo/Darwin/Mod/Math.cp" 		"$repo/Darwin/Mod/DarwinSMathLib.cp" "$repo/Darwin/Mod/SMath.cp" 		"$repo/Darwin/Mod/DarwinKernelLib.cp" "$repo/Darwin/Mod/DarwinKernel.cp" 		"$repo/System/Mod/Dates.odc" "$tests/DarwinRuntimeCheck.cp" "$tests/KernelBridgeCheck.cp"
+	"$repo/Dev/Arm64/emit-modules" "$work/modules" 		"$tests/Model.cp" "$tests/UseModel.cp" 		"$repo/Darwin/Mod/DarwinMathLib.cp" "$repo/Darwin/Mod/Math.cp" 		"$repo/Darwin/Mod/DarwinSMathLib.cp" "$repo/Darwin/Mod/SMath.cp" 		"$repo/Darwin/Mod/DarwinKernelLib.cp" "$repo/Darwin/Mod/DarwinKernel.cp" 		"$repo/System/Mod/Dates.odc" "$tests/DarwinRuntimeCheck.cp" "$tests/KernelBridgeCheck.cp" "$tests/CanonicalAbi.cp"
 elif [ "$#" -eq 1 ]; then
 	mkdir "$work/modules"
 	cp "$1/"*.c "$work/modules/"
@@ -30,7 +30,7 @@ case $(uname -s) in
 	*) suffix=so; set -- -ldl ;;
 esac
 rm "$work/modules/"*."$suffix"
-for module in UseModel DarwinRuntimeCheck KernelBridgeCheck; do
+for module in UseModel DarwinRuntimeCheck KernelBridgeCheck CanonicalAbi; do
 	status=0
 	"$work/bin/bbcp-run" "$work/modules" "$module" Main || status=$?
 	if [ "$status" -ne 37 ]; then
