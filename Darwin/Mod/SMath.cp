@@ -1,0 +1,221 @@
+MODULE SMath;
+	(* Darwin implementation of the BlackBox SMath interface. *)
+	IMPORT C := DarwinSMathLib;
+
+	PROCEDURE IsNaN (x: SHORTREAL): BOOLEAN;
+	BEGIN
+		RETURN x # x
+	END IsNaN;
+
+	PROCEDURE Pi* (): SHORTREAL;
+	BEGIN
+		RETURN 3.1415926535897932384626433832795
+	END Pi;
+
+	PROCEDURE Eps* (): SHORTREAL;
+	BEGIN
+		RETURN 1.1920928955078125E-7
+	END Eps;
+
+	PROCEDURE Sqrt* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		ASSERT((x >= 0.0) OR IsNaN(x), 20);
+		RETURN C.Sqrt(x)
+	END Sqrt;
+
+	PROCEDURE Exp* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		RETURN C.Exp(x)
+	END Exp;
+
+	PROCEDURE Ln* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		ASSERT((x >= 0.0) OR IsNaN(x), 20);
+		RETURN C.Ln(x)
+	END Ln;
+
+	PROCEDURE Log* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		ASSERT((x >= 0.0) OR IsNaN(x), 20);
+		RETURN C.Log(x)
+	END Log;
+
+	PROCEDURE Power* (x, y: SHORTREAL): SHORTREAL;
+	BEGIN
+		ASSERT(x >= 0.0, 20);
+		ASSERT((x # 0.0) OR (y # 0.0), 21);
+		ASSERT((x # INF) OR (y # 0.0), 22);
+		ASSERT((x # 1.0) OR (ABS(y) # INF), 23);
+		RETURN C.Power(x, y)
+	END Power;
+
+	PROCEDURE Sin* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		ASSERT(ABS(x) # INF, 20);
+		IF ABS(x) >= 9223372036854775808.0 THEN RETURN 0.0 END;
+		RETURN C.Sin(x)
+	END Sin;
+
+	PROCEDURE Cos* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		ASSERT(ABS(x) # INF, 20);
+		IF ABS(x) >= 9223372036854775808.0 THEN RETURN 1.0 END;
+		RETURN C.Cos(x)
+	END Cos;
+
+	PROCEDURE Tan* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		ASSERT(ABS(x) # INF, 20);
+		IF ABS(x) >= 9223372036854775808.0 THEN RETURN 0.0 END;
+		RETURN C.Tan(x)
+	END Tan;
+
+	PROCEDURE ArcSin* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		ASSERT((ABS(x) <= 1.0) OR IsNaN(x), 20);
+		RETURN C.ArcSin(x)
+	END ArcSin;
+
+	PROCEDURE ArcCos* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		ASSERT((ABS(x) <= 1.0) OR IsNaN(x), 20);
+		RETURN C.ArcCos(x)
+	END ArcCos;
+
+	PROCEDURE ArcTan* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		RETURN C.ArcTan(x)
+	END ArcTan;
+
+	PROCEDURE ArcTan2* (y, x: SHORTREAL): SHORTREAL;
+	BEGIN
+		RETURN C.ArcTan2(y, x)
+	END ArcTan2;
+
+	PROCEDURE Sinh* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		RETURN C.Sinh(x)
+	END Sinh;
+
+	PROCEDURE Cosh* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		RETURN C.Cosh(x)
+	END Cosh;
+
+	PROCEDURE Tanh* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		RETURN C.Tanh(x)
+	END Tanh;
+
+	PROCEDURE ArcSinh* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		RETURN C.ArcSinh(x)
+	END ArcSinh;
+
+	PROCEDURE ArcCosh* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		ASSERT((x >= 1.0) OR IsNaN(x), 20);
+		RETURN C.ArcCosh(x)
+	END ArcCosh;
+
+	PROCEDURE ArcTanh* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		ASSERT((ABS(x) <= 1.0) OR IsNaN(x), 20);
+		RETURN C.ArcTanh(x)
+	END ArcTanh;
+
+	PROCEDURE Floor* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		RETURN C.Floor(x)
+	END Floor;
+
+	PROCEDURE Ceiling* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		RETURN C.Ceiling(x)
+	END Ceiling;
+
+	PROCEDURE Trunc* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		RETURN C.Trunc(x)
+	END Trunc;
+
+	PROCEDURE CopySign* (x, y: SHORTREAL): SHORTREAL;
+	BEGIN
+		RETURN C.CopySign(x, y)
+	END CopySign;
+
+	PROCEDURE IntPower* (x: SHORTREAL; n: INTEGER): SHORTREAL;
+		VAR p: LONGINT; value: SHORTREAL;
+	BEGIN
+		p := LONG(n); value := 1.0;
+		IF p < 0 THEN x := 1.0 / x; p := -p END;
+		WHILE p > 0 DO
+			IF ODD(p) THEN value := value * x END;
+			p := p DIV 2; IF p > 0 THEN x := x * x END
+		END;
+		RETURN value
+	END IntPower;
+
+	PROCEDURE SinCos* (x: SHORTREAL; OUT s, c: SHORTREAL);
+	BEGIN
+		s := Sin(x); c := Cos(x)
+	END SinCos;
+
+	PROCEDURE Round* (x: SHORTREAL): SHORTREAL;
+		VAR f: SHORTREAL;
+	BEGIN
+		IF (ABS(x) = INF) OR IsNaN(x) OR (x = 0.0) THEN RETURN x END;
+		f := Floor(x);
+		IF x - f >= 0.5 THEN
+			IF f = -1.0 THEN RETURN CopySign(0.0, x) END;
+			RETURN f + 1.0
+		END;
+		RETURN f
+	END Round;
+
+	PROCEDURE Frac* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		ASSERT(ABS(x) # INF, 20); RETURN x - Trunc(x)
+	END Frac;
+
+	PROCEDURE Mod1* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		ASSERT(ABS(x) # INF, 20); RETURN x - Floor(x)
+	END Mod1;
+
+	PROCEDURE Sign* (x: SHORTREAL): SHORTREAL;
+	BEGIN
+		IF x = 0.0 THEN RETURN x END; RETURN CopySign(1.0, x)
+	END Sign;
+
+	PROCEDURE SignBit* (x: SHORTREAL): BOOLEAN;
+	BEGIN
+		RETURN CopySign(1.0, x) < 0.0
+	END SignBit;
+
+	PROCEDURE Mantissa* (x: SHORTREAL): SHORTREAL;
+		VAR exponent: INTEGER;
+	BEGIN
+		IF IsNaN(x) THEN RETURN CopySign(1.5, x) END;
+		IF ABS(x) = INF THEN RETURN CopySign(1.0, x) END;
+		IF x = 0.0 THEN RETURN x END;
+		RETURN C.Split(x, exponent) * 2.0
+	END Mantissa;
+
+	PROCEDURE Exponent* (x: SHORTREAL): INTEGER;
+		VAR mantissa: SHORTREAL; exponent: INTEGER;
+	BEGIN
+		IF IsNaN(x) OR (ABS(x) = INF) THEN RETURN MAX(INTEGER) END;
+		IF x = 0.0 THEN RETURN 0 END;
+		mantissa := C.Split(x, exponent); RETURN exponent - 1
+	END Exponent;
+
+	PROCEDURE Real* (m: SHORTREAL; e: INTEGER): SHORTREAL;
+	BEGIN
+		IF m = 0.0 THEN RETURN m END;
+		ASSERT(~IsNaN(m) & (ABS(m) >= 1.0) & (ABS(m) < 2.0), 20);
+		IF e = MAX(INTEGER) THEN RETURN CopySign(INF, m) END;
+		RETURN C.Scale(m, e)
+	END Real;
+
+END SMath.

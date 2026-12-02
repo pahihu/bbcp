@@ -5,6 +5,8 @@
  * The arm64 symbol files are consumed by the compiler only. */
 #define BBCP_MODULE_ABI 1u
 #define BBCP_MODULE_SYMBOL "bbcp_module_v1"
+/* Optional query for modules with heap record tags resident in their image. */
+#define BBCP_RECORDS_SYMBOL "bbcp_module_records_live_v1"
 
 typedef void (*BbProc)(void);
 

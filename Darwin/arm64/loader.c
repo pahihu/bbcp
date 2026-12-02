@@ -25,6 +25,7 @@ typedef struct Image Image;
 struct Image {
     void *handle;
     const BbModule *module;
+    int (*records_live)(void);
     Image *next;
 };
 
@@ -90,19 +91,37 @@ static void clear_slots(const BbModule *module)
 
 static void close_image(Image *image)
 {
-    image->module->finalize();
     clear_slots(image->module);
     dlclose(image->handle);
     free(image);
 }
 
+static int has_live_records(const Image *image)
+{
+    return image->records_live && image->records_live();
+}
+
 static void unload_until(BbLoader *loader, const Image *keep)
 {
+    /* Finalizers may use objects received from other still-mapped modules. */
+    for (Image *image = loader->images; image != keep; image = image->next) {
+        image->module->finalize();
+    }
     while (loader->images != keep) {
         Image *image = loader->images;
         loader->images = image->next;
         close_image(image);
     }
+}
+
+static void rollback(BbLoader *loader, const Image *keep)
+{
+    for (Image *image = loader->images; image != keep; image = image->next) {
+        if (has_live_records(image)) {
+            return;
+        }
+    }
+    unload_until(loader, keep);
 }
 
 static int depends_on(const BbModule *module, const char *name)
@@ -224,7 +243,12 @@ static Image *load(BbLoader *loader, const char *name, const Loading *parent)
         return NULL;
     }
     module->initialize();
-    *image = (Image){handle, module, loader->images};
+    *image = (Image){
+        .handle = handle,
+        .module = module,
+        .records_live = (int (*)(void))dlsym(handle, BBCP_RECORDS_SYMBOL),
+        .next = loader->images
+    };
     loader->images = image;
     return image;
 }
@@ -269,13 +293,13 @@ int bb_loader_call(BbLoader *loader, const char *module, const char *command, in
     Image *previous = loader->images;
     Image *image = load(loader, module, NULL);
     if (!image) {
-        unload_until(loader, previous);
+        rollback(loader, previous);
         return 0;
     }
     const BbExport *item = find_export(image->module, command);
     if (!item || (item->command != BB_VOID_COMMAND && item->command != BB_INTEGER_COMMAND)) {
         errorf(loader, "%s.%s is not an exported command", module, command);
-        unload_until(loader, previous);
+        rollback(loader, previous);
         return 0;
     }
     if (item->command == BB_VOID_COMMAND) {
@@ -309,7 +333,12 @@ int bb_loader_unload(BbLoader *loader, const char *module)
         }
     }
     Image *image = *link;
+    if (has_live_records(image)) {
+        errorf(loader, "%s owns types of allocated records", module);
+        return 0;
+    }
     *link = image->next;
+    image->module->finalize();
     close_image(image);
     return 1;
 }

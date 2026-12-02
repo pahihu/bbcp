@@ -8,16 +8,16 @@ MODULE DevArm64C;
 	CONST
 		(* Frontend object modes and node classes, documented in DevCPT. *)
 		var = 1; varPar = 2; con = 3; typ = 5; localProc = 6; exportedProc = 7;
-		inlineProc = 9; importedMod = 11;
-		ccall = -10; get = 24;
+		inlineProc = 9; importedMod = 11; method = 13;
+		ccall = -10; get = 24; put = 25;
 		field = 4; arr = 2; openArr = 3; rec = 4; inPar = 3;
-		nVar = 0; nVarPar = 1; nField = 2; nDeref = 3; nIndex = 4; nConst = 7; nProc = 9; nRange = 10; nMon = 11; nDy = 12; nCall = 13;
+		nVar = 0; nVarPar = 1; nField = 2; nDeref = 3; nIndex = 4; nGuard = 5; nConst = 7; nProc = 9; nRange = 10; nMon = 11; nDy = 12; nCall = 13;
 		nInitType = 14; nEnter = 18; nAssign = 19; nIf = 20; nCase = 21; nWhile = 22; nRepeat = 23; nLoop = 24;
-		nExit = 25; nReturn = 26; nTrap = 28;
+		nExit = 25; nReturn = 26; nWith = 27; nTrap = 28;
 		(* Operators from DevCPB. *)
 		times = 1; slash = 2; div = 3; mod = 4; and = 5; plus = 6; minus = 7; or = 8;
 		eql = 9; neq = 10; lss = 11; leq = 12; gtr = 13; geq = 14;
-		member = 15; ash = 17; msk = 18; len = 19;
+		member = 15; is = 16; ash = 17; msk = 18; len = 19;
 		conv = 20; adr = 24; bit = 26; reinterpret = 29; abs = 21; odd = 23; not = 33;
 
 	TYPE
@@ -129,13 +129,13 @@ MODULE DevArm64C;
 				ELSE PrepareType(t.BaseTyp)
 				END
 			| rec:
-				IF (t.sysflag # 0) OR (t.link = NIL) & (t.BaseTyp = NIL) THEN
-					Error("records require default layout and at least one field"); RETURN
-				END;
+				IF t.sysflag # 0 THEN Error("records require default layout"); RETURN END;
 				PrepareType(t.BaseTyp);
 				f := t.link;
-				WHILE (f # NIL) & (f.mode = field) DO PrepareType(f.typ); f := f.link END;
-				IF f # NIL THEN Error("record methods are unsupported"); RETURN END;
+				WHILE (f # NIL) & (f.mode = field) DO
+					IF f.typ # T.undftyp THEN PrepareType(f.typ) END;
+					f := f.link
+				END;
 				IF ~failed THEN DevCPVamd64.TypeSize(t) END
 			ELSE Error("unsupported compound type")
 			END
@@ -180,9 +180,21 @@ MODULE DevArm64C;
 	BEGIN
 		IF f = NIL THEN Put("void") END;
 		WHILE f # NIL DO
-			CType(f.typ);
-			IF (f.mode = varPar) & (f.typ.comp # openArr) THEN Put(" *") ELSE Put(" ") END;
-			IF named THEN Name("v", f.adr) END;
+			IF f.typ.comp = rec THEN
+				IF f.mode = varPar THEN Put("void *") ELSE Put("const void *") END
+			ELSE
+				CType(f.typ);
+				IF (f.mode = varPar) & (f.typ.comp # openArr) THEN Put(" *") ELSE Put(" ") END
+			END;
+			IF named THEN
+				IF (f.typ.comp = rec) & (f.mode # varPar) THEN Name("record_in", f.adr)
+				ELSE Name("v", f.adr)
+				END
+			END;
+			IF (f.mode = varPar) & (f.typ.comp = rec) THEN
+				Put(", const struct cp_type *");
+				IF named THEN Name("tag", f.adr) END
+			END;
 			f := f.link;
 			IF f # NIL THEN Put(", ") END
 		END
@@ -243,30 +255,41 @@ MODULE DevArm64C;
 		DefineType(t.BaseTyp);
 		IF t.comp = rec THEN
 			f := t.link;
-			WHILE f # NIL DO DefineType(f.typ); f := f.link END
+			WHILE (f # NIL) & (f.mode = field) DO DefineType(f.typ); f := f.link END
 		END;
 		CType(t); Put(" {"); out.WriteLn; INC(indentation);
 		IF t.comp = rec THEN
 			offset := 0;
 			IF t.BaseTyp # NIL THEN
-				Indent; CType(t.BaseTyp); Put(" base"); EndStatement;
+				IF t.BaseTyp.size # 0 THEN
+					Indent; CType(t.BaseTyp); Put(" base"); EndStatement
+				END;
 				offset := t.BaseTyp.size
 			END;
 			f := t.link;
-			WHILE f # NIL DO
-				Padding(offset, f.adr - offset);
-				Indent; CType(f.typ); Put(" "); FieldName(f); EndStatement;
-				offset := f.adr + f.typ.size; f := f.link
+			WHILE (f # NIL) & (f.mode = field) DO
+				IF f.typ # T.undftyp THEN
+					Padding(offset, f.adr - offset);
+					Indent; CType(f.typ); Put(" "); FieldName(f); EndStatement;
+					offset := f.adr + f.typ.size
+				END;
+				f := f.link
 			END;
 			Padding(offset, t.size - offset);
 			DEC(indentation);
-			Put("} __attribute__((aligned("); Number(MIN(t.size, t.align)); Put(")))"); EndStatement;
+			IF t.size = 0 THEN Line("};")
+			ELSE
+				Put("} __attribute__((aligned("); Number(MIN(t.size, t.align)); Put(")))"); EndStatement
+			END;
 			Put("_Static_assert(sizeof("); CType(t); Put(') == '); Number(t.size);
 			Put(', "record size")'); EndStatement;
 			f := t.link;
-			WHILE f # NIL DO
-				Put("_Static_assert(__builtin_offsetof("); CType(t); Put(", "); FieldName(f);
-				Put(") == "); Number(f.adr); Put(', "record field offset")'); EndStatement; f := f.link
+			WHILE (f # NIL) & (f.mode = field) DO
+				IF f.typ # T.undftyp THEN
+					Put("_Static_assert(__builtin_offsetof("); CType(t); Put(", "); FieldName(f);
+					Put(") == "); Number(f.adr); Put(', "record field offset")'); EndStatement
+				END;
+				f := f.link
 			END
 		ELSE
 			Indent; CType(t.BaseTyp); Put(" data["); Number(t.n); Put("]"); EndStatement;
@@ -300,7 +323,7 @@ MODULE DevArm64C;
 			END;
 			RETURN TRUE
 		END;
-		RETURN Scalar(t) OR (native & (t.form = T.Pointer))
+		RETURN Scalar(t) OR (t.form = T.Pointer) OR (~native & (t.comp = rec))
 			OR (~native & (t.comp = openArr) & ~t.untagged & Scalar(t.BaseTyp))
 	END BoundaryType;
 
@@ -321,6 +344,13 @@ MODULE DevArm64C;
 		END
 	END CheckSignature;
 
+	PROCEDURE DataExport (o: T.Object): BOOLEAN;
+	BEGIN
+		RETURN (o.mode = var) & (Scalar(o.typ) OR (o.typ.form = T.Pointer) OR (o.typ.comp IN {rec, arr}))
+			OR (o.mode = con) & Scalar(o.typ)
+			OR (o.mode = typ) & ((o.typ.comp IN {arr, rec}) OR (o.typ.form = T.Pointer) OR Scalar(o.typ))
+	END DataExport;
+
 	PROCEDURE CollectImports (o: T.Object);
 	BEGIN
 		IF (o = NIL) OR failed THEN RETURN END;
@@ -334,6 +364,8 @@ MODULE DevArm64C;
 				END
 			ELSIF (o.mode = exportedProc) & (o.sysflag = 0) THEN
 				CheckSignature(o, FALSE); o.adr := importCount; INC(importCount)
+			ELSIF DataExport(o) THEN
+				PrepareType(o.typ); o.adr := importCount; INC(importCount)
 			ELSE Error("unsupported native module import")
 			END
 		END;
@@ -360,6 +392,9 @@ MODULE DevArm64C;
 		VAR f: T.Object; fp: INTEGER; hasBoolean: BOOLEAN;
 	BEGIN
 		T.FPrintObj(p); fp := p.fprint;
+		IF p.mode # exportedProc THEN
+			DevCPM.FPrint(fp, p.mode + 64); RETURN fp
+		END;
 		hasBoolean := p.typ.form = T.Bool; f := p.link;
 		WHILE f # NIL DO
 			hasBoolean := hasBoolean OR (f.typ.form = T.Bool); f := f.link
@@ -385,16 +420,90 @@ MODULE DevArm64C;
 	BEGIN
 		IF (o = NIL) OR failed THEN RETURN END;
 		ExportEntries(o.left);
-		IF (o.mode = exportedProc) & (o.vis # 0) THEN
+		IF (o.vis # 0) & ((o.mode = exportedProc) OR (T.libName = "") & DataExport(o)) THEN
 			Indent; Put("{ "); Quoted(o.name^); Put(", "); Number(InterfaceFingerprint(o));
-			IF (o.link = NIL) & (o.typ.form = T.NoTyp) THEN Put(", BB_VOID_COMMAND")
-			ELSIF (o.link = NIL) & (o.typ.form = T.Int32) THEN Put(", BB_INTEGER_COMMAND")
+			IF (o.mode = exportedProc) & (o.link = NIL) & (o.typ.form = T.NoTyp) THEN Put(", BB_VOID_COMMAND")
+			ELSIF (o.mode = exportedProc) & (o.link = NIL) & (o.typ.form = T.Int32) THEN Put(", BB_INTEGER_COMMAND")
 			ELSE Put(", BB_PROCEDURE")
 			END;
-			Put(", (BbProc)"); Name("p", o.adr); Put(" },"); out.WriteLn
+			Put(", (BbProc)");
+			IF o.mode = var THEN Name("cp_data", o.adr)
+			ELSIF o.mode = exportedProc THEN Name("p", o.adr)
+			ELSIF (o.mode = typ) & ((o.typ.comp = rec) OR
+					(o.typ.form = T.Pointer) & (o.typ.BaseTyp # NIL) & (o.typ.BaseTyp.comp = rec)) THEN
+				Name("cp_record", o.adr)
+			ELSE Put("cp_type_marker")
+			END;
+			Put(" },"); out.WriteLn
 		END;
 		ExportEntries(o.right)
 	END ExportEntries;
+
+	PROCEDURE RecordType (t: T.Struct): T.Struct;
+	BEGIN
+		IF (t # NIL) & (t.form = T.Pointer) THEN t := t.BaseTyp END;
+		IF (t # NIL) & (t.comp = rec) THEN RETURN t END;
+		RETURN NIL
+	END RecordType;
+
+	PROCEDURE TypeExport (scope: T.Object; t: T.Struct): T.Object;
+		VAR result: T.Object;
+	BEGIN
+		IF scope = NIL THEN RETURN NIL END;
+		IF (scope.mode = typ) & (scope.vis # 0) & (RecordType(scope.typ) = t) THEN RETURN scope END;
+		result := TypeExport(scope.left, t);
+		IF result # NIL THEN RETURN result END;
+		RETURN TypeExport(scope.right, t)
+	END TypeExport;
+
+	PROCEDURE Tag (t: T.Struct);
+		VAR info: TypeInfo; o: T.Object;
+	BEGIN
+		IF t = NIL THEN Error("missing record type"); RETURN END;
+		IF t.mno = 0 THEN
+			info := FindType(t);
+			IF info = NIL THEN Error("unprepared record type")
+			ELSE Put("&"); Name("cp_tag", info.id)
+			END
+		ELSE
+			o := TypeExport(T.GlbMod[t.mno].right, t);
+			IF (o = NIL) OR ~o.used THEN Error("record type requires a public declaration in its owner")
+			ELSE
+				Put("((const struct cp_type *(*)(void))cp_slots["); Number(o.adr); Put("])()")
+			END
+		END
+	END Tag;
+
+	PROCEDURE BindRecordImports;
+		VAR info: TypeInfo; o: T.Object;
+	BEGIN
+		info := types;
+		WHILE info # NIL DO
+			IF (info.typ.comp = rec) & (info.typ.mno # 0) THEN
+				o := TypeExport(T.GlbMod[info.typ.mno].right, info.typ);
+				IF (o # NIL) & ~o.used THEN o.used := TRUE; o.adr := importCount; INC(importCount) END
+			END;
+			info := info.next
+		END
+	END BindRecordImports;
+
+	PROCEDURE WriteDataAccessors (o: T.Object);
+		VAR t: T.Struct;
+	BEGIN
+		IF o = NIL THEN RETURN END;
+		WriteDataAccessors(o.left);
+		IF (o.mode = var) & (o.vis # 0) THEN
+			Put("static void *"); Name("cp_data", o.adr); Put("(void) { return &");
+			Name("v", o.adr); Line("; }")
+		ELSIF (o.mode = typ) & (o.vis # 0) THEN
+			t := RecordType(o.typ);
+			IF t # NIL THEN
+				Put("static const struct cp_type *"); Name("cp_record", o.adr);
+				Put("(void) { return "); Tag(t); Line("; }")
+			END
+		END;
+		WriteDataAccessors(o.right)
+	END WriteDataAccessors;
 
 	PROCEDURE Descriptor;
 		VAR i: INTEGER;
@@ -485,25 +594,40 @@ MODULE DevArm64C;
 		IF (o = NIL) OR failed THEN RETURN END;
 		Scope(o.left, p, declare);
 		IF moduleMode & ~declare & (p = NIL) & (o.vis # 0) & (o.mode # exportedProc) THEN
-			IF (T.libName = "") OR ~((o.mode = con) & Scalar(o.typ)
-					OR (o.mode = typ) & BoundaryType(o.typ, TRUE)) THEN
-				Error("unsupported module export"); RETURN
+			IF T.libName = "" THEN
+				IF ~DataExport(o) THEN Error("unsupported module export"); RETURN END;
+				PrepareType(o.typ); o.adr := Fresh(); INC(exportCount)
+			ELSIF ~((o.mode = con) & Scalar(o.typ) OR (o.mode = typ) & BoundaryType(o.typ, TRUE)) THEN
+				Error("unsupported foreign module export"); RETURN
 			END
 		END;
 		CASE o.mode OF
 		| var, varPar:
 			IF ~declare THEN
 				PrepareType(o.typ); o.adr := Fresh();
-				IF p # NIL THEN o.linkadr := current.slots; INC(current.slots) END;
+				IF p # NIL THEN
+					o.linkadr := current.slots; INC(current.slots);
+					IF (o.mode = varPar) & (o.typ.comp = rec) THEN INC(current.slots) END
+				END;
 				IF (o.typ.comp = openArr) & ((o.mode # varPar) OR ~ParamOf(p, o)) THEN
 					Error("open arrays require a reference parameter")
 				END
-			ELSIF ~ParamOf(p, o) THEN
+			ELSIF ParamOf(p, o) THEN
+				IF (o.mode = var) & (o.typ.comp = rec) THEN
+					Indent; CType(o.typ); Put(" "); Name("v", o.adr); EndStatement;
+					Indent; Put("__builtin_memcpy(&"); Name("v", o.adr); Put(", ");
+					Name("record_in", o.adr); Put(", sizeof("); CType(o.typ);
+					Put("))"); EndStatement
+				END
+			ELSE
 				Indent;
 				IF p = NIL THEN Put("static ") END;
-				CType(o.typ); Put(" "); Name("v", o.adr); Put(" = {0}"); EndStatement
+				CType(o.typ); Put(" "); Name("v", o.adr);
+				IF (o.typ.comp = rec) & (o.typ.size = 0) THEN Put(" = {}") ELSE Put(" = {0}") END;
+				EndStatement
 			END
-		| typ: (* Emit types on demand from declarations that use them. *)
+		| typ:
+			IF ~declare & (RecordType(o.typ) # NIL) THEN PrepareType(o.typ) END
 		| con, localProc, exportedProc:
 		| inlineProc: Error("machine-code procedures need an ARM64 implementation")
 		| importedMod: IF ~moduleMode THEN Error("imports are unsupported") END
@@ -519,7 +643,11 @@ MODULE DevArm64C;
 		IF o.mode IN {var, varPar} THEN
 			Indent; Put("cp_locals["); Number(o.linkadr); Put("] = ");
 			IF (o.mode # varPar) OR (o.typ.comp = openArr) THEN Put("&") END;
-			Name("v", o.adr); EndStatement
+			Name("v", o.adr); EndStatement;
+			IF (o.mode = varPar) & (o.typ.comp = rec) THEN
+				Indent; Put("cp_locals["); Number(o.linkadr + 1); Put("] = (void *)");
+				Name("tag", o.adr); EndStatement
+			END
 		END;
 		FrameSlots(o.right)
 	END FrameSlots;
@@ -539,14 +667,16 @@ MODULE DevArm64C;
 		IF o = NIL THEN RETURN END;
 		ResetGlobals(o.left);
 		IF o.mode = var THEN
-			Indent; Name("v", o.adr); Put(" = ("); CType(o.typ); Put("){0}"); EndStatement
+			Indent; Name("v", o.adr); Put(" = ("); CType(o.typ);
+			IF (o.typ.comp = rec) & (o.typ.size = 0) THEN Put("){}") ELSE Put("){0}") END;
+			EndStatement
 		END;
 		ResetGlobals(o.right)
 	END ResetGlobals;
 
 	PROCEDURE Designator (n: T.Node): BOOLEAN;
 	BEGIN
-		RETURN (n # NIL) & (n.class IN {nVar, nVarPar, nField, nDeref, nIndex})
+		RETURN (n # NIL) & (n.class IN {nVar, nVarPar, nField, nDeref, nIndex, nGuard})
 	END Designator;
 
 	PROCEDURE ^ Expr (n: T.Node): INTEGER;
@@ -558,17 +688,16 @@ MODULE DevArm64C;
 		END
 	END Length;
 
-	PROCEDURE FieldPath (f: T.Object; t: T.Struct);
-		VAR item: T.Object;
+	PROCEDURE RecordTag (n: T.Node; address: INTEGER);
 	BEGIN
-		WHILE t # NIL DO
-			item := t.link;
-			WHILE (item # NIL) & (item # f) DO item := item.link END;
-			IF item # NIL THEN FieldName(f); RETURN END;
-			t := t.BaseTyp; Put("base.")
-		END;
-		Error("field is missing from its record")
-	END FieldPath;
+		WHILE n.class = nGuard DO n := n.left END;
+		IF n.class = nDeref THEN
+			Put("cp_record_type("); Name("a", address); Put(")")
+		ELSIF n.class = nVarPar THEN
+			FrameAt(n.obj.mnolev); Put("->slots["); Number(n.obj.linkadr + 1); Put("]")
+		ELSE Tag(n.typ)
+		END
+	END RecordTag;
 
 	PROCEDURE Address (n: T.Node): INTEGER;
 		VAR id, base, index: INTEGER;
@@ -577,35 +706,50 @@ MODULE DevArm64C;
 		IF ~Designator(n) THEN Error("expected an addressable designator"); RETURN 0 END;
 		base := 0; index := 0;
 		CASE n.class OF
-		| nField, nIndex:
+		| nField, nIndex, nGuard:
 			base := Address(n.left);
 			IF n.class = nIndex THEN index := Expr(n.right) END
 		| nDeref:
 			IF n.subcl # 0 THEN Error("string dereference is unsupported"); RETURN 0 END;
 			base := Expr(n.left)
 		| nVar, nVarPar:
-			IF n.obj.mnolev < 0 THEN Error("imported variables are unsupported"); RETURN 0 END
+			IF (n.obj.mnolev < 0) & (~n.obj.used OR Foreign(n.obj) OR ~DataExport(n.obj)) THEN
+				Error("unsupported imported variable"); RETURN 0
+			END
 		END;
 		IF failed THEN RETURN 0 END;
+		IF (n.class = nGuard) & (n.typ.comp = rec) THEN
+			Indent; Put("cp_require_type("); RecordTag(n.left, base); Put(", "); Tag(n.typ);
+			Put(")"); EndStatement
+		END;
 		id := Fresh(); Indent; CType(n.typ); Put(" *"); Name("a", id); Put(" = ");
 		CASE n.class OF
 		| nVar, nVarPar:
-			IF (current # NIL) & (n.obj.mnolev > 0) & (n.obj.mnolev <= current.node.obj.mnolev) THEN
+			IF n.obj.mnolev < 0 THEN
+				Put("((void *(*)(void))cp_slots["); Number(n.obj.adr); Put("])()")
+			ELSIF (current # NIL) & (n.obj.mnolev > 0) & (n.obj.mnolev <= current.node.obj.mnolev) THEN
 				FrameAt(n.obj.mnolev); Put("->slots["); Number(n.obj.linkadr); Put("]")
 			ELSE
 				IF (n.obj.mode # varPar) OR (n.typ.comp = openArr) THEN Put("&") END;
 				Name("v", n.obj.adr)
 			END
 		| nField:
-			Put("&"); Name("a", base); Put("->"); FieldPath(n.obj, n.left.typ)
+			Put("("); CType(n.typ); Put(" *)((unsigned char *)"); Name("a", base);
+			Put(" + "); Number(n.obj.adr); Put(")")
 		| nDeref:
 			Put("cp_nonnull("); Temp(base); Put(")")
+		| nGuard:
+			IF n.typ.comp # rec THEN Error("pointer guards are values") END;
+			Put("(void *)"); Name("a", base)
 		| nIndex:
 			IF n.left.typ.comp = openArr THEN
 				Put("&(("); CType(n.typ); Put(" *)"); Name("a", base); Put("->data)[")
-			ELSE Put("&"); Name("a", base); Put("->data[")
+			ELSE
+				Put("("); CType(n.typ); Put(" *)((unsigned char *)"); Name("a", base); Put(" + sizeof(");
+				CType(n.typ); Put(") * ")
 			END;
-			Put("cp_index("); Temp(index); Put(", "); Length(n.left.typ, base); Put(")]")
+			Put("cp_index("); Temp(index); Put(", "); Length(n.left.typ, base);
+			IF n.left.typ.comp = openArr THEN Put(")]") ELSE Put("))") END
 		END;
 		EndStatement;
 		RETURN id
@@ -669,6 +813,33 @@ MODULE DevArm64C;
 		EndStatement; RETURN id
 	END ValueFor;
 
+	PROCEDURE CopyRecordArgument (n: T.Node; t: T.Struct): INTEGER;
+		VAR address, id: INTEGER;
+	BEGIN
+		address := Address(n); id := Fresh();
+		Indent; CType(t); Put(" "); Name("record_arg", id); EndStatement;
+		Indent; Put("__builtin_memcpy(&"); Name("record_arg", id); Put(", "); Name("a", address);
+		Put(", sizeof("); CType(t); Put("))"); EndStatement;
+		RETURN id
+	END CopyRecordArgument;
+
+	PROCEDURE MethodName (p: T.Object; receiver: T.Node; value: INTEGER; super: BOOLEAN);
+		VAR t: T.Struct;
+	BEGIN
+		Put("(("); CType(p.typ); Put(" (*)("); Parameters(p.link, FALSE);
+		Put("))cp_lookup_method(");
+		IF super THEN
+			t := RecordType(p.link.typ);
+			IF (t = NIL) OR (t.BaseTyp = NIL) THEN Error("missing base receiver type")
+			ELSE Tag(t.BaseTyp)
+			END
+		ELSIF p.link.typ.form = T.Pointer THEN
+			Put("cp_record_type("); Temp(value); Put(")")
+		ELSE RecordTag(receiver, value)
+		END;
+		Put(", "); Number(p.num); Put("))")
+	END MethodName;
+
 	PROCEDURE Call (n: T.Node; id: INTEGER);
 		VAR p, f, formal: T.Object; a: T.Node; values: Args; i, v, callee: INTEGER;
 	BEGIN
@@ -676,8 +847,8 @@ MODULE DevArm64C;
 		IF n.left = NIL THEN Error("missing call designator"); RETURN END;
 		IF n.left.class = nProc THEN
 			p := n.left.obj;
-			IF (p = NIL) OR ~(p.mode IN {localProc, exportedProc})
-					OR (p.mnolev < 0) & (~moduleMode OR ~p.used) THEN
+			IF (p = NIL) OR ~(p.mode IN {localProc, exportedProc, method})
+					OR (p.mode # method) & (p.mnolev < 0) & (~moduleMode OR ~p.used) THEN
 				Error("expected a supported procedure"); RETURN
 			END;
 			formal := p.link
@@ -700,7 +871,7 @@ MODULE DevArm64C;
 				ELSE Error("unsupported open-array argument"); RETURN
 				END
 			ELSIF f.mode = varPar THEN
-				IF Designator(a) & ((a.typ = f.typ) OR (f.typ.comp = rec) & T.Extends(a.typ, f.typ)) THEN
+				IF Designator(a) & ((T.EqualType(a.typ, f.typ)) OR (f.typ.comp = rec) & T.Extends(a.typ, f.typ)) THEN
 					values[i] := Address(a)
 				ELSIF f.vis = inPar THEN
 					v := ValueFor(a, f.typ); values[i] := Fresh();
@@ -708,12 +879,16 @@ MODULE DevArm64C;
 					Indent; CType(f.typ); Put(" *"); Name("a", values[i]); Put(" = &"); Name("in", values[i]); EndStatement
 				ELSE Error("unsupported reference argument"); RETURN
 				END
+			ELSIF f.typ.comp = rec THEN values[i] := CopyRecordArgument(a, f.typ)
 			ELSE values[i] := ValueFor(a, f.typ)
 			END;
 			INC(i); f := f.link; a := a.link
 		END;
 		IF id = 0 THEN Indent ELSE TempDecl(id, n.typ) END;
-		IF p = NIL THEN Temp(callee) ELSE ProcedureName(p) END;
+		IF p = NIL THEN Temp(callee)
+		ELSIF p.mode = method THEN MethodName(p, n.right, values[0], n.left.subcl = 1)
+		ELSE ProcedureName(p)
+		END;
 		Put("(");
 		IF (p # NIL) & (p.mnolev > 0) THEN
 			FrameAt(p.mnolev); IF p.link # NIL THEN Put(", ") END
@@ -730,8 +905,9 @@ MODULE DevArm64C;
 				END;
 				Put("}")
 			ELSIF f.mode = varPar THEN
-				IF f.typ.comp = rec THEN Put("("); CType(f.typ); Put(" *)") END;
-				Name("a", values[i])
+				Name("a", values[i]);
+				IF f.typ.comp = rec THEN Put(", "); RecordTag(a, values[i]) END
+			ELSIF f.typ.comp = rec THEN Put("&"); Name("record_arg", values[i])
 			ELSE Narrow(f.typ, values[i])
 			END;
 			INC(i); f := f.link; a := a.link
@@ -845,6 +1021,20 @@ MODULE DevArm64C;
 		EndStatement
 	END ReadDesignator;
 
+	PROCEDURE TypeTest (n: T.Node; target: T.Struct; id: INTEGER);
+		VAR value: INTEGER;
+	BEGIN
+		IF n.typ.form = T.Pointer THEN
+			IF n.typ.untagged OR (RecordType(n.typ) = NIL) THEN Error("type tests require a tagged record pointer"); RETURN END;
+			value := Expr(n);
+			TempDecl(id, T.booltyp); Put("cp_is(cp_record_type("); Temp(value); Put("), ")
+		ELSE
+			value := Address(n);
+			TempDecl(id, T.booltyp); Put("cp_is("); RecordTag(n, value); Put(", ")
+		END;
+		Tag(RecordType(target)); Put(")"); EndStatement
+	END TypeTest;
+
 	PROCEDURE Expr (n: T.Node): INTEGER;
 		VAR id, value, high: INTEGER;
 	BEGIN
@@ -857,13 +1047,35 @@ MODULE DevArm64C;
 		| nConst: TempDecl(id, n.typ); Const(n); EndStatement
 		| nVar, nVarPar, nField, nIndex, nDeref:
 			ReadDesignator(n, id)
+		| nGuard:
+			IF n.typ.form = T.Pointer THEN
+				IF n.left.typ.untagged OR (RecordType(n.left.typ) = NIL) THEN
+					Error("type guards require a tagged record pointer"); RETURN 0
+				END;
+				value := Expr(n.left);
+				Indent; Put("cp_require_type(cp_record_type("); Temp(value); Put("), ");
+				Tag(RecordType(n.typ)); Put(")"); EndStatement;
+				TempDecl(id, n.typ); Temp(value); EndStatement
+			ELSE ReadDesignator(n, id)
+			END
 		| nCall: Call(n, id)
 		| nDy: Dyadic(n, id)
 		| nRange:
 			value := Expr(n.left); high := Expr(n.right);
 			TempDecl(id, n.typ); Put("cp_range("); Temp(value); Put(", "); Temp(high); Put(")"); EndStatement
 		| nMon:
-			IF n.subcl = adr THEN value := Address(n.left) ELSE value := Expr(n.left) END;
+			IF n.subcl = is THEN TypeTest(n.left, n.obj.typ, id); RETURN id END;
+			IF n.subcl = adr THEN
+				IF n.left.class = nProc THEN
+					IF (n.left.obj.mnolev > 0) OR ~(n.left.obj.mode IN {localProc, exportedProc}) THEN
+						Error("SYSTEM.ADR requires a noncapturing procedure"); RETURN 0
+					END;
+					TempDecl(id, n.typ); Put("(long long)(__UINTPTR_TYPE__)(");
+					ProcedureName(n.left.obj); Put(")"); EndStatement; RETURN id
+				END;
+				value := Address(n.left)
+			ELSE value := Expr(n.left)
+			END;
 			TempDecl(id, n.typ);
 			CASE n.subcl OF
 			| adr: Put("(long long)(__UINTPTR_TYPE__)"); Name("a", value)
@@ -909,16 +1121,17 @@ MODULE DevArm64C;
 
 	PROCEDURE ^ Statements (n: T.Node; exit: INTEGER);
 
-	PROCEDURE IfParts (branch, otherwise: T.Node; exit: INTEGER);
+	PROCEDURE IfParts (branch, otherwise: T.Node; exit: INTEGER; trap: BOOLEAN);
 		VAR value: INTEGER;
 	BEGIN
-		IF branch = NIL THEN Statements(otherwise, exit)
+		IF branch = NIL THEN
+			IF trap THEN Line("__builtin_trap();") ELSE Statements(otherwise, exit) END
 		ELSE
 			value := Expr(branch.left);
 			Indent; Put("if ("); Temp(value); Put(") {"); out.WriteLn; INC(indentation);
 			Statements(branch.right, exit); End;
-			IF (branch.link # NIL) OR (otherwise # NIL) THEN
-				Open("else {"); IfParts(branch.link, otherwise, exit); End
+			IF (branch.link # NIL) OR (otherwise # NIL) OR trap THEN
+				Open("else {"); IfParts(branch.link, otherwise, exit, trap); End
 			END
 		END
 	END IfParts;
@@ -997,63 +1210,92 @@ MODULE DevArm64C;
 		Put(")"); EndStatement
 	END CopyString;
 
-	PROCEDURE Statements (n: T.Node; exit: INTEGER);
+	PROCEDURE SystemPut (n: T.Node);
+		VAR address, value, storage: INTEGER; t: T.Struct;
+	BEGIN
+		address := Expr(n.left); value := Expr(n.right); storage := Fresh(); t := n.right.typ;
+		IF ~Scalar(t) THEN Error("SYSTEM.PUT requires a scalar value"); RETURN END;
+		Indent; CType(t); Put(" "); Name("stored", storage); Put(" = ");
+		Narrow(t, value); EndStatement;
+		Indent; Put("__builtin_memcpy((void *)(__UINTPTR_TYPE__)"); Temp(address); Put(", &");
+		Name("stored", storage); Put(", sizeof("); CType(t); Put("))"); EndStatement
+	END SystemPut;
+
+	PROCEDURE Assignment (n: T.Node);
 		VAR value, label, address: INTEGER; t: T.Struct;
+	BEGIN
+		IF n.subcl = put THEN SystemPut(n); RETURN END;
+		address := Address(n.left); t := n.left.typ;
+		IF n.subcl = T.newfn THEN
+			IF (t.form # T.Pointer) OR (t.BaseTyp = NIL) OR t.untagged THEN
+				Error("NEW requires a supported tagged pointer")
+			ELSIF t.BaseTyp.comp = openArr THEN
+				IF (n.right = NIL) OR (n.right.link # NIL) THEN Error("expected one array length")
+				ELSE
+					value := Expr(n.right);
+					Indent; ReadAddress(address); Put(" = cp_allocate(1, sizeof(");
+					CType(t.BaseTyp); Put("))"); EndStatement;
+					Indent; Put("(("); CType(t.BaseTyp); Put(" *)"); ReadAddress(address); Put(")->length = ");
+					Temp(value); EndStatement;
+					Indent; Put("(("); CType(t.BaseTyp); Put(" *)"); ReadAddress(address);
+					Put(")->data = cp_allocate("); Temp(value); Put(", sizeof(");
+					CType(t.BaseTyp.BaseTyp); Put("))"); EndStatement
+				END
+			ELSIF t.BaseTyp.comp = rec THEN
+				Indent; ReadAddress(address); Put(" = cp_new_record(sizeof(");
+				CType(t.BaseTyp); Put("), "); Tag(t.BaseTyp); Put(")"); EndStatement
+			ELSE
+				Indent; ReadAddress(address); Put(" = cp_allocate(1, sizeof(");
+				CType(t.BaseTyp); Put("))"); EndStatement
+			END
+		ELSIF n.subcl = get THEN
+			IF ~Scalar(t) THEN Error("SYSTEM.GET requires a scalar destination") END;
+			value := Expr(n.right);
+			Indent; Put("__builtin_memcpy("); Name("a", address);
+			Put(", (const void *)(__UINTPTR_TYPE__)"); Temp(value); Put(", sizeof(");
+			ReadAddress(address); Put("))"); EndStatement
+		ELSIF n.subcl IN {T.inclfn, T.exclfn} THEN
+			value := Expr(n.right);
+			Indent; ReadAddress(address);
+			IF n.subcl = T.inclfn THEN Put(" |= cp_bit(") ELSE Put(" &= ~cp_bit(") END;
+			Temp(value); Put(")"); EndStatement
+		ELSIF (n.subcl = T.assign) & (n.right.typ.form IN {T.String8, T.String16}) THEN
+			CopyString(t, address, n.right)
+		ELSIF (n.subcl = T.assign) & (t.comp IN {rec, arr}) THEN
+			IF ~T.EqualType(t, n.right.typ) OR ~Designator(n.right) THEN
+				Error("aggregate assignment requires matching designators")
+			ELSE
+				value := Address(n.right);
+				Indent; Put("__builtin_memmove("); Name("a", address); Put(", "); Name("a", value);
+				Put(", sizeof("); CType(t); Put("))"); EndStatement
+			END
+		ELSIF n.subcl IN {T.assign, T.incfn, T.decfn} THEN
+			IF (t.form = T.Comp) & ((t # n.right.typ) OR (t.comp = openArr)) THEN
+				Error("compound assignment requires identical fixed types")
+			END;
+			value := ValueFor(n.right, t);
+			IF n.subcl # T.assign THEN
+				label := Fresh(); TempDecl(label, n.left.typ);
+				IF n.subcl = T.incfn THEN Put("cp_add(") ELSE Put("cp_sub(") END;
+				ReadAddress(address); Put(", "); Temp(value); Put(")"); EndStatement;
+				value := label
+			END;
+			Indent; ReadAddress(address); Put(" = "); Narrow(n.left.typ, value); EndStatement
+		ELSE Error("unsupported assignment")
+		END
+	END Assignment;
+
+	PROCEDURE Statements (n: T.Node; exit: INTEGER);
+		VAR value, label: INTEGER;
 	BEGIN
 		WHILE (n # NIL) & ~failed DO
 			CASE n.class OF
 			| nInitType:
-				(* Flat record definitions have no run-time dispatch metadata. *)
-			| nAssign:
-				address := Address(n.left); t := n.left.typ;
-				IF n.subcl = T.newfn THEN
-					IF (t.form # T.Pointer) OR (t.BaseTyp = NIL) OR t.untagged THEN
-						Error("NEW requires a supported tagged pointer")
-					ELSIF t.BaseTyp.comp = openArr THEN
-						IF (n.right = NIL) OR (n.right.link # NIL) THEN Error("expected one array length")
-						ELSE
-							value := Expr(n.right);
-							Indent; ReadAddress(address); Put(" = cp_allocate(1, sizeof(");
-							CType(t.BaseTyp); Put("))"); EndStatement;
-							Indent; Put("(("); CType(t.BaseTyp); Put(" *)"); ReadAddress(address); Put(")->length = ");
-							Temp(value); EndStatement;
-							Indent; Put("(("); CType(t.BaseTyp); Put(" *)"); ReadAddress(address);
-							Put(")->data = cp_allocate("); Temp(value); Put(", sizeof(");
-							CType(t.BaseTyp.BaseTyp); Put("))"); EndStatement
-						END
-					ELSE
-						Indent; ReadAddress(address); Put(" = cp_allocate(1, sizeof(");
-						CType(t.BaseTyp); Put("))"); EndStatement
-					END
-				ELSIF n.subcl = get THEN
-					IF ~Scalar(t) THEN Error("SYSTEM.GET requires a scalar destination") END;
-					value := Expr(n.right);
-					Indent; Put("__builtin_memcpy("); Name("a", address);
-					Put(", (const void *)(__UINTPTR_TYPE__)"); Temp(value); Put(", sizeof(");
-					ReadAddress(address); Put("))"); EndStatement
-				ELSIF n.subcl IN {T.inclfn, T.exclfn} THEN
-					value := Expr(n.right);
-					Indent; ReadAddress(address);
-					IF n.subcl = T.inclfn THEN Put(" |= cp_bit(") ELSE Put(" &= ~cp_bit(") END;
-					Temp(value); Put(")"); EndStatement
-				ELSIF (n.subcl = T.assign) & (n.right.typ.form IN {T.String8, T.String16}) THEN
-					CopyString(t, address, n.right)
-				ELSIF n.subcl IN {T.assign, T.incfn, T.decfn} THEN
-					IF (t.form = T.Comp) & ((t # n.right.typ) OR (t.comp = openArr)) THEN
-						Error("compound assignment requires identical fixed types")
-					END;
-					value := ValueFor(n.right, t);
-					IF n.subcl # T.assign THEN
-						label := Fresh(); TempDecl(label, n.left.typ);
-						IF n.subcl = T.incfn THEN Put("cp_add(") ELSE Put("cp_sub(") END;
-						ReadAddress(address); Put(", "); Temp(value); Put(")"); EndStatement;
-						value := label
-					END;
-					Indent; ReadAddress(address); Put(" = "); Narrow(n.left.typ, value); EndStatement
-				ELSE Error("unsupported assignment")
-				END
+				(* The module initializer registers type descriptors before running the body. *)
+			| nAssign: Assignment(n)
 			| nCall: Call(n, 0)
-			| nIf: IfParts(n.left, n.right, exit)
+			| nIf: IfParts(n.left, n.right, exit, FALSE)
+			| nWith: IfParts(n.left, n.right, exit, n.subcl = 0)
 			| nCase: CaseStatement(n, exit)
 			| nWhile:
 				Open("for (;;) {"); Condition(n.left, TRUE); Statements(n.right, exit); End
@@ -1099,6 +1341,25 @@ MODULE DevArm64C;
 		Line("#define CP_INLINE static inline __attribute__((unused))");
 		Line("struct cp_frame { struct cp_frame *parent; void **slots; };");
 		Line("struct cp_array { void *data; long long length; };");
+		Line("typedef void (*cp_method)(void);");
+		Line("struct cp_type { const struct cp_type *base; const cp_method *methods; unsigned count; int *live; };");
+		Line("union cp_header { long double alignment; const struct cp_type *type; };");
+		Line("CP_INLINE const struct cp_type *cp_record_type(const void *p) {");
+		Line("    return p ? ((const union cp_header *)p)[-1].type : 0;");
+		Line("}");
+		Line("CP_INLINE int cp_is(const struct cp_type *type, const struct cp_type *target) {");
+		Line("    for (; type; type = type->base) if (type == target) return 1;");
+		Line("    return 0;");
+		Line("}");
+		Line("CP_INLINE cp_method cp_lookup_method(const struct cp_type *type, unsigned slot) {");
+		Line("    for (; type; type = type->base) {");
+		Line("        if (slot < type->count && type->methods[slot]) return type->methods[slot];");
+		Line("    }");
+		Line("    __builtin_trap();");
+		Line("}");
+		Line("CP_INLINE void cp_require_type(const struct cp_type *type, const struct cp_type *target) {");
+		Line("    if (!cp_is(type, target)) __builtin_trap();");
+		Line("}");
 		Line("#ifdef __APPLE__");
 		Line('#define CP_C_SYMBOL "_"');
 		Line("#else");
@@ -1173,6 +1434,13 @@ MODULE DevArm64C;
 		Line("    return cp_nonnull(calloc(count, size));");
 		Line("#endif");
 		Line("}");
+		Line("CP_INLINE void *cp_new_record(__SIZE_TYPE__ size, const struct cp_type *type) {");
+		Line("    if (size > (__SIZE_TYPE__)-1 - sizeof(union cp_header)) __builtin_trap();");
+		Line("    union cp_header *p = cp_allocate(1, sizeof(*p) + size);");
+		Line("    p->type = type;");
+		Line("    *type->live = 1;");
+		Line("    return p + 1;");
+		Line("}");
 		Line("CP_INLINE long long cp_ash(long long n, long long shift) {");
 		Line("    if (shift <= -63) return n < 0 ? -1 : 0;");
 		Line("    if (shift < 0) return cp_div(n, 1ll << -shift);");
@@ -1213,7 +1481,7 @@ MODULE DevArm64C;
 		WHILE (n # NIL) & ~failed DO
 			IF n.class = nEnter THEN
 				p := n.obj;
-				IF (p = NIL) OR ~(p.mode IN {localProc, exportedProc}) OR (p.sysflag # 0) & ((p.sysflag # ccall) OR (p.mnolev # 0)) THEN
+				IF (p = NIL) OR ~(p.mode IN {localProc, exportedProc, method}) OR (p.sysflag # 0) & ((p.sysflag # ccall) OR (p.mnolev # 0)) THEN
 					Error("unsupported procedure declaration"); RETURN
 				END;
 				NEW(info); info.node := n; info.next := procedures; procedures := info; current := info;
@@ -1254,6 +1522,70 @@ MODULE DevArm64C;
 		current := NIL
 	END WriteProcedures;
 
+	PROCEDURE NumberMethods (t: T.Struct);
+		VAR m, inherited: T.Object;
+	BEGIN
+		IF (t = NIL) OR (t.comp # rec) OR (t.mno # 0) OR (t.n >= 0) THEN RETURN END;
+		NumberMethods(t.BaseTyp);
+		IF t.BaseTyp = NIL THEN t.n := 0 ELSE t.n := t.BaseTyp.n END;
+		IF t.strobj # NIL THEN
+			m := t.strobj.link;
+			WHILE m # NIL DO
+				T.FindBaseField(m.name^, t, inherited);
+				IF (inherited # NIL) & (inherited.mode = method) THEN m.num := inherited.num
+				ELSE m.num := t.n; INC(t.n)
+				END;
+				m := m.nlink
+			END
+		END
+	END NumberMethods;
+
+	PROCEDURE WriteMethods (t: T.Struct; id: INTEGER);
+		VAR p: ProcInfo; m: T.Object; found: BOOLEAN;
+	BEGIN
+		p := procedures; found := FALSE;
+		WHILE p # NIL DO
+			m := p.node.obj;
+			IF (m.mode = method) & (RecordType(m.link.typ) = t) THEN
+				IF ~found THEN
+					Indent; Put("static const cp_method "); Name("cp_methods", id); Put("[] = {");
+					out.WriteLn; INC(indentation); found := TRUE
+				END;
+				Indent; Put("["); Number(m.num); Put("] = (cp_method)"); Name("p", m.adr);
+				Put(","); out.WriteLn
+			END;
+			p := p.next
+		END;
+		IF found THEN
+			DEC(indentation); Line("};");
+			Indent; Name("cp_tag", id); Put(".methods = "); Name("cp_methods", id); EndStatement;
+			Indent; Name("cp_tag", id); Put(".count = sizeof "); Name("cp_methods", id);
+			Put(" / sizeof(cp_method)"); EndStatement
+		END
+	END WriteMethods;
+
+	PROCEDURE WriteTags (initialize: BOOLEAN);
+		VAR info: TypeInfo; t: T.Struct;
+	BEGIN
+		info := types;
+		WHILE info # NIL DO
+			t := info.typ;
+			IF (t.comp = rec) & (t.mno = 0) THEN
+				IF ~initialize THEN
+					Put("static struct cp_type "); Name("cp_tag", info.id);
+					Put(" __attribute__((unused))"); EndStatement
+				ELSE
+					Indent; Name("cp_tag", info.id); Put(".live = &cp_records_live"); EndStatement;
+					IF t.BaseTyp # NIL THEN
+						Indent; Name("cp_tag", info.id); Put(".base = "); Tag(t.BaseTyp); EndStatement
+					END;
+					WriteMethods(t, info.id)
+				END
+			END;
+			info := info.next
+		END
+	END WriteTags;
+
 	PROCEDURE Generate (program: T.Node);
 		VAR entry: T.Object; i: INTEGER; info: TypeInfo;
 	BEGIN
@@ -1274,6 +1606,9 @@ MODULE DevArm64C;
 		END;
 		Scope(T.topScope.right, NIL, FALSE);
 		entry := NIL; RegisterProcedures(program.left, entry);
+		BindRecordImports;
+		info := types;
+		WHILE (info # NIL) & ~failed DO NumberMethods(info.typ); info := info.next END;
 		IF failed THEN RETURN END;
 		IF ~moduleMode & ((entry = NIL) OR (entry.mode # exportedProc) OR (entry.vis = 0) OR (entry.link # NIL)
 				OR (entry.typ.form # T.Int32)) THEN
@@ -1281,6 +1616,11 @@ MODULE DevArm64C;
 		END;
 
 		Runtime;
+		Line("static int cp_records_live __attribute__((unused));");
+		IF moduleMode THEN
+			Line('__attribute__((visibility("default")))');
+			Line("int bbcp_module_records_live_v1(void) { return cp_records_live; }")
+		END;
 		info := types;
 		WHILE info # NIL DO
 			IF (info.typ.form = T.Comp) & (info.typ.comp # openArr) THEN CType(info.typ); EndStatement END;
@@ -1298,8 +1638,14 @@ MODULE DevArm64C;
 			IF T.GlbMod[i].library # NIL THEN ForeignDeclarations(T.GlbMod[i].right) END
 		END;
 		Scope(T.topScope.right, NIL, TRUE);
+		WriteTags(FALSE);
+		IF moduleMode THEN
+			Line("static void __attribute__((unused)) cp_type_marker(void) {}");
+			WriteDataAccessors(T.topScope.right)
+		END;
 		WriteProcedures;
 		Open("static void cp_init(void) {");
+		WriteTags(TRUE);
 		IF moduleMode THEN ResetGlobals(T.topScope.right) END;
 		Statements(program.right, 0); End;
 		Open("static void cp_close(void) {"); Statements(program.link, 0); End;

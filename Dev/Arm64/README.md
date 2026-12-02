@@ -118,9 +118,12 @@ binary32 `SHORTREAL`, and binary64 `REAL`. It supports arithmetic and
 comparisons, floor `DIV` and `MOD`, `ENTIER`, `CASE`, loops, `ASSERT`,
 and nested procedures that reference locals in their enclosing scopes.
 
-Fixed arrays and records use C aggregates. Records support fields and
-static inheritance with the frontend's default layout. Clang checks the
-generated sizes and field offsets. The backend supports one-dimensional
+Fixed arrays and records use C aggregates. Records support the frontend's
+default layout, inheritance, `IS`, explicit type guards, `WITH`, type-bound
+procedures, and super calls. Clang checks sizes and field offsets.
+Imported records keep their defining module's size and field offsets even
+when some fields are private. Record references carry the dynamic type tag.
+Record value parameters carry a snapshot of the value. The backend supports one-dimensional
 open arrays passed by reference, character string literals and copies,
 pointer allocation and dereference, and noncapturing procedure values.
 Array bounds and pointer dereferences are checked. `NEW` uses zero-initialized
@@ -128,9 +131,15 @@ allocations. By default these allocations live for the process lifetime.
 Where Boehm GC is available, pass `CPPFLAGS=-DBBCP_USE_BOEHM_GC` and include
 `-lgc` in `LDLIBS` to use its conservative collector.
 
-Native modules can import and export scalar procedures, including scalar
-reference parameters and one-dimensional open arrays of scalars. The
-temporary portable symbol files supply type information and fingerprints.
+Native modules can import and export scalar constants, named types,
+variables of supported scalar, pointer and fixed aggregate types, and
+procedures with scalar, pointer or record parameters and one-dimensional
+open arrays of scalars passed by reference. The temporary portable symbol
+files supply layouts and fingerprints. Native data accessors return the
+original module storage. A tagged type used outside its owning module
+needs a public record type or a public pointer type naming that record.
+A module whose record types have been allocated stays loaded until the
+loader shuts down, since live objects can still refer to its method code.
 Rebuild callers and suppliers together for procedures that take or return
 `BOOLEAN`. Earlier images used a C `int` for `BOOLEAN`. The loader checks a
 different fingerprint for these signatures to avoid crossing the two layouts.
@@ -172,14 +181,41 @@ native calls to `sqrt` and `frexp`, a `qsort` callback, and the unmodified
 `System/Mod/Utf.odc` across a module boundary. Set `SAVE_GENERATED` on Linux
 and pass that directory as an argument to run the same check on Darwin.
 
+## Darwin math and Kernel primitives
+
+`Darwin/Mod/Math.cp` and `SMath.cp` implement the BlackBox math interfaces
+in Component Pascal with fixed-signature calls to libm. In a Darwin
+translation batch use `DarwinMathLib.cp` before `Math.cp` and
+`DarwinSMathLib.cp` before `SMath.cp` in place of the x87 source modules.
+Link the generated libraries with `LDLIBS=-lm`.
+
+`DarwinKernel.cp` implements block stepping and memory clearing in
+Component Pascal. It delegates stack bounds, resetting the floating-point
+environment and scalar reflective calls to `Darwin/arm64/kernel.c`.
+The call bridge takes an address, result kind and parallel arrays of
+argument kinds and value bits. Pointers use address bits. Floating-point
+arguments and results use their IEEE bit representations. The bridge
+uses libffi for fixed signatures with scalar and pointer arguments.
+
+Run `./Check/DarwinArm64/run-runtime` with the Linux interpreter and
+libffi development headers. It tests cross-module records and variables,
+pointer and record-reference dispatch, super calls, the unmodified
+`System/Mod/Dates.odc` with a derived date hook, math corner cases and the
+Kernel call bridge. Copy the generated C with `SAVE_GENERATED`, then pass
+that directory to the same script on Darwin to use the SDK's libffi.
+
+
 ## Work remaining
 
-A self-hosting rebuild still needs exported records and module variables,
-dynamic type guards and dispatch, broader array and string semantics, and
-the Darwin runtime services. The existing `Math`, `SMath`, and Kernel
-sources include x86 inline code that needs portable or ARM64 implementations.
-The native OCF ABI currently serves a subset of Component Pascal modules.
-The original reflective metadata, complete BlackBox heap semantics, full
-rich-text layout, and interactive embedded views still need to be ported.
+The Darwin Kernel primitives still need integration with the full
+`System/Mod64/Kernel.odc` runtime. It needs a Darwin trap and stack unwinder,
+reflective signature conversion, the original heap and finalizer integration
+and a Darwin platform hook. The scalar call bridge covers neither aggregate
+nor variadic native signatures. The floating-point environment uses the
+platform default. It leaves out the x87 control-word and trap behavior.
+
+A self-hosting rebuild also needs broader array and string semantics and the
+remaining platform services. Full rich-text layout and interactive embedded
+views still need to be ported.
 
 [Apple arm64 calling conventions](https://developer.apple.com/documentation/xcode/writing-arm64-code-for-apple-platforms)
