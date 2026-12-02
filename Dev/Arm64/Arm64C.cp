@@ -1,5 +1,5 @@
 MODULE DevArm64C;
-(** Cross compiler for standalone scalar Component Pascal programs.
+(** C backend for scalar Component Pascal programs and native modules.
     License: The 2-Clause BSD License (see LICENSE.txt). *)
 
 	IMPORT DevCPM, T := DevCPT, DevCPB, DevCPP, DevCPVamd64, DevCPE,
@@ -7,7 +7,7 @@ MODULE DevArm64C;
 
 	CONST
 		(* Frontend object modes and node classes, documented in DevCPT. *)
-		var = 1; varPar = 2; con = 3; typ = 5; localProc = 6; exportedProc = 7;
+		var = 1; varPar = 2; con = 3; typ = 5; localProc = 6; exportedProc = 7; importedMod = 11;
 		nVar = 0; nVarPar = 1; nConst = 7; nProc = 9; nMon = 11; nDy = 12; nCall = 13;
 		nAssign = 19; nIf = 20; nWhile = 22; nRepeat = 23; nLoop = 24;
 		nExit = 25; nReturn = 26; nTrap = 28;
@@ -16,10 +16,18 @@ MODULE DevArm64C;
 		eql = 9; neq = 10; lss = 11; leq = 12; gtr = 13; geq = 14;
 		conv = 20; abs = 21; odd = 23; not = 33;
 
-	TYPE Args = ARRAY 32 OF INTEGER;
+	TYPE
+		Args = ARRAY 32 OF INTEGER;
+		Unit = POINTER TO RECORD
+			name: T.Name;
+			next: Unit
+		END;
 
 	VAR out: TextMappers.Formatter; nextId, indentation: INTEGER;
-		failed: BOOLEAN;
+		failed, moduleMode: BOOLEAN;
+		importCount, exportCount: INTEGER;
+		outputName: Files.Name;
+		compiled: Unit;
 
 	PROCEDURE Error (IN message: ARRAY OF CHAR);
 	BEGIN
@@ -78,6 +86,135 @@ MODULE DevArm64C;
 		END
 	END CType;
 
+	PROCEDURE Parameters (f: T.Object; named: BOOLEAN);
+	BEGIN
+		IF f = NIL THEN Put("void") END;
+		WHILE f # NIL DO
+			CType(f.typ);
+			IF f.mode = varPar THEN Put(" *") ELSE Put(" ") END;
+			IF named THEN Name("v", f.adr) END;
+			f := f.link;
+			IF f # NIL THEN Put(", ") END
+		END
+	END Parameters;
+
+	PROCEDURE Identifier (IN name: ARRAY OF SHORTCHAR; OUT ascii: Files.Name);
+		VAR i, c: INTEGER; letter: BOOLEAN;
+	BEGIN
+		i := 0;
+		WHILE (i < LEN(name)) & (name[i] # 0X) DO
+			c := ORD(name[i]); letter := (c >= ORD("A")) & (c <= ORD("Z")) OR
+				(c >= ORD("a")) & (c <= ORD("z"));
+			IF ~(letter OR (i > 0) & ((c >= ORD("0")) & (c <= ORD("9")) OR (c = ORD("_"))))
+					OR (i >= LEN(ascii) - 1) THEN
+				Error("expected an ASCII module or procedure identifier"); RETURN
+			END;
+			ascii[i] := CHR(c); INC(i)
+		END;
+		IF i = 0 THEN Error("expected a nonempty identifier") END;
+		ascii[i] := 0X
+	END Identifier;
+
+	PROCEDURE Quoted (IN name: ARRAY OF SHORTCHAR);
+		VAR ascii: Files.Name;
+	BEGIN
+		Identifier(name, ascii);
+		IF ~failed THEN Put('"'); Put(ascii); Put('"') END
+	END Quoted;
+
+	PROCEDURE AlreadyCompiled (IN name: ARRAY OF SHORTCHAR): BOOLEAN;
+		VAR unit: Unit;
+	BEGIN
+		unit := compiled;
+		WHILE (unit # NIL) & (unit.name # name) DO unit := unit.next END;
+		RETURN unit # NIL
+	END AlreadyCompiled;
+
+	PROCEDURE CollectImports (o: T.Object);
+		VAR f: T.Object;
+	BEGIN
+		IF (o = NIL) OR failed THEN RETURN END;
+		CollectImports(o.left);
+		IF o.used THEN
+			IF (o.mode # exportedProc) OR (o.sysflag # 0) OR (o.mnolev >= 0)
+					OR ((o.typ.form # T.NoTyp) & ~Scalar(o.typ)) THEN
+				Error("only scalar procedures can be imported"); RETURN
+			END;
+			f := o.link;
+			WHILE f # NIL DO
+				IF ~Scalar(f.typ) THEN Error("unsupported imported parameter type"); RETURN END;
+				f := f.link
+			END;
+			o.adr := importCount; INC(importCount)
+		END;
+		CollectImports(o.right)
+	END CollectImports;
+
+	PROCEDURE ImportEntries (o: T.Object);
+	BEGIN
+		IF (o = NIL) OR failed THEN RETURN END;
+		ImportEntries(o.left);
+		IF o.used THEN
+			T.FPrintObj(o);
+			Indent; Put("{ "); Quoted(T.GlbMod[-o.mnolev].name^); Put(", ");
+			Quoted(o.name^); Put(", "); Number(o.fprint); Put(" },"); out.WriteLn
+		END;
+		ImportEntries(o.right)
+	END ImportEntries;
+
+	PROCEDURE ExportEntries (o: T.Object);
+	BEGIN
+		IF (o = NIL) OR failed THEN RETURN END;
+		ExportEntries(o.left);
+		IF o.mode = exportedProc THEN
+			T.FPrintObj(o);
+			Indent; Put("{ "); Quoted(o.name^); Put(", "); Number(o.fprint);
+			IF (o.link = NIL) & (o.typ.form = T.NoTyp) THEN Put(", BB_VOID_COMMAND")
+			ELSIF (o.link = NIL) & (o.typ.form = T.Int32) THEN Put(", BB_INTEGER_COMMAND")
+			ELSE Put(", BB_PROCEDURE")
+			END;
+			Put(", (BbProc)"); Name("p", o.adr); Put(" },"); out.WriteLn
+		END;
+		ExportEntries(o.right)
+	END ExportEntries;
+
+	PROCEDURE Descriptor;
+		VAR i: INTEGER;
+	BEGIN
+		IF T.nofGmod > 1 THEN
+			Open("static const char *const cp_dependencies[] = {");
+			FOR i := 1 TO T.nofGmod - 1 DO
+				Indent; Quoted(T.GlbMod[i].name^); Put(","); out.WriteLn
+			END;
+			DEC(indentation); Line("};")
+		END;
+		IF importCount # 0 THEN
+			Open("static const BbImport cp_imports[] = {");
+			FOR i := 1 TO T.nofGmod - 1 DO ImportEntries(T.GlbMod[i].right) END;
+			DEC(indentation); Line("};")
+		END;
+		IF exportCount # 0 THEN
+			Open("static const BbExport cp_exports[] = {");
+			ExportEntries(T.topScope.right); DEC(indentation); Line("};")
+		END;
+		Line('__attribute__((visibility("default")))');
+		Open("const BbModule bbcp_module_v1 = {");
+		Indent; Put("BBCP_MODULE_ABI, "); Quoted(T.SelfName); Put(","); out.WriteLn;
+		IF T.nofGmod > 1 THEN
+			Indent; Put("cp_dependencies, "); Number(T.nofGmod - 1); Put(","); out.WriteLn
+		ELSE Line("0, 0,")
+		END;
+		IF importCount # 0 THEN
+			Indent; Put("cp_imports, cp_slots, "); Number(importCount); Put(","); out.WriteLn
+		ELSE Line("0, 0, 0,")
+		END;
+		IF exportCount # 0 THEN
+			Indent; Put("cp_exports, "); Number(exportCount); Put(","); out.WriteLn
+		ELSE Line("0, 0,")
+		END;
+		Line("cp_init, cp_close"); DEC(indentation); Line("};")
+	END Descriptor;
+
 	PROCEDURE Temp (id: INTEGER);
 	BEGIN Name("t", id)
 	END Temp;
@@ -116,6 +253,9 @@ MODULE DevArm64C;
 	BEGIN
 		IF (o = NIL) OR failed THEN RETURN END;
 		Scope(o.left, p, declare);
+		IF moduleMode & ~declare & (p = NIL) & (o.vis # 0) & (o.mode # exportedProc) THEN
+			Error("only procedures can be exported from a native module"); RETURN
+		END;
 		CASE o.mode OF
 		| var, varPar:
 			IF ~Scalar(o.typ) THEN Error("only scalar variable and parameter types are supported")
@@ -126,10 +266,21 @@ MODULE DevArm64C;
 				CType(o.typ); Put(" "); Name("v", o.adr); Put(" = 0"); EndStatement
 			END
 		| con, typ, localProc, exportedProc:
+		| importedMod: IF ~moduleMode THEN Error("imports are unsupported") END
 		ELSE Error("unsupported declaration")
 		END;
 		Scope(o.right, p, declare)
 	END Scope;
+
+	PROCEDURE ResetGlobals (o: T.Object);
+	BEGIN
+		IF o = NIL THEN RETURN END;
+		ResetGlobals(o.left);
+		IF o.mode = var THEN
+			Indent; Name("v", o.adr); Put(" = 0"); EndStatement
+		END;
+		ResetGlobals(o.right)
+	END ResetGlobals;
 
 	PROCEDURE Designator (n: T.Node): BOOLEAN;
 	BEGIN
@@ -154,8 +305,9 @@ MODULE DevArm64C;
 	BEGIN
 		IF (n.left = NIL) OR (n.left.class # nProc) THEN Error("only direct calls are supported"); RETURN END;
 		p := n.left.obj;
-		IF (p = NIL) OR (p.mnolev # 0) OR ~(p.mode IN {localProc, exportedProc}) THEN
-			Error("expected a procedure in this module"); RETURN
+		IF (p = NIL) OR (p.mnolev > 0) OR ~(p.mode IN {localProc, exportedProc})
+				OR (p.mnolev < 0) & (~moduleMode OR ~p.used) THEN
+			Error("expected a module-level scalar procedure"); RETURN
 		END;
 		i := 0; f := p.link; a := n.right;
 		WHILE a # NIL DO
@@ -167,8 +319,12 @@ MODULE DevArm64C;
 			INC(i); f := f.link; a := a.link
 		END;
 		IF id = 0 THEN Indent ELSE TempDecl(id) END;
-		Name("p", p.adr); Put("(");
-		i := 0; f := p.link; a := n.right;
+		IF p.mnolev < 0 THEN
+			Put("(("); CType(p.typ); Put(" (*)("); Parameters(p.link, FALSE);
+			Put("))cp_slots["); Number(p.adr); Put("])")
+		ELSE Name("p", p.adr)
+		END;
+		Put("("); i := 0; f := p.link; a := n.right;
 		WHILE a # NIL DO
 			IF i # 0 THEN Put(", ") END;
 			IF f.mode = varPar THEN Design(a, TRUE) ELSE Narrow(f.typ, values[i]) END;
@@ -327,23 +483,15 @@ MODULE DevArm64C;
 	END Statements;
 
 	PROCEDURE Signature (p: T.Object);
-		VAR f: T.Object;
 	BEGIN
+		IF moduleMode THEN Put("static ") END;
 		CType(p.typ); Put(" "); Name("p", p.adr); Put("(");
-		f := p.link;
-		IF f = NIL THEN Put("void") END;
-		WHILE f # NIL DO
-			CType(f.typ); Put(" ");
-			IF f.mode = varPar THEN Put("*") END;
-			Name("v", f.adr); f := f.link;
-			IF f # NIL THEN Put(", ") END
-		END;
-		Put(")")
+		Parameters(p.link, TRUE); Put(")")
 	END Signature;
 
 	PROCEDURE Runtime;
 	BEGIN
-		Line("/* Generated by the BBCP standalone ARM64 C backend. */");
+		Line("/* Generated by the BBCP ARM64 C backend. */");
 		Line('_Static_assert(__CHAR_BIT__ == 8 && sizeof(short) == 2, "short integer widths");');
 		Line('_Static_assert(sizeof(int) == 4 && sizeof(long long) == 8, "integer widths");');
 		Line("#define CP_INLINE static inline __attribute__((unused))");
@@ -385,10 +533,21 @@ MODULE DevArm64C;
 	END Runtime;
 
 	PROCEDURE Generate (program: T.Node);
-		VAR n: T.Node; entry, p: T.Object;
+		VAR n: T.Node; entry, p: T.Object; i: INTEGER;
 	BEGIN
-		IF (T.nofGmod # 1) OR T.SYSimported OR (T.libName # "") THEN
-			Error("imports, SYSTEM, and external modules are unsupported"); RETURN
+		IF T.SYSimported OR (T.libName # "") OR (~moduleMode & (T.nofGmod # 1)) THEN
+			Error("unsupported module imports or external declarations"); RETURN
+		END;
+		IF moduleMode THEN
+			IF AlreadyCompiled(T.SelfName) THEN Error("duplicate module"); RETURN END;
+			Identifier(T.SelfName, outputName);
+			FOR i := 1 TO T.nofGmod - 1 DO
+				IF ~AlreadyCompiled(T.GlbMod[i].name^) THEN
+					Error("imports must be compiled first in this batch"); RETURN
+				END;
+				CollectImports(T.GlbMod[i].right)
+			END;
+			IF failed THEN RETURN END
 		END;
 		Scope(T.topScope.right, NIL, FALSE);
 		entry := NIL; n := program.left;
@@ -399,16 +558,25 @@ MODULE DevArm64C;
 			ELSIF (p.typ.form # T.NoTyp) & ~Scalar(p.typ) THEN Error("unsupported result type")
 			ELSE
 				p.adr := Fresh(); Scope(p.scope.right, p, FALSE);
+				IF p.mode = exportedProc THEN INC(exportCount) END;
 				IF p.name^ = "Main" THEN entry := p END
 			END;
 			n := n.link
 		END;
 		IF failed THEN RETURN END;
-		IF (entry = NIL) OR (entry.mode # exportedProc) OR (entry.link # NIL) OR (entry.typ.form # T.Int32) THEN
+		IF ~moduleMode & ((entry = NIL) OR (entry.mode # exportedProc) OR (entry.link # NIL)
+				OR (entry.typ.form # T.Int32)) THEN
 			Error("expected PROCEDURE Main* (): INTEGER"); RETURN
 		END;
 
-		Runtime; Scope(T.topScope.right, NIL, TRUE);
+		Runtime;
+		IF moduleMode THEN
+			Line('#include "module.h"');
+			IF importCount # 0 THEN
+				Put("static BbProc cp_slots["); Number(importCount); Put("]"); EndStatement
+			END
+		END;
+		Scope(T.topScope.right, NIL, TRUE);
 		n := program.left;
 		WHILE (n # NIL) & ~failed DO
 			Signature(n.obj); EndStatement; n := n.link
@@ -421,21 +589,25 @@ MODULE DevArm64C;
 			IF p.typ.form # T.NoTyp THEN Line("__builtin_trap();") END;
 			End; n := n.link
 		END;
-		Open("static void cp_init(void) {"); Statements(program.right, 0); End;
+		Open("static void cp_init(void) {");
+		IF moduleMode THEN ResetGlobals(T.topScope.right) END;
+		Statements(program.right, 0); End;
 		Open("static void cp_close(void) {"); Statements(program.link, 0); End;
-		Open("int main(void) {"); Line("cp_init();");
-		Indent; Put("int status = "); Name("p", entry.adr); Put("()"); EndStatement;
-		Line("cp_close();"); Line("return status;"); End
+		IF moduleMode THEN Descriptor
+		ELSE
+			Open("int main(void) {"); Line("cp_init();");
+			Indent; Put("int status = "); Name("p", entry.adr); Put("()"); EndStatement;
+			Line("cp_close();"); Line("return status;"); End
+		END
 	END Generate;
 
 	PROCEDURE Translate (source, target: TextModels.Model);
-		VAR program: T.Node; reader: TextModels.Reader; p: SHORTINT;
+		VAR program: T.Node; reader: TextModels.Reader; p: SHORTINT; extended, changed: BOOLEAN; unit: Unit;
 			typeSize: PROCEDURE (typ: T.Struct);
 	BEGIN
 		reader := source.NewReader(NIL);
 		DevCPM.Init(reader, StdLog.text);
-		(* Reuse the frontend's existing LP64 type model. No amd64 code or
-		   symbol files are emitted and imports are rejected by this driver. *)
+		(* Reuse the frontend's existing LP64 type model and portable symbol format. *)
 		p := T.processor;
 		IF p # DevCPVamd64.processor THEN
 			T.processor := DevCPVamd64.processor; T.InitDefault
@@ -446,7 +618,16 @@ MODULE DevArm64C;
 		DevCPP.Module(program);
 		IF DevCPM.noerr THEN
 			out.ConnectTo(target); nextId := 0; indentation := 0;
-			Generate(program); out.ConnectTo(NIL)
+			importCount := 0; exportCount := 0;
+			Generate(program); out.ConnectTo(NIL);
+			IF moduleMode & ~failed THEN
+				T.Export(extended, changed);
+				IF DevCPM.noerr THEN
+					DevCPM.RegisterNewSym;
+					NEW(unit); unit.name := T.SelfName; unit.next := compiled; compiled := unit
+				ELSE Error("could not write native module symbol file")
+				END
+			END
 		ELSE
 			StdLog.String("Component Pascal parse or type error at offset ");
 			StdLog.Int(DevCPM.errpos); StdLog.Ln; failed := TRUE
@@ -457,10 +638,10 @@ MODULE DevArm64C;
 		DevCPM.Close
 	END Translate;
 
-	PROCEDURE Compile* (sourceName: Files.Name);
+	PROCEDURE CompileFile (sourceName: Files.Name);
 		VAR loc: Files.Locator; f: Files.File; store: Stores.Store; target: TextModels.Model; res: INTEGER;
 	BEGIN
-		failed := FALSE;
+		failed := FALSE; outputName := "Output";
 		loc := Files.dir.This(""); f := Files.dir.Old(loc, sourceName, TRUE);
 		IF f = NIL THEN Error("cannot open source"); RETURN END;
 		IF f.type = Files.docType THEN Documents.ImportDocument(f, store)
@@ -474,12 +655,20 @@ MODULE DevArm64C;
 			f := Files.dir.New(loc, Files.dontAsk);
 			IF f = NIL THEN Error("cannot create generated C"); RETURN END;
 			StdTextConv.ExportUtf8(TextViews.dir.New(target), f);
-			f.Register("Output", "c", Files.dontAsk, res);
+			f.Register(outputName, "c", Files.dontAsk, res);
 			IF res # 0 THEN Error("cannot register generated C")
-			ELSE StdLog.String("arm64 C translation complete"); StdLog.Ln
+			ELSE StdLog.Ln; StdLog.String("arm64 C translation complete"); StdLog.Ln
 			END;
 			f.Close
 		END
+	END CompileFile;
+
+	PROCEDURE Compile* (sourceName: Files.Name);
+	BEGIN moduleMode := FALSE; CompileFile(sourceName)
 	END Compile;
+
+	PROCEDURE CompileModule* (sourceName: Files.Name);
+	BEGIN moduleMode := TRUE; CompileFile(sourceName)
+	END CompileModule;
 
 END DevArm64C.

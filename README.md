@@ -159,10 +159,11 @@ That rebuild uses the x64 compiler throughout. The x64 build includes the
 Windows IDE and command-line compiler. The legacy `Com`, `Ctl`, and `Ole`
 subsystems require 32-bit COM interface support.
 
-#### Apple Silicon cross-compiler
+#### Apple Silicon cross-compiler and native modules
 
 The [ARM64 C backend](Dev/Arm64/README.md) cross-compiles standalone
-Component Pascal programs for macOS from the Linux amd64 interpreter.
+Component Pascal programs and loadable modules for macOS from the Linux
+amd64 interpreter. The Darwin host includes a CLI and a GTK 2 module launcher.
 
 ## Install
 

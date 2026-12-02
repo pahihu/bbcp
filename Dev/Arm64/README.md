@@ -1,8 +1,9 @@
-# Apple Silicon cross-compiler milestone
+# Apple Silicon cross-compiler and native modules
 
-This backend emits C for standalone Component Pascal modules using BBCP's parser
-and type checker. Clang lowers that C to the Apple arm64 ABI and produces Mach-O
-output. The Component Pascal translation runs on BBCP's Linux amd64 interpreter.
+This backend emits C for standalone programs and loadable modules using BBCP's
+parser and type checker. Clang lowers that C to the Apple arm64 ABI and produces
+Mach-O output. Component Pascal translation runs on BBCP's Linux amd64
+interpreter. The Darwin host and the libraries it loads run as arm64 code.
 
 ## Build a program
 
@@ -27,6 +28,47 @@ echo $?
 
 The smoke program exits with status 37.
 
+## Build and run native modules
+
+On the Linux amd64 build host, pass the source files in dependency order. Use a
+new output directory.
+
+```sh
+./Dev/Arm64/emit-modules generated \
+    Check/DarwinArm64/NativeCounter.cp Check/DarwinArm64/NativeWorker.cp
+```
+
+Copy `generated` into the repository checkout on the Apple Silicon Mac. With the
+Apple Command Line Tools installed, run the following from the repository root.
+
+```sh
+make -C Darwin/arm64 all modules MODULES="$PWD/generated"
+Darwin/arm64/build/bbcp-run "$PWD/generated" NativeWorker Main
+echo $?
+```
+
+The example exits with status 41. The loader opens one `.dylib` per module
+using `dyld`. It loads dependencies and checks exported procedure fingerprints
+before running a module body. Each module initializes once per load.
+The launcher can unload a module once no loaded module imports it. It runs the
+module's `CLOSE` body before unloading it. On normal host exit it closes
+remaining modules in reverse load order.
+
+To open the module launcher on the Mac, install the native Homebrew GTK 2
+Quartz build. Homebrew has deprecated GTK 2 and schedules its formula to be
+disabled on August 28, 2027. The CLI works without GTK.
+
+```sh
+brew install gtk+ pkgconf
+make -C Darwin/arm64 gui
+Darwin/arm64/build/bbcp-gtk2 "$PWD/generated"
+```
+
+Enter `NativeWorker` in the Module field and run `Main`, `Tick`, then
+`Main` again. The results are 41, 0, and 42 in the same process.
+
+[Homebrew GTK 2 formula](https://formulae.brew.sh/formula/gtk%2B)
+
 ## Supported source
 
 A program is a standalone module with an exported
@@ -41,6 +83,13 @@ short-circuit Boolean expressions, conditionals, `WHILE`, `REPEAT`,
 division trap. Unsupported constructs are reported before the generated C
 is published.
 
+Native modules can import and export scalar procedures, including scalar
+reference parameters. The compiler uses temporary portable symbol files to
+check calls and calculate fingerprints. The CLI and GTK launcher expose
+parameterless exported procedures with either no result or an `INTEGER`
+result. The loader consumes the native image descriptor in
+`Darwin/arm64/module.h` and uses `.dylib` files on Darwin.
+
 ## Cross checks
 
 On Linux, `./Check/DarwinArm64/run` verifies an arm64 Mach-O object and executes
@@ -48,12 +97,20 @@ the same generated program as an ARM64 Linux executable under QEMU. It uses
 Clang, LLD, Python 3, and QEMU user-mode emulation. Set `CLANG` or
 `QEMU_AARCH64` to specify alternate executable paths.
 
+On Linux, `./Check/DarwinArm64/run-modules` verifies initialization,
+reference parameters, persistent module state, command dispatch, rollback,
+unloading and reloading, and incompatible import rejection. Set `SAVE_GENERATED` to a new directory to keep
+its generated C fixtures. Copy that directory to Darwin and pass it to
+`./Check/DarwinArm64/run-modules` to run the same checks with Mach-O libraries.
+
 ## Work remaining
 
-The standalone emitter has no support for imported modules, compound types,
-floating-point values, or native calls. A self-hosting port needs the full
-language and runtime, including replacement of the x86-specific code in
-`Kernel`, garbage-collection stack handling, and an arm64 module format and
-loader. The macOS platform services and GUI also need implementations.
+The backend still needs compound types, pointers, floating-point values, and
+native calls before it can translate the compiler and most of the system.
+Self-hosting also requires the Darwin runtime services, including the
+architecture-specific Kernel and garbage collector. The native module ABI
+currently serves this backend's scalar modules. The BBCP OCF loader, reflective
+module metadata, and the full BlackBox editor and document GUI still need a
+Darwin port.
 
 [Apple arm64 calling conventions](https://developer.apple.com/documentation/xcode/writing-arm64-code-for-apple-platforms)

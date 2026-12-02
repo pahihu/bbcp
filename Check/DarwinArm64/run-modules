@@ -1,0 +1,52 @@
+#!/bin/sh
+set -eu
+
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+host=$repo/Darwin/arm64
+cc=${CC:-cc}
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+
+if [ "$#" -gt 1 ]; then
+	printf 'Usage: %s [generated-source-directory]\n' "$0" >&2
+	exit 1
+fi
+
+if [ "$#" -eq 1 ]; then
+	mkdir "$work/good" "$work/bad"
+	cp "$1/good/"*.c "$work/good/"
+	cp "$1/bad/"*.c "$work/bad/"
+else
+	emitter=$repo/Dev/Arm64/emit-modules
+	"$emitter" "$work/good" "$tests/NativeCounter.cp" "$tests/NativeWorker.cp"
+	cat > "$work/Changed.cp" <<'CP'
+MODULE NativeCounter;
+	PROCEDURE Step* (n: INTEGER): INTEGER;
+	BEGIN RETURN n END Step;
+END NativeCounter.
+CP
+	"$emitter" "$work/bad" "$work/Changed.cp"
+	cp "$work/good/NativeWorker.c" "$work/bad/"
+	if "$emitter" "$work/wrong-order" "$tests/NativeWorker.cp" "$tests/NativeCounter.cp" \
+		> "$work/error.log" 2>&1 || [ -e "$work/wrong-order" ]; then
+		cat "$work/error.log" >&2
+		exit 1
+	fi
+	if [ -n "${SAVE_GENERATED:-}" ]; then
+		mkdir "$SAVE_GENERATED"
+		cp -R "$work/good" "$work/bad" "$SAVE_GENERATED/"
+	fi
+fi
+
+case $(uname -s) in
+	Darwin) set -- -arch arm64 ;;
+	*) set -- -ldl ;;
+esac
+for modules in "$work/good" "$work/bad"; do
+	make -C "$host" CC="$cc" MODULES="$modules" modules
+done
+"$cc" -std=c11 -Wall -Wextra -Werror -I"$host" "$host/loader.c" "$tests/loader-smoke.c" \
+	"$@" -o "$work/loader-smoke"
+"$work/loader-smoke" "$work/good" "$work/bad"
+printf 'Native module initialization, command dispatch, rollback, unloading and import checks passed\n'
