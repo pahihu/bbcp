@@ -23,6 +23,11 @@ int bbcp_kernel_call_signature(long long target, long long signature,
                               int signature_bytes, long long values,
                               int count, long long *result);
 
+/* Direct native CP ABI; never use the bootstrap C aggregate convention. */
+int bbcp_kernel_call_signature_cp(long long target, long long signature,
+                                 int signature_bytes, long long values,
+                                 int count, long long *result);
+
 /* Visit conservative roots without allocating or changing the existing heap.
  * The visitor must not collect recursively or retain addresses into this frame.
  * Stack bounds are those of the calling thread; only that thread is scanned.
@@ -30,6 +35,7 @@ int bbcp_kernel_call_signature(long long target, long long signature,
  */
 typedef void (*BbRootVisitor)(long long candidate);
 int bbcp_kernel_scan_roots(BbRootVisitor visit);
+int bbcp_kernel_scan_roots_address(long long visit);
 
 /* Software traps are delivered on the still-live CP activation stack.
  * Only a protected call may recover. Native hardware faults use the
@@ -43,6 +49,8 @@ int bbcp_kernel_try(BbTryHandler body, long long a, long long b, long long c,
  * Hardware reporting occurs after unwinding; raw context is diagnostic only. */
 int bbcp_kernel_try_native(BbTryHandler body, long long a, long long b, long long c,
                            BbTrapHandler handler, long long low, long long high);
+int bbcp_kernel_try_native_address(long long body, long long a, long long b, long long c,
+                                  long long handler, long long low, long long high);
 int bbcp_kernel_native_context(long long *pc, long long *sp, long long *fp);
 int bbcp_kernel_try_address(long long body, long long a, long long b, long long c,
                             long long handler);

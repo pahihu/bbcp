@@ -26,7 +26,7 @@ static void report(void)
 
 static int call(BbTryHandler f)
 {
-    return bbcp_kernel_try_native(f,0,0,0,report,
+    return bbcp_kernel_try_native_address((long long)(uintptr_t)f,0,0,0,(long long)(uintptr_t)report,
         (long long)(uintptr_t)trap_start,(long long)(uintptr_t)trap_end);
 }
 

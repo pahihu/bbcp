@@ -15,7 +15,7 @@ MODULE DevCPVarm64;
 		times = 1; slash = 2; div = 3; mod = 4; and = 5; plus = 6; minus = 7; or = 8;
 		eql = 9; neq = 10; lss = 11; leq = 12; gtr = 13; geq = 14; conv = 20; abs = 21; min = 34; max = 35;
 		member = 15; is = 16; ash = 17; msk = 18; len = 19; odd = 23; adr = 24; bit = 26; lsh = 27; rot = 28; val = 29; not = 33;
-		getfn = 24; putfn = 25; movefn = 31;
+		getfn = 24; putfn = 25; getrfn = 26; movefn = 31;
 		processor* = 13;
 		maxArgs = 32; maxValues = 64; maxRoots = 4096;
 		union = 7; interface = 10;
@@ -725,7 +725,11 @@ MODULE DevCPVarm64;
 			id := C.NewValue(alloc,8,FALSE,FALSE); r := C.WriteValue(alloc,id);
 			LiteralAddress(n.obj,0,r); C.Unpin(alloc,id); RETURN id
 		END;
-		IF ~Scalar(n.typ) THEN Error("unsupported expression type"); RETURN -1 END;
+		IF ~Scalar(n.typ) THEN
+			StdLog.String("expression class "); StdLog.Int(n.class);
+			IF n.typ # NIL THEN StdLog.String(" form "); StdLog.Int(n.typ.form); StdLog.String(" comp "); StdLog.Int(n.typ.comp) END;
+			StdLog.Ln; Error("unsupported expression type"); RETURN -1
+		END;
 		t := n.typ; w := Width(t);
 		CASE n.class OF
 		| nConst:
@@ -1038,6 +1042,24 @@ MODULE DevCPVarm64;
 		C.Unpin(alloc,value); C.FreeValue(alloc,value)
 	END AllocateObject;
 
+	PROCEDURE ReadStackRegister(n: T.Node);
+	(* The AMD64 frontend exposes logical SP=4, FP=5. Only these two
+	   architecture-neutral queries are mapped; arbitrary machine registers
+	   (and writes to SP, FP or allocator-owned registers) are not supported. *)
+		VAR dst,r,reg: INTEGER;
+	BEGIN
+		IF (n.right.class # nConst) OR (n.left.typ.form # T.Int64) THEN Error("unsupported GETREG query"); RETURN END;
+		reg := n.right.conval.intval;
+		IF (reg # 4) & (reg # 5) THEN Error("unsupported GETREG register"); RETURN END;
+		dst := Address(n.left); IF failed THEN RETURN END;
+		r := C.ReadValue(alloc,dst);
+		IF reg = 4 THEN C.Emit(code,L.AddSubImm(64,FALSE,FALSE,17,L.sp,0,0))
+		ELSE C.Emit(code,L.AddSubImm(64,FALSE,FALSE,17,L.fp,0,0))
+		END;
+		C.Memory(code,FALSE,FALSE,8,17,r,0,16);
+		C.Unpin(alloc,dst); C.FreeValue(alloc,dst)
+	END ReadStackRegister;
+
 	PROCEDURE SystemMemory(n: T.Node);
 		VAR a,d,ra,rd,v,r: INTEGER; t: T.Struct; item: L.Item;
 	BEGIN
@@ -1073,6 +1095,7 @@ MODULE DevCPVarm64;
 			| nAssign:
 				IF n.subcl = T.newfn THEN AllocateObject(n)
 				ELSIF n.subcl IN {getfn,putfn} THEN SystemMemory(n)
+				ELSIF n.subcl = getrfn THEN ReadStackRegister(n)
 				ELSIF n.subcl = movefn THEN SystemMove(n)
 				ELSIF n.subcl IN {T.inclfn,T.exclfn} THEN
 					d := Address(n.left); IF failed THEN RETURN END;

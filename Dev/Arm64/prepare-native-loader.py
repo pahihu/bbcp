@@ -52,6 +52,101 @@ kernel = kernel[:start] + """\tPROCEDURE Next (b: Block): Block;
 	END Next;
 """ + kernel[end:]
 
+# Keep Kernel independent of foreign-library loading during bootstrap.
+# A Darwin Platform implementation installs these ordinary CP callbacks
+# before SetPlatform; the concrete adapter lives in Darwin/Mod.
+kernel = change(kernel, "\t\t\tgradualCommit: BOOLEAN;",
+    """\t\t\tNativeCall*: PROCEDURE (target, signature: S.ADDRESS; signatureBytes: INTEGER;
+				values: S.ADDRESS; count: INTEGER; OUT result: LONGINT): BOOLEAN;
+			NativeScan*: PROCEDURE (visit: PROCEDURE (candidate: LONGINT)): BOOLEAN;
+			NativeFpu*: PROCEDURE (): BOOLEAN;
+			gradualCommit: BOOLEAN;""")
+kernel = change(kernel, "\t\tnofcand: INTEGER;",
+                "\t\tnofcand: INTEGER;\n\t\tstackScanMin, stackScanMax: LONGINT;")
+
+def replace_proc(src, name, body, exported=False, prefix=""):
+    star = r"\*" if exported else ""
+    pattern = rf"^\tPROCEDURE {prefix}{name}{star}(?![\w*]).*?^\tEND {name};"
+    result, n = re.subn(pattern, lambda _: body, src, flags=re.M | re.S)
+    if n != 1:
+        raise SystemExit(f"Kernel procedure {name}: found {n}")
+    return result
+
+# The x86 stack-call sequence is replaced by a signature-driven platform
+# call. No SP writes, no copying a foreign aggregate ABI into native CP.
+kernel = replace_proc(kernel, "Call", """\tPROCEDURE Call* (adr: S.ADDRESS; sig: Signature; IN par: ARRAY OF S.ADDRESS; n: INTEGER): LONGINT;
+		VAR result: LONGINT; values: S.ADDRESS;
+	BEGIN
+		ASSERT(platform # NIL); ASSERT(platform.NativeCall # NIL);
+		ASSERT(sig # NIL); ASSERT((sig.num >= 0) & (sig.num <= 32));
+		ASSERT((n >= 0) & (n <= LEN(par)) & (n <= 32));
+		values := 0; IF n > 0 THEN values := S.ADR(par[0]) END;
+		ASSERT(platform.NativeCall(adr, S.VAL(S.ADDRESS,sig), 12+12*sig.num, values,n,result),20);
+		RETURN result
+	END Call;""", True)
+
+# Only candidate enumeration changes. The original CheckCandidates,
+# Mark, MarkGlobals, MarkFinObj and Sweep stay intact. In particular a
+# failed native scan is fatal rather than permitting collection.
+kernel = replace_proc(kernel, "MarkLocals", """\tPROCEDURE MarkCandidate (p: LONGINT);
+	BEGIN
+		IF (p > stackScanMin) & (p < stackScanMax) & (~strictStackSweep OR (p MOD 16 = 0)) THEN
+			candidates[nofcand] := p; INC(nofcand);
+			IF nofcand = LEN(candidates)-1 THEN CheckCandidates; nofcand := 0 END
+		END
+	END MarkCandidate;
+
+	PROCEDURE MarkLocals;
+		VAR c: Cluster;
+	BEGIN
+		nofcand := 0; c := root;
+		WHILE c.next # NIL DO c := c.next END;
+		stackScanMin := S.VAL(LONGINT,root); stackScanMax := S.VAL(LONGINT,c)+c.size;
+		ASSERT(platform.NativeScan # NIL);
+		IF ~platform.NativeScan(MarkCandidate) THEN HALT(20) END;
+		candidates[nofcand] := stackScanMax; INC(nofcand); CheckCandidates
+	END MarkLocals;""")
+kernel = replace_proc(kernel, "InitFpu", """\tPROCEDURE InitFpu;
+	BEGIN ASSERT(platform # NIL); ASSERT(platform.NativeFpu # NIL);
+		ASSERT(platform.NativeFpu())
+	END InitFpu;""")
+
+# COM's x86-specific 32-bit vtable/reference-count representation is not
+# supported on Darwin. Preserve the exported command signatures but fail
+# closed rather than pretending interface reference counting succeeded.
+for name in ("AddRef", "Release", "Release2"):
+    kernel = replace_proc(kernel, name,
+        f"\tPROCEDURE {name}* (p: INTEGER): INTEGER;\n"
+        f"\tBEGIN HALT(20); RETURN 0\n\tEND {name};", True, r"\[noframe\] ")
+
+# Erase is ordinary CP and is retained; remove the unused x86 ALLOC and
+# the COM assembly declarations. No original ODC is modified.
+start = kernel.index("\tPROCEDURE [code] ALLOC")
+end = kernel.index("\tPROCEDURE (VAR id: Identifier)",start)
+kernel = kernel[:start] + kernel[end:]
+start = kernel.index("\tPROCEDURE [code] FINIT")
+end = kernel.index("\t(* procedure for memory erase *)",start)
+kernel = kernel[:start] + kernel[end:]
+start = kernel.index("\tPROCEDURE [code] PUSH")
+end = kernel.index("\tPROCEDURE Call*",start)
+kernel = kernel[:start] + kernel[end:]
+# Platform is not available at the initial bootstrap entry. Darwin's
+# startup FP state is reset as part of SetPlatform, before InitHeap.
+start = kernel.index("\tPROCEDURE Init;")
+end = kernel.index("\tEND Init;",start)
+kernel = kernel[:start] + change(kernel[start:end], "\t\tInitFpu;\n", "") + kernel[end:]
+kernel = change(kernel, "\t\tplatform.initialized := TRUE;",
+    """\t\tASSERT(platform.NativeCall # NIL); ASSERT(platform.NativeScan # NIL);
+		ASSERT(platform.NativeFpu # NIL); InitFpu;
+		platform.initialized := TRUE;""")
+kernel = change(kernel, "S.GETREG(ML, modList)\t(* linker loads module list to BX *)",
+                "HALT(20) (* native loader must supply BootInfo or preset modList *)")
+# Frame records retain the original FP chain; the return PC is four bytes
+# past a native ARM64 call. Unwound hardware contexts have no live FP.
+kernel = change(kernel, "fr.pc := ar.a; DEC(fr.pc);", "fr.pc := ar.a; DEC(fr.pc,4);")
+kernel = change(kernel, "IF ~(defLogger IN dirty) THEN LogThisStack(pc, fp) END;",
+                "IF (fp # 0) & ~(defLogger IN dirty) THEN LogThisStack(pc, fp) END;")
+
 
 loader = change(loader, "i, x, fp, ofp, opt, a, di, mi, ci, vi: INTEGER;", "i, x, fp, ofp, opt, a: INTEGER; di, mi, ci, vi: S.ADDRESS;")
 loader = change(loader, "SHORT(mod.mad), SHORT(mod.cad)", "mod.mad, mod.cad", 2)

@@ -884,3 +884,58 @@ On a fresh non-root Debian 13 amd64 workspace, run
 `$HOME/bbcp-deps/env.sh`. This restores Clang/LLVM/LLD, host libffi,
 QEMU and a separate target libc/libffi sysroot with a static Linux
 AArch64 compiler wrapper for run-native-trap.
+
+### Original Kernel hooks and reflective ABI
+
+The prepared ARM64 Kernel source now removes all x86 [code] declarations.
+Call delegates to Platform.NativeCall using exactly the existing packed
+Signature and flattened Meta argument slots. MarkLocals delegates only
+candidate enumeration to Platform.NativeScan: CheckCandidates, Mark,
+MarkGlobals, MarkFinObj and Sweep retain their original implementations.
+A failed scan traps instead of permitting Sweep. Platform.NativeFpu
+resets the native environment at SetPlatform (before InitHeap) and on
+trap recovery. Startup requires the existing BootInfo/modList handoff,
+rather than reading an x86 module-list register. GETREG reads logical
+SP=4 and FP=5 in the ARM64 emitter; arbitrary register access and PUTREG
+remain rejected. The unused x86 ALLOC declaration is removed. The
+existing COM entry points explicitly trap on Darwin: COM layout and
+reference counting are not supported, not silently replaced.
+
+Darwin/Mod/DarwinPlatformHooks.cp binds the three CP callbacks and
+provides Try/GetTrapInfo adapters for the original Platform interface.
+A concrete Darwin platform must call Bind in Setup, return Try through
+Setup's try parameter and delegate GetTrapInfo. Its other OS methods
+(memory allocation/protection, console, dynamic loader, etc.) are still
+required. A bounded generated-code hardware Try uses the containing
+module's code range; a fault in another module is not recovered by this
+scope. Hardware faults report diagnostic PC but no stale live FP/SP;
+the original Kernel skips the live frame walk in that case. Software
+traps retain the live activation behavior.
+
+bbcp_kernel_call_signature_cp is separate from the bootstrap
+bbcp_kernel_call_signature: the native CP ABI flattens open arrays into
+an address plus 32-bit inner-first lengths; the C bootstrap uses a C
+aggregate. Fixed-array byte sizes and original type descriptors are
+checked; by-value open arrays use bounded, aligned stack snapshots.
+Ordinary record values are copied by the generated callee.
+Unsupported/ambiguous metadata (e.g. missing untagged descriptors) is
+rejected. The bridge is not an untrusted OCF parser and relies on valid
+resident descriptors. Native Apple compact stack argument behavior
+still needs physical macOS verification; the Linux AArch64 test uses
+GPR-passed flattened arrays.
+
+NativeKernelHooks compiles the actual prepared Call, MarkLocals and
+InitFpu into native OCF and exercises the hook paths with mock CP
+callbacks (including failed scan, candidate batching/filtering and
+SP/FP reads). run-native-bridge executes the real libffi bridge, scan
+and software-trap tests on AArch64 Linux. It also maps a generated
+NativeArrays.Read procedure into RX memory, rebases its actual packed
+OCF signature and array descriptors, and calls it through the direct
+CP bridge (result 37), without a C implementation of that procedure. run-native-trap exercises
+the address-based bounded hardware wrapper. run-native-loader-source
+type-checks the actual prepared Kernel, Loader and Darwin adapter on
+the AMD64 bootstrap compiler; it does not execute those objects.
+Full native Kernel compilation remains incomplete; the next blocker
+is a String16 constant (node class 7, form 17), not x86 inline declarations.
+The older Darwin/Mod/port-kernel-source.py is the bootstrap seed and
+should not be used instead of prepare-native-loader for the direct port.

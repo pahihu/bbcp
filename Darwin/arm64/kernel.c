@@ -267,6 +267,113 @@ int bbcp_kernel_call_signature(long long target, long long signature,
     *result = encode(&returned, ret);
     return 1;
 }
+/* Native direct CP backend uses flattened arguments. Keep the bootstrap
+ * C aggregate convention above separate. Original packed Signature is
+ * unchanged, including address + tag/size and inner-first length words. */
+static size_t cp_element_size(uint64_t type, unsigned depth)
+{
+    if (depth > 16) return 0;
+    int kind = signature_kind(type, 0);
+    switch (kind) {
+    case BB_CALL_I8: case BB_CALL_U8: return 1;
+    case BB_CALL_I16: case BB_CALL_U16: return 2;
+    case BB_CALL_I32: case BB_CALL_U32: case BB_CALL_FLOAT: return 4;
+    case BB_CALL_I64: case BB_CALL_POINTER: case BB_CALL_DOUBLE: return 8;
+    default: break;
+    }
+    if (type < 256) return 0; /* ambiguous BYTE/untagged descriptor */
+    const unsigned char *d = (const unsigned char *)(uintptr_t)type;
+    uint32_t size = read32(d), form = read32(d+16) & 3;
+    if (form == 1) return size;
+    if (form == 2 && size) {
+        size_t element = cp_element_size(read64(d+24), depth+1);
+        if (element && size <= SIZE_MAX/element) return size*element;
+    }
+    return 0;
+}
+
+int bbcp_kernel_call_signature_cp(long long target, long long signature,
+                                 int signature_bytes, long long values,
+                                 int count, long long *result)
+{
+    enum { max_args = 32, max_copy = 30000 };
+    if (!target || !signature || !result || signature_bytes < 12 ||
+        count < 0 || count > max_args || (count && !values)) return 0;
+    const unsigned char *sig = (const unsigned char *)(uintptr_t)signature;
+    const long long *bits = (const long long *)(uintptr_t)values;
+    uint32_t parameters = read32(sig+8);
+    if (parameters > max_args || parameters > (unsigned)(signature_bytes-12)/12)
+        return 0;
+    int ret = signature_kind(read64(sig), 1);
+    if (ret < 0) return 0;
+    int kinds[max_args], in = 0, out = 0;
+    long long flat[max_args];
+    /* Stack copies remain visible to the original conservative collector. */
+    _Alignas(16) unsigned char copies[max_copy] = {0};
+    size_t used = 0;
+#define APPEND(k,v) do { if (out >= max_args) return 0; kinds[out]=(k); flat[out++]=(v); } while (0)
+    for (uint32_t i = 0; i < parameters; ++i) {
+        const unsigned char *p = sig+12+12*i;
+        unsigned mode = read32(p) & 15;
+        uint64_t type = read64(p+4);
+        if (mode < 10 || mode > 13 || in >= count) return 0;
+        int kind = signature_kind(type, 0);
+        if (kind >= 0) {
+            APPEND(mode == 10 ? kind : BB_CALL_POINTER,bits[in++]);
+        } else if (type == 11) { /* ANYREC: explicit address and descriptor */
+            if (mode == 10 || in+2 > count || !bits[in] || !bits[in+1]) return 0;
+            APPEND(BB_CALL_POINTER,bits[in++]);
+            APPEND(BB_CALL_POINTER,bits[in++]);
+        } else if (type >= 256) {
+            const unsigned char *d = (const unsigned char *)(uintptr_t)type;
+            uint32_t size = read32(d), id = read32(d+16), form = id & 3;
+            if (in+2 > count || !bits[in]) return 0;
+            long long address = bits[in++];
+            if (form == 1) {
+                if (!bits[in]) return 0;
+                APPEND(BB_CALL_POINTER,address);
+                if (mode != 10) APPEND(BB_CALL_POINTER,bits[in]);
+                ++in; /* value record is copied by the generated callee */
+            } else if (form == 2 && size) {
+                size_t bytes = cp_element_size(type,0);
+                if (!bytes || bits[in] < 0 || (uint64_t)bits[in] != bytes) return 0;
+                ++in;
+                APPEND(BB_CALL_POINTER,address); /* value copied by callee */
+            } else if (form == 2) {
+                unsigned rank = (id >> 4) & 15;
+                if (!rank || rank > (unsigned)(count-in)) return 0;
+                uint64_t leaf = type;
+                for (unsigned k=0; k<rank; ++k) {
+                    if (leaf < 256) return 0;
+                    const unsigned char *a = (const unsigned char *)(uintptr_t)leaf;
+                    if (read32(a) || (read32(a+16)&3)!=2) return 0;
+                    leaf=read64(a+24);
+                }
+                size_t bytes=cp_element_size(leaf,0);
+                if (!bytes) return 0;
+                for (unsigned k=0; k<rank; ++k) {
+                    long long len=bits[in+k];
+                    if (len<0 || len>INT32_MAX || (len && bytes>SIZE_MAX/(size_t)len)) return 0;
+                    bytes *= (size_t)len;
+                }
+                if (mode == 10) {
+                    used=(used+15)&~(size_t)15;
+                    if (used > max_copy || bytes > max_copy-used) return 0;
+                    if (bytes) memcpy(copies+used,(const void *)(uintptr_t)address,bytes);
+                    address=(long long)(uintptr_t)(copies+used);
+                    used+=bytes;
+                }
+                APPEND(BB_CALL_POINTER,address);
+                for (unsigned k=0; k<rank; ++k) APPEND(BB_CALL_I32,bits[in++]);
+            } else return 0;
+        } else return 0;
+    }
+#undef APPEND
+    if (in != count) return 0;
+    return bbcp_kernel_call(target,ret,(long long)(uintptr_t)kinds,
+                            (long long)(uintptr_t)flat,out,result);
+}
+
 
 int bbcp_kernel_scan_roots(BbRootVisitor visit)
 {
@@ -310,6 +417,12 @@ int bbcp_kernel_scan_roots(BbRootVisitor visit)
     }
     return 1;
 }
+
+int bbcp_kernel_scan_roots_address(long long visit)
+{
+    return bbcp_kernel_scan_roots((BbRootVisitor)(uintptr_t)visit);
+}
+
 
 /* Keep this state in one shared runtime image, never in each module. */
 #include <setjmp.h>
@@ -551,6 +664,13 @@ int bbcp_kernel_try_address(long long body, long long a, long long b, long long 
 {
     return bbcp_kernel_try((BbTryHandler)(uintptr_t)body, a, b, c,
                           (BbTrapHandler)(uintptr_t)handler);
+}
+
+int bbcp_kernel_try_native_address(long long body, long long a, long long b, long long c,
+                                  long long handler, long long low, long long high)
+{
+    return bbcp_kernel_try_native((BbTryHandler)(uintptr_t)body,a,b,c,
+                                  (BbTrapHandler)(uintptr_t)handler,low,high);
 }
 
 int bbcp_kernel_trap_info(long long *pc, long long *sp, long long *fp,

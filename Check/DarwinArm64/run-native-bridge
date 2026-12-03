@@ -1,0 +1,29 @@
+#!/bin/sh
+# Test the direct CP reflective bridge and stack scanning on AArch64 Linux.
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+"${AARCH64_CC:-aarch64-linux-gnu-gcc}" -std=c11 -Wall -Wextra -Werror -O2 \
+    -fno-omit-frame-pointer -I"$repo/Darwin/arm64" \
+    "$repo/Darwin/arm64/kernel.c" "$tests/kernel-bridge.c" \
+    -lffi -lm -pthread -o "$work/bridge"
+case "$(uname -m)" in
+    aarch64|arm64) "$work/bridge";;
+    *) "${QEMU_AARCH64:-qemu-aarch64}" "$work/bridge";;
+esac
+# Compile the direct CP code and use the independent OCF reader's actual
+# exported Signature/descriptor bytes, then call that code via libffi.
+BBCP_NATIVE_REFLECT_FIXTURE="$work/native-reflect-fixture.h" \
+    sh "$tests/run-ocf-emulated" > "$work/ocf.log"
+"${AARCH64_CC:-aarch64-linux-gnu-gcc}" -std=c11 -Wall -Wextra -Werror -O2 \
+    -fno-omit-frame-pointer -I"$repo/Darwin/arm64" -I"$work" \
+    "$repo/Darwin/arm64/kernel.c" "$tests/native-reflect.c" \
+    -lffi -lm -pthread -o "$work/reflect"
+case "$(uname -m)" in
+    aarch64|arm64) "$work/reflect";;
+    *) "${QEMU_AARCH64:-qemu-aarch64}" "$work/reflect";;
+esac
+echo "Actual emitted AArch64 CP procedure invoked through its OCF signature"
+echo "Native AArch64 CP signature bridge, stack roots and trap tests passed"

@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 runner=$(realpath "${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInterp}")
 "$repo/Dev/Arm64/prepare-native-loader" "$runner" "$work/source"
-python3 - "$work" "$tests/NativeKernelMemory.cp.in" <<'PYCODE'
+python3 - "$work" "$tests/NativeKernelMemory.cp.in" "$tests/NativeKernelHooks.cp.in" <<'PYCODE'
 from pathlib import Path
 import sys
 work = Path(sys.argv[1])
@@ -19,8 +19,21 @@ erase_start = source.index("\tPROCEDURE Erase (adr: S.ADDRESS; words: INTEGER);"
 erase_end = source.index("\n\tEND Erase;", erase_start) + len("\n\tEND Erase;")
 assert template.count("(* ERASE_FROM_KERNEL *)") == 1
 (work / "NativeKernelMemory.cp").write_text(template.replace("(* NEXT_FROM_KERNEL *)", source[start:end]).replace("(* ERASE_FROM_KERNEL *)", source[erase_start:erase_end]))
+template = Path(sys.argv[3]).read_text()
+for marker, start_text, end_text in [
+    ("CALL", "\tPROCEDURE Call* (adr:", "\n\tEND Call;"),
+    ("MARK", "\tPROCEDURE MarkCandidate (p:", "\n\tEND MarkLocals;"),
+    ("FPU", "\tPROCEDURE InitFpu;\n", "\n\tEND InitFpu;"),
+]:
+    start = source.index(start_text)
+    end = source.index(end_text, start) + len(end_text)
+    placeholder = f"(* {marker}_FROM_KERNEL *)"
+    assert template.count(placeholder) == 1
+    template = template.replace(placeholder, source[start:end].replace("PROCEDURE Call*", "PROCEDURE Call"))
+(work / "NativeKernelHooks.cp").write_text(template)
+
 PYCODE
-"$repo/Dev/Arm64/emit-ocf" "$work/out" "$tests/NativeOne.cp" "$tests/NativeTwo.cp" "$tests/NativeTypes.cp" "$tests/NativeGuards.cp" "$tests/NativeMethods.cp" "$tests/NativeOverrides.cp" "$tests/NativeCallbacks.cp" "$tests/NativeIndirect.cp" "$tests/NativeSystem.cp" "$tests/NativePrimitives.cp" "$tests/NativeArrays.cp" "$tests/NativeCase.cp" "$work/NativeKernelMemory.cp"
+"$repo/Dev/Arm64/emit-ocf" "$work/out" "$tests/NativeOne.cp" "$tests/NativeTwo.cp" "$tests/NativeTypes.cp" "$tests/NativeGuards.cp" "$tests/NativeMethods.cp" "$tests/NativeOverrides.cp" "$tests/NativeCallbacks.cp" "$tests/NativeIndirect.cp" "$tests/NativeSystem.cp" "$tests/NativePrimitives.cp" "$tests/NativeArrays.cp" "$tests/NativeCase.cp" "$work/NativeKernelMemory.cp" "$work/NativeKernelHooks.cp"
 python3 "$tests/check-ocf-emulated.py" "$work/out"
 # The raw standalone path must not acquire an alternate allocation runtime.
 cat > "$work/Rejected.cp" <<'CP'

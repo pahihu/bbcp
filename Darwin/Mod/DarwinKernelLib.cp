@@ -15,6 +15,10 @@ MODULE DarwinKernelLib ["bbcp-kernel"];
 	PROCEDURE [ccall] SignatureCall* ["bbcp_kernel_call_signature"]
 		(target, signature: SYSTEM.ADDRESS; signatureBytes: INTEGER;
 			values: SYSTEM.ADDRESS; count: INTEGER; VAR result: LONGINT): INTEGER;
+	PROCEDURE [ccall] SignatureCallCP* ["bbcp_kernel_call_signature_cp"]
+		(target, signature: SYSTEM.ADDRESS; signatureBytes: INTEGER;
+			values: SYSTEM.ADDRESS; count: INTEGER; VAR result: LONGINT): INTEGER;
+	PROCEDURE [ccall] ScanRootsAddress* ["bbcp_kernel_scan_roots_address"] (visit: SYSTEM.ADDRESS): INTEGER;
 	PROCEDURE [ccall] ScanRoots* ["bbcp_kernel_scan_roots"] (visit: RootVisitor): INTEGER;
 	PROCEDURE [ccall] Try* ["bbcp_kernel_try"]
 		(body: TryHandler; a, b, c: SYSTEM.ADDRESS; handler: TrapHandler): INTEGER;
@@ -23,6 +27,8 @@ MODULE DarwinKernelLib ["bbcp-kernel"];
 	PROCEDURE [ccall] TryNative* ["bbcp_kernel_try_native"]
 		(body: TryHandler; a, b, c: SYSTEM.ADDRESS; handler: TrapHandler;
 			low, high: SYSTEM.ADDRESS): INTEGER;
+	PROCEDURE [ccall] TryNativeAddress* ["bbcp_kernel_try_native_address"]
+		(body, a, b, c, handler, low, high: SYSTEM.ADDRESS): INTEGER;
 	PROCEDURE [ccall] NativeContext* ["bbcp_kernel_native_context"]
 		(VAR pc, sp, fp: SYSTEM.ADDRESS): INTEGER;
 	PROCEDURE [ccall] TrapInfo* ["bbcp_kernel_trap_info"]

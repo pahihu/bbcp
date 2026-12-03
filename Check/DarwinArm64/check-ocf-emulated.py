@@ -435,6 +435,12 @@ assert memory.call("High") == high_block+48
 expect_trap("NilRaw",203,memory)
 print("NativeKernelMemory: original portable Next, raw records/arrays, untagged VAR and >4 GB addresses OK")
 
+hooks = module("Native","KernelHooks",0x84000000)
+hooks.call()
+assert hooks.call("Main") == 37
+expect_trap("FailScan",20,hooks)
+print("NativeKernelHooks: original Call/MarkLocals/FPU hook paths and stack-register queries OK (mock platform callbacks)")
+
 # Negative checks of this independent reader, not of a running native StdLoader.
 from tempfile import TemporaryDirectory
 with TemporaryDirectory() as temp:
@@ -459,3 +465,31 @@ else:
 finally:
     one.symbols["Add"] = old
 print("Independent OCF reader: AMD64 target and incompatible import fingerprint rejected")
+
+# Optional fixture for the native libffi bridge: the actual emitted Read
+# procedure and its local Sum helper have no external address dependencies.
+# The test copies the code into RX memory on real/emulated AArch64, and
+# rebases the two resident array descriptors and packed signature.
+import os
+fixture = os.environ.get("BBCP_NATIVE_REFLECT_FIXTURE")
+if fixture:
+    _, entry, _, sig = arrays.symbols["Read"]
+    assert get(sig) == 6 and get(sig+8,"<I") == 1
+    assert get(sig+12,"<I") & 15 == 11
+    outer = get(sig+16)
+    inner = get(outer+24)
+    assert get(outer,"<I") == get(inner,"<I") == 0
+    assert (get(outer+16,"<I") >> 4) & 15 == 2
+    assert (get(inner+16,"<I") >> 4) & 15 == 1
+    assert get(inner+24) == 6
+    def c_array(name, address, length):
+        data = uc.mem_read(address, length)
+        return "static unsigned char "+name+"[] = {\n"+",\n".join(
+            ",".join(str(b) for b in data[i:i+24]) for i in range(0,length,24)
+        )+"\n};\n"
+    pathlib.Path(fixture).write_text(
+        "#define REFLECT_ENTRY "+str(entry)+"\n"+
+        c_array("reflect_code",arrays.code,arrays.cs)+
+        c_array("reflect_signature",sig,24)+
+        c_array("reflect_outer",outer,32)+
+        c_array("reflect_inner",inner,32))

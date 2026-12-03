@@ -1,0 +1,72 @@
+MODULE NativeKernelHooks;
+IMPORT S := SYSTEM;
+TYPE Signature = POINTER TO RECORD [untagged] ret: S.ADDRESS; num: INTEGER END;
+ Cluster = POINTER TO RECORD [untagged] size: INTEGER; next: Cluster END;
+ Platform = RECORD [untagged]
+  NativeCall: PROCEDURE (target, signature: S.ADDRESS; signatureBytes: INTEGER;
+     values: S.ADDRESS; count: INTEGER; OUT result: LONGINT): BOOLEAN;
+  NativeScan: PROCEDURE (visit: PROCEDURE (candidate: LONGINT)): BOOLEAN;
+  NativeFpu: PROCEDURE (): BOOLEAN;
+ END;
+ PPlatform = POINTER TO Platform;
+VAR platform: PPlatform; root: Cluster;
+ candidates: ARRAY 8 OF LONGINT; nofcand: INTEGER;
+ stackScanMin,stackScanMax: LONGINT;
+ checked,batches,fpuCalls: INTEGER;
+ failScan: BOOLEAN;
+CONST strictStackSweep = TRUE;
+PROCEDURE CheckCandidates;
+VAR i: INTEGER;
+BEGIN
+ INC(batches);
+ FOR i:=0 TO nofcand-1 DO
+  IF candidates[i]#stackScanMax THEN
+   ASSERT((candidates[i]>stackScanMin) & (candidates[i]<stackScanMax));
+   ASSERT(candidates[i] MOD 16=0); INC(checked)
+  END
+ END
+END CheckCandidates;
+(* CALL_FROM_KERNEL *)
+(* MARK_FROM_KERNEL *)
+(* FPU_FROM_KERNEL *)
+PROCEDURE MockCall(target,signature: S.ADDRESS; signatureBytes: INTEGER;
+    values: S.ADDRESS; count: INTEGER; OUT result: LONGINT): BOOLEAN;
+VAR a,b: LONGINT;
+BEGIN
+ ASSERT(target=123); ASSERT(signatureBytes=36); ASSERT(count=2);
+ S.GET(values,a); S.GET(values+8,b); result:=a+b; RETURN TRUE
+END MockCall;
+PROCEDURE MockScan(visit: PROCEDURE (candidate: LONGINT)): BOOLEAN;
+VAR i: INTEGER; p: LONGINT;
+BEGIN
+ IF failScan THEN RETURN FALSE END;
+ p:=(stackScanMin+15) DIV 16*16+16;
+ visit(stackScanMin); visit(p+1); visit(stackScanMax);
+ FOR i:=0 TO 8 DO visit(p) END;
+ RETURN TRUE
+END MockScan;
+PROCEDURE MockFpu(): BOOLEAN;
+BEGIN INC(fpuCalls); RETURN TRUE END MockFpu;
+PROCEDURE Main*(): INTEGER;
+VAR p: Platform; heap: ARRAY 64 OF INTEGER; args: ARRAY 2 OF S.ADDRESS;
+ sig: Signature; a: ARRAY 9 OF INTEGER; sp,fp: LONGINT;
+BEGIN
+ platform:=S.VAL(PPlatform,S.ADR(p));
+ root:=S.VAL(Cluster,S.ADR(heap[0])); root.size:=256; root.next:=NIL;
+ p.NativeCall:=MockCall; p.NativeScan:=MockScan; p.NativeFpu:=MockFpu;
+ checked:=0; batches:=0; fpuCalls:=0; failScan:=FALSE;
+ sig:=S.VAL(Signature,S.ADR(a[0])); sig.num:=2; args[0]:=12; args[1]:=25;
+ ASSERT(Call(123,sig,args,2)=37);
+ MarkLocals; ASSERT(checked=9); ASSERT(batches=2);
+ InitFpu; ASSERT(fpuCalls=1);
+ S.GETREG(4,sp); S.GETREG(5,fp); ASSERT((sp<=fp) & (sp MOD 16=0) & (fp MOD 16=0));
+ RETURN 37
+END Main;
+PROCEDURE FailScan*();
+VAR p: Platform; heap: ARRAY 64 OF INTEGER;
+BEGIN
+ platform:=S.VAL(PPlatform,S.ADR(p));
+ root:=S.VAL(Cluster,S.ADR(heap[0])); root.size:=256; root.next:=NIL;
+ p.NativeScan:=MockScan; failScan:=TRUE; MarkLocals
+END FailScan;
+END NativeKernelHooks.
