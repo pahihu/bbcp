@@ -29,7 +29,7 @@ if ! "$runner" < commands > compile.log 2>&1 ||
     grep -Eq 'TRAP REPORT|error\(s\) detected|^failed$|^command error:|arm64 direct:' compile.log; then
     cat compile.log >&2; exit 1
 fi
-# Only copy target 13 objects and their portable symbols, never the host compiler.
+# Only copy target 13 objects and their cross-compiler symbols, never host code.
 # Validate dependency closure so accidental AMD64 symbol imports fail closed.
 objects=$(grep -c 'arm64 OCF translation complete' compile.log || :)
 python3 - "$out" "$objects" <<'PY'
@@ -57,7 +57,7 @@ for p in pathlib.Path(".").glob("*/Code/*.ocf"):
         end = b.index(0, pos, hs)
         names.append(b[pos:end].decode("utf-8")); pos = end+1
     sym = p.parent.parent / "Sym" / p.with_suffix(".osf").name
-    assert sym.read_bytes()[:5] == b"FSOo\x00", f"nonportable symbol: {sym}"
+    assert sym.read_bytes()[:5] in (b"FSOo\x00", b"FSOo\x0c"), f"invalid LP64 cross-compiler symbol: {sym}"
     assert names[0] not in objects
     objects[names[0]] = (p, sym, names[1:])
 assert len(objects) == int(sys.argv[2]), "missing or duplicate module"

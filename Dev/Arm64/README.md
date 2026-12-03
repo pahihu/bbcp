@@ -1066,3 +1066,48 @@ QEMU when AARCH64_CC is set. Direct OCF compilation of the complete prepared
 Kernel still fails at expression class 7, form 17, comp 1 (unsupported
 expression type), preventing compilation of its dependent platform
 modules; no native Kernel boot or full original GC run is claimed.
+
+### Complete original Kernel: native bootstrap witness
+
+`Check/DarwinArm64/run-native-kernel-build` exports the original Kernel ODC,
+applies the existing checked ARM64 source adaptations, then emits processor
+13 OCF for Kernel, DarwinPlatformHooks, DarwinPlatform, and NativeHeap. The
+cross-compiler still uses AMD64 LP64 symbol encoding (OSF version 12 for
+machine-dependent declarations, 0 for portable declarations); those symbols
+are cross-compiler inputs, not proof of a native ARM64 frontend.
+
+New direct lowering covers static untagged string pointer literals, bounded
+LEN(array$), explicit raw NUL-terminated string views, tagged SYSTEM.TYP,
+and frontend-compatible distinct scalar VAR parameter types. The old
+frontend inserts an INTEGER conversion around SYSTEM.TYP; address-valued
+VAL preserves the actual 64-bit descriptor, and the prepared Kernel makes
+this explicit at its recursive allocation sites. The original collector,
+metadata layout, and runtime assertions are preserved.
+
+`Check/DarwinArm64/run-native-kernel-boot` additionally runs a fixed-address
+AArch64 Linux witness (QEMU on an x86_64 host). It audits the original OCF
+section and import relocation chains at addresses above 4 GiB, binds the
+real bridge function addresses with bbcp_bootstrap_symbol, maps code RW
+then RX, supplies the original BootInfo record, initializes the linked
+Module list and calls the actual emitted module bodies in dependency order.
+It does not load any alternative heap implementation. NativeHeap verifies
+raw string views and the actual dynamic type descriptor, allocates linked
+records and an array, calls the original collector while rooted objects
+remain live, and checks an unreachable object's finalizer executes once.
+The witness then calls original Kernel.UnloadMod and verifies logical
+invalidation of the linked test module. It deliberately does not test
+physical unmapping of dynamically loaded modules.
+
+These are bootstrap/test tools, not production untrusted OCF readers.
+The fixed synthetic segment layout, host-side compilation and explicit
+initialization sequence are temporary test support. A production native
+image linker, ASLR-compatible relocation, Darwin Mach-O startup and
+physical Apple Silicon testing remain necessary. Direct StdLoader
+compilation currently fails in LoadMod on an unsupported open-array
+parameter. Full compiler self-hosting remains outstanding.
+
+Tested with the released Linux AMD64 2.0-a1 interpreter, Clang/LLD 19.1.7,
+libffi 3.4.8 and AArch64 QEMU 10.0.13:
+run-direct, run-native-loader-source, run-platform, run-native-kernel-build,
+and run-native-kernel-boot. The 32-bit seed cannot execute directly in this
+environment; no second-generation AMD64 rebuild is claimed in this stage.

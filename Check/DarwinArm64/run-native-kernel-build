@@ -1,0 +1,33 @@
+#!/bin/sh
+# Emit the complete prepared original Kernel and its concrete Darwin platform.
+# This is compilation and object validation, not a native boot test.
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+runner=$(realpath "${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInterp}")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+"$repo/Dev/Arm64/prepare-native-loader" "$runner" "$work/source"
+out=${1:-"$work/out"}
+"$repo/Dev/Arm64/emit-ocf" "$out" "$work/source/Kernel.cp" \
+    "$repo/Darwin/Mod/DarwinKernelLib.cp" \
+    "$repo/Darwin/Mod/DarwinPlatformHooks.cp" \
+    "$repo/Darwin/Mod/DarwinPlatform.cp" \
+    "$tests/NativeHeap.cp"
+python3 - "$out" <<'PY'
+from pathlib import Path
+import struct, sys
+root = Path(sys.argv[1])
+for path in ("System/Code/Kernel.ocf", "Darwin/Code/PlatformHooks.ocf",
+             "Darwin/Code/Platform.ocf", "Native/Code/Heap.ocf"):
+    data = (root / path).read_bytes()
+    magic, processor, hs, ms, ds, cs, vs = struct.unpack_from("<7I", data)
+    assert (magic, processor) == (0x6f4f4346, 13)
+    assert hs >= 32 and hs % 16 == 0 and cs > 0 and cs % 4 == 0
+    assert hs + ms + ds + cs < len(data)
+    print(f"{path}: {cs} code bytes, {vs} global bytes")
+assert (root / "Darwin/Sym/KernelLib.osf").is_file()
+assert not (root / "Darwin/Code/KernelLib.ocf").exists()
+PY
+python3 "$tests/check-kernel-relocations.py" "$out" "$repo/Darwin/arm64/bootstrap.c"
+echo "Complete prepared Kernel and Darwin Platform compiled to ARM64 OCF"

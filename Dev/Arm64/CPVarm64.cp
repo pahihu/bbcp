@@ -14,7 +14,7 @@ MODULE DevCPVarm64;
 		nInitType = 14; nEnter = 18; nAssign = 19; nIf = 20; nCase = 21; nWhile = 22;
 		nRepeat = 23; nLoop = 24; nExit = 25; nReturn = 26; nWith = 27; nTrap = 28; nComp = 30;
 		times = 1; slash = 2; div = 3; mod = 4; and = 5; plus = 6; minus = 7; or = 8;
-		eql = 9; neq = 10; lss = 11; leq = 12; gtr = 13; geq = 14; conv = 20; abs = 21; min = 34; max = 35;
+		eql = 9; neq = 10; lss = 11; leq = 12; gtr = 13; geq = 14; conv = 20; abs = 21; min = 34; max = 35; typOf = 36;
 		member = 15; is = 16; ash = 17; msk = 18; len = 19; odd = 23; adr = 24; bit = 26; lsh = 27; rot = 28; val = 29; not = 33;
 		getfn = 24; putfn = 25; getrfn = 26; movefn = 31;
 		processor* = 13;
@@ -245,7 +245,7 @@ MODULE DevCPVarm64;
 		n := StringNode(n);
 		IF n.typ.form = T.String8 THEN RETURN 1
 		ELSIF n.typ.form = T.String16 THEN RETURN 2
-		ELSIF (n.typ.comp = arr) OR OpenView(n.typ) THEN
+		ELSIF (n.typ.comp = arr) OR OpenView(n.typ) OR RawView(n.typ) THEN
 			IF n.typ.BaseTyp.form = T.Char8 THEN RETURN 1
 			ELSIF n.typ.BaseTyp.form = T.Char16 THEN RETURN 2 END
 		END;
@@ -289,13 +289,34 @@ MODULE DevCPVarm64;
 	END StringLiteral;
 
 	PROCEDURE StringView(n: T.Node; OUT id,length,w: INTEGER);
+		VAR scan,r,rs,rl,loop,done,bound,rb: INTEGER; dollar: BOOLEAN;
 	BEGIN
+		dollar := (n.class = nDeref) & (n.subcl = 1);
 		n := StringNode(n); w := StringWidth(n);
 		IF w = 0 THEN Error("unsupported string operand"); RETURN END;
 		IF n.class = nConst THEN StringLiteral(n,id,length)
 		ELSE
 			id := Address(n); IF failed THEN RETURN END;
-			length := ArrayLengthAt(n,id,0)
+			IF dollar THEN
+				bound := -1;
+				IF ~RawView(n.typ) THEN bound := ArrayLengthAt(n,id,0); IF failed THEN RETURN END END;
+				(* $ scans to NUL, bounded by the array capacity when one exists.
+				   Raw untagged strings have no header; their caller owns validity. *)
+				scan := C.NewValue(alloc,8,FALSE,FALSE); rs := C.WriteValue(alloc,scan);
+				r := C.ReadValue(alloc,id); C.Move(code,64,rs,r); C.Unpin(alloc,id);
+				length := C.NewValue(alloc,4,FALSE,FALSE); rl := C.WriteValue(alloc,length);
+				C.LoadConstant(code,32,rl,0);
+				loop := C.NewLabel(code); done := C.NewLabel(code); C.Bind(code,loop);
+				IF bound >= 0 THEN
+					rb := C.ReadValue(alloc,bound); C.Compare(code,32,rl,rb); C.TrapUnless(code,L.lo,202)
+				END;
+				C.Memory(code,TRUE,FALSE,w,17,rs,0,16);
+				C.Emit(code,L.AddSubImm(32,FALSE,TRUE,rl,rl,1,0)); C.TrapUnless(code,L.vc,138);
+				C.JumpZero(code,32,17,done,FALSE);
+				C.Emit(code,L.AddSubImm(64,FALSE,FALSE,rs,rs,w,0)); C.Jump(code,loop);
+				C.Bind(code,done); IF bound >= 0 THEN C.Unpin(alloc,bound); C.FreeValue(alloc,bound) END; C.Unpin(alloc,scan); C.FreeValue(alloc,scan); C.Unpin(alloc,length)
+			ELSE length := ArrayLengthAt(n,id,0)
+			END
 		END
 	END StringView;
 
@@ -593,6 +614,10 @@ MODULE DevCPVarm64;
 				IF (rank = 1) & (formal.vis = inPar) & (StringNode(arg).class = nConst) &
 					(((rt.form = T.Char8) & (StringWidth(arg) = 1)) OR ((rt.form = T.Char16) & (StringWidth(arg) = 2))) THEN
 					StringLiteral(StringNode(arg),id,lens[0]); IF failed THEN RETURN -1 END
+				ELSIF (rank = 1) & (formal.vis = inPar) & (arg.class = nDeref) & (arg.subcl = 1) &
+					RawView(StringNode(arg).typ) & (StringWidth(arg) = Bytes(rt)) &
+					(rt.form IN {T.Char8,T.Char16}) THEN
+					StringView(arg,id,lens[0],size); IF failed THEN RETURN -1 END
 				ELSE
 					IF ArrayElement(arg.typ,rank) # rt THEN Error("unsupported open array parameter"); RETURN -1 END;
 					id := Address(arg); IF failed THEN RETURN -1 END;
@@ -627,7 +652,7 @@ MODULE DevCPVarm64;
 				list[i].id := id; list[i].floating := FALSE; C.PlaceScalar(a,FALSE,8,list[i].loc);
 				INC(i); id := RecordDescriptor(arg,id); list[i].floating := FALSE; C.PlaceScalar(a,FALSE,8,list[i].loc)
 			ELSIF formal.mode = varPar THEN
-				IF (formal.typ # arg.typ) OR ((formal.typ.comp = rec) & ~formal.typ.untagged) THEN Error("unsupported VAR parameter type"); RETURN -1 END;
+				IF ((formal.typ # arg.typ) & ~((formal.typ.form = arg.typ.form) & Scalar(formal.typ) & Scalar(arg.typ) & (Bytes(formal.typ) = Bytes(arg.typ)))) OR ((formal.typ.comp = rec) & ~formal.typ.untagged) THEN Error("unsupported VAR parameter type"); RETURN -1 END;
 				id := Address(arg); list[i].floating := FALSE;
 				C.PlaceScalar(a,FALSE,8,list[i].loc)
 			ELSE
@@ -897,6 +922,11 @@ MODULE DevCPVarm64;
 				IF (n.right.class # nConst) OR (n.right.conval.intval < 0) OR (n.right.conval.intval > 16) THEN
 					Error("unsupported array dimension"); RETURN -1
 				END;
+				IF (n.left.class = nDeref) & (n.left.subcl = 1) THEN
+					StringView(n.left,a,id,w); IF failed THEN RETURN -1 END;
+					C.FreeValue(alloc,a); r := C.ReadValue(alloc,id);
+					C.Emit(code,L.AddSubImm(32,TRUE,FALSE,r,r,1,0)); C.Unpin(alloc,id); RETURN id
+				END;
 				RETURN ArrayLength(n.left,n.right.conval.intval)
 			END;
 			RETURN Dyadic(n)
@@ -946,6 +976,19 @@ MODULE DevCPVarm64;
 				C.Compare(code,64,ra,16); C.LoadConstant(code,32,16,1);
 				C.Emit(code,L.Select(32,r,16,L.zr,L.eq));
 				C.Unpin(alloc,tmp); C.FreeValue(alloc,tmp); C.Unpin(alloc,id); RETURN id
+			END;
+			(* The LP64 host frontend still wraps SYSTEM.TYP in an INTEGER
+			   conversion. Recover the descriptor only in its address-valued VAL. *)
+			IF (n.subcl = val) & (Bytes(t) = 8) & (n.left.class = nMon) THEN
+				IF n.left.subcl = typOf THEN RETURN Expr(n.left)
+				ELSIF (n.left.subcl = conv) & (n.left.left.class = nMon) & (n.left.left.subcl = adr) &
+					(n.left.left.left.class = nType) THEN RETURN Expr(n.left.left)
+				END
+			END;
+			IF n.subcl = typOf THEN
+				a := Address(n.left); IF failed THEN RETURN -1 END;
+				id := RecordDescriptor(n.left,a); IF failed THEN RETURN -1 END;
+				C.FreeValue(alloc,a); RETURN id
 			END;
 			a := Expr(n.left); IF failed THEN RETURN -1 END;
 			ra := C.ReadValue(alloc,a); id := Make(t); r := C.WriteValue(alloc,id);
@@ -1242,7 +1285,7 @@ MODULE DevCPVarm64;
 
 
 	PROCEDURE Statements (n: T.Node; exit: INTEGER);
-		VAR a,r,start,done,old,q,d,rd: INTEGER; item: L.Item;
+		VAR a,r,start,done,old,q,d,rd,length: INTEGER; item: L.Item; t: T.Struct;
 	BEGIN
 		WHILE (n # NIL) & ~failed DO
 			CASE n.class OF
@@ -1276,7 +1319,19 @@ MODULE DevCPVarm64;
 					C.Unpin(alloc,a); C.FreeValue(alloc,a);
 					C.Unpin(alloc,d); C.FreeValue(alloc,d)
 				ELSE
-					a := Expr(n.right); IF failed THEN RETURN END;
+					t := n.left.typ;
+					IF (n.subcl = T.assign) & (t.form = T.Pointer) & t.untagged &
+						(StringNode(n.right).class = nConst) & (StringWidth(n.right) > 0) THEN
+						IF (t.BaseTyp.comp # openArr) OR
+							~(((t.BaseTyp.BaseTyp.form = T.Char8) & (StringWidth(n.right) = 1)) OR
+							  ((t.BaseTyp.BaseTyp.form = T.Char16) & (StringWidth(n.right) = 2))) THEN
+							Error("unsupported string pointer assignment"); RETURN
+						END;
+						StringLiteral(StringNode(n.right),a,length); IF failed THEN RETURN END;
+						C.FreeValue(alloc,length)
+					ELSE a := Expr(n.right)
+					END;
+					IF failed THEN RETURN END;
 					r := C.ReadValue(alloc,a); rd := C.ReadValue(alloc,d);
 					L.MemoryItem(rd,0,Bytes(n.left.typ),Floating(n.left.typ),Signed(n.left.typ),item);
 					IF n.subcl # T.assign THEN
@@ -1468,7 +1523,7 @@ MODULE DevCPVarm64;
 		rootCount := 0; interfaceCount := 0;
 		GlobalRoots(T.topScope.right); IF failed THEN RETURN END;
 		IF objectMode THEN BiasGlobals(T.topScope.right) END;
-		code := C.New(65536,4096,4096,128); procs := NIL; main := NIL; refs := NIL; closeOffset := 0;
+		code := C.New(262144,32768,32768,8192); procs := NIL; main := NIL; refs := NIL; closeOffset := 0;
 		Register(program.left,main); IF failed THEN RETURN END;
 		IF ~objectMode & ((main = NIL) OR (main.mode # exportedProc) OR (main.link # NIL) OR (main.typ.form # T.Int32)) THEN
 			Error("expected Main*(): INTEGER"); RETURN
@@ -1562,7 +1617,7 @@ MODULE DevCPVarm64;
 				f := f.link
 			END;
 			returnLabel := C.NewLabel(code); Statements(info.node.right,-1);
-			IF failed THEN RETURN END;
+			IF failed THEN StdLog.String("in procedure "); StdLog.String(LONG(p.name^)); StdLog.Ln; RETURN END;
 			IF p.typ.form # T.NoTyp THEN C.Emit(code,L.Trap(131)) END;
 			C.Bind(code,returnLabel); C.FinishAllocator(alloc); info := info.next
 		END;

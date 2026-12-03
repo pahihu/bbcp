@@ -78,6 +78,11 @@ temporary C structs) when changing metadata. For the currently selected
   LD_LIBRARY_PATH, CPATH, LIBRARY_PATH and PKG_CONFIG_PATH. Verified
   Clang/LLVM/LLD 19.1.7, libffi 3.4.8 and QEMU 10.0.13; do not confuse
   the host libffi headers with an AArch64 target sysroot.
+- Run `Check/DarwinArm64/run-native-kernel-build` and
+  `Check/DarwinArm64/run-native-kernel-boot` for complete prepared Kernel
+  OCF emission, LP64 bootstrap relocation, and real AArch64 allocation,
+  collection, finalization and linked-module logical unload. The latter
+  is a Linux/QEMU witness, not a production Mach-O loader.
 - Preserve the original ODC files and their variants. A source conversion
   script or text export must be clearly distinguished from an ODC that has
   been compiled.

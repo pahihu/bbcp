@@ -1,0 +1,21 @@
+#!/bin/sh
+# Execute the complete original prepared Kernel on AArch64 Linux (or QEMU).
+# The bridge is the existing OS/ABI adapter, not an alternative allocator.
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+[ "$(uname -s)" = Linux ] || { echo "Linux AArch64 witness only" >&2; exit 1; }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+"$tests/run-native-kernel-build" "$work/out"
+bridge="$repo/Darwin/arm64"
+python3 "$tests/check-kernel-relocations.py" "$work/out" "$bridge/bootstrap.c" "$work/image.h"
+"${AARCH64_CC:-aarch64-linux-gnu-gcc}" -std=c11 -O2 -Wall -Wextra -Werror \
+    -I"$bridge" -I"$work" "$bridge/kernel.c" "$bridge/foreign.c" \
+    "$bridge/platform.c" "$bridge/bootstrap.c" "$tests/native-kernel-boot.c" \
+    -lffi -lm -pthread -ldl -o "$work/boot"
+ulimit -c 0
+case "$(uname -m)" in
+    aarch64|arm64) "$work/boot";;
+    *) "${QEMU_AARCH64:-qemu-aarch64}" "$work/boot";;
+esac

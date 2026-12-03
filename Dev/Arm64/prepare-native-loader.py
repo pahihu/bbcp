@@ -33,6 +33,11 @@ assert n == 14, n
 kernel = change(kernel, "CASE eltyp OF", "IF (eltyp >= -1) & (eltyp <= 12) THEN CASE SHORT(eltyp) OF")
 kernel = change(kernel, "ELSE\t(* eltyp is desc *)", "END ELSE\t(* eltyp is desc *)")
 
+# The inherited LP64 frontend still types SYSTEM.TYP as INTEGER.
+# Make the address intent explicit at all recursive allocation sites.
+kernel = change(kernel, "NewRec(S.TYP(FList))", "NewRec(S.VAL(S.ADDRESS, S.TYP(FList)))", 3)
+kernel = change(kernel, "NewRec(S.TYP(CList))", "NewRec(S.VAL(S.ADDRESS, S.TYP(CList)))")
+
 # Foreign entry points are addresses, not 32-bit integers.
 kernel = change(kernel, "ThisDllObj* (mode, fprint: INTEGER; IN dll, name: ARRAY OF CHAR): INTEGER",
                 "ThisDllObj* (mode, fprint: INTEGER; IN dll, name: ARRAY OF CHAR): S.ADDRESS", 2)

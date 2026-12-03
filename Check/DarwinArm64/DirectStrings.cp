@@ -12,6 +12,8 @@ BEGIN
  b := ""; ASSERT(b = ""); ASSERT(b < a);
  b := "árvíz"; ASSERT(b = "árvíz"); b := a$; ASSERT(b = a);
  ASSERT(a[5] = 0X); ASSERT(b[5] = 0X);
+ ASSERT(LEN(a$) = 5); ASSERT(LEN(b$) = 5);
+ b := ""; ASSERT(LEN(b$) = 0);
  RETURN 37
 END Main;
 END DirectStrings.
