@@ -1,0 +1,19 @@
+MODULE NativeForeign;
+IMPORT HostMath, ABI := HostForeignABI;
+VAR e: INTEGER;
+PROCEDURE MathOnly*(): INTEGER;
+BEGIN
+ ASSERT(HostMath.Root(81.0) = 9.0);
+ ASSERT(HostMath.Split(8.0,e) = 0.5);
+ ASSERT(e=4); RETURN 37
+END MathOnly;
+PROCEDURE Main*(): INTEGER;
+BEGIN
+ ASSERT(MathOnly()=37);
+ ASSERT(ABI.Mix(1,2,3,4,5,6,7,8,-9,10,100000025L) = 100000025L + 37);
+ ASSERT(ABI.Floats(1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0) = 55.0);
+ ASSERT(ABI.Address(100000037L) = 100000037L);
+ ASSERT(ABI.Byte() = -7);
+ RETURN 37
+END Main;
+END NativeForeign.
