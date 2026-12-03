@@ -39,17 +39,15 @@ int bbcp_kernel_load_library(long long address, int count)
 {
     char name[256];
     if (!name8(name, address, count)) return 0;
+    if (!strcmp(name,"bbcp-kernel")) return 1;
     if (find(name)) return 1;
     const char *path = name;
 #ifdef __APPLE__
     /* Darwin's libm entry points are exported by libSystem. */
     if (!strcmp(name, "libSystem") || !strcmp(name, "libm"))
         path = "/usr/lib/libSystem.B.dylib";
-    else if (!strcmp(name, "bbcp-kernel"))
-        path = "libbbcp-kernel.dylib";
 #elif defined(__linux__)
     if (!strcmp(name, "libm")) path = "libm.so.6";
-    else if (!strcmp(name, "bbcp-kernel")) path = "libbbcp-kernel.so";
 #endif
     Library *p = calloc(1, sizeof *p);
     if (!p) return 0;
@@ -67,6 +65,7 @@ long long bbcp_kernel_library_symbol(long long library, int library_count,
     char lib[256], name[256];
     if (!name8(lib, library, library_count) ||
         !name8(name, symbol, symbol_count)) return 0;
+    if (!strcmp(lib,"bbcp-kernel")) return bbcp_bootstrap_symbol(lib,name);
     Library *p = find(lib);
     if (!p) return 0;
     dlerror();

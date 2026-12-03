@@ -64,6 +64,8 @@ temporary C structs) when changing metadata. For the currently selected
   reflective ABI and native stack-root enumeration. Run
   `Check/DarwinArm64/run-foreign-resolver` for host library resolution;
   the OCF suite also checks actual AArch64 foreign ABI witnesses.
+  Run `Check/DarwinArm64/run-platform` for the concrete OS bridge and
+  bootstrap resolver (including an AArch64 Linux run if AARCH64_CC is set).
 - For fresh non-root Debian 13 amd64 workspaces, run
   `sh Check/DarwinArm64/install-debian-deps` to restore the host tools
   and AArch64 Linux target sysroot. The script uses signed Debian APT

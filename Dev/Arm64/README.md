@@ -1024,3 +1024,45 @@ No physical macOS execution or end-to-end original StdLoader boot is claimed.
 Foreign callbacks, procedure values, aggregate and variadic ABI, Darwin
 memory/console/startup services, full original Kernel execution, Mach-O
 linking and self-hosting remain outstanding.
+
+### Concrete Darwin Platform (stage after native foreign calls)
+
+`Darwin/Mod/DarwinPlatform.cp` implements the prepared original Kernel
+Platform methods, installing the existing reflective-call, stack-candidate,
+FPU and trap adapters in Setup. It uses the same statically tagged record
+bootstrap idiom as LinKernel, without NEW before SetPlatform. Darwin ID 53
+is reserved here; Dialog and native GUI integration are still pending.
+Multi-cluster allocation is deliberately selected: at least 1 MiB or the
+page-rounded request, with an exact-size retry; the original Kernel alone
+owns the cluster headers, free lists, roots and collection. No gradual
+commit or alternate allocator is introduced.
+
+`Darwin/arm64/platform.c` provides anonymous RW mappings, independent
+page-range release/PROT_NONE reservation, RO metadata, RW-to-RX code with
+instruction-cache synchronization (sys_icache_invalidate on Darwin),
+inclusive read-range queries via mach_vm_region, UTF-16 to UTF-8 console
+logging, monotonic milliseconds, local calendar load time, and exit.
+The Linux implementations exist for executable tests. The image loader
+must protect linked/bootstrap code before entry; StdLoader already
+protects the dynamic module before running its body. No RWX mapping is
+requested. Hardened-runtime code-signing/JIT policy and Darwin native
+execution have not been verified; no permissive fallback is installed.
+
+`bootstrap.c` defines bbcp_bootstrap_symbol(library,symbol) for the initial
+image linker/loader's foreign relocations, accepting either the actual
+library name or its OCF '$' prefix. All DarwinKernelLib entries resolve
+directly to linked bridge functions, before Kernel.SetPlatform and without
+dyld lookup. The ordinary foreign resolver also uses this table for
+bbcp-kernel; other libraries retain pinned dlopen/dlsym semantics.
+The standalone native image loader/linker must still call this resolver
+while relocating the initial image, set Kernel.BootInfo or modList,
+and initialize Kernel then DarwinPlatform before heap users. The existing
+C bootstrap loader is not that native OCF image loader.
+
+Validation: run-native-loader-source checks all four CP modules with the
+AMD64 compiler; run-platform checks OS memory, code protection, readability,
+time, resolver and termination, and executes an ARM64 code witness under
+QEMU when AARCH64_CC is set. Direct OCF compilation of the complete prepared
+Kernel still fails at expression class 7, form 17, comp 1 (unsupported
+expression type), preventing compilation of its dependent platform
+modules; no native Kernel boot or full original GC run is claimed.

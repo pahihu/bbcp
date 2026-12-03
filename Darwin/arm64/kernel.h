@@ -1,6 +1,20 @@
 #ifndef BBCP_DARWIN_KERNEL_H
 #define BBCP_DARWIN_KERNEL_H
 
+/* Initial image resolver; accepts exact ASCII OCF import names. */
+long long bbcp_bootstrap_symbol(const char *library, const char *symbol);
+
+/* Concrete Kernel.Platform OS bridge. */
+int bbcp_platform_page_size(void);
+long long bbcp_platform_map(long long size);
+int bbcp_platform_protect(long long addr, long long size, int executable);
+int bbcp_platform_unmap(long long addr, long long size, int release);
+int bbcp_platform_readable(long long from, long long to);
+long long bbcp_platform_time(void);
+int bbcp_platform_load_time(long long address);
+void bbcp_platform_string(long long address, int count);
+void bbcp_platform_ln(void);
+_Noreturn void bbcp_platform_exit(int code);
 /* These numbers are also the Component Pascal DarwinKernel argument kinds. */
 enum BbCallKind {
     BB_CALL_VOID, BB_CALL_I8, BB_CALL_U8, BB_CALL_I16, BB_CALL_U16,

@@ -24,7 +24,7 @@ FFI_LIBS ?= -lffi
 .PHONY: all gui modules ocf kernel-native kernel-shared
 all: $(BUILD)/bbcp-run $(BUILD)/bbcp-pack-ocf
 gui: $(BUILD)/bbcp-gtk2
-kernel-native: $(BUILD)/bbcp-kernel.o $(BUILD)/bbcp-foreign.o
+kernel-native: $(BUILD)/bbcp-kernel.o $(BUILD)/bbcp-foreign.o $(BUILD)/bbcp-platform.o $(BUILD)/bbcp-bootstrap.o
 kernel-shared: $(BUILD)/libbbcp-kernel.$(SUFFIX)
 modules: $(LIBRARIES)
 	@test -n "$(MODULE_SOURCES)" || { printf 'No generated C modules in %s\n' "$(MODULES)" >&2; exit 1; }
@@ -44,9 +44,15 @@ $(BUILD)/bbcp-kernel.o: kernel.c kernel.h | $(BUILD)
 $(BUILD)/bbcp-foreign.o: foreign.c kernel.h | $(BUILD)
 	$(CC) $(ARCH_FLAGS) $(CPPFLAGS) $(CFLAGS) -std=c11 -fPIC -c foreign.c -o "$@"
 
-$(BUILD)/libbbcp-kernel.$(SUFFIX): kernel.c foreign.c kernel.h | $(BUILD)
+$(BUILD)/bbcp-platform.o: platform.c kernel.h | $(BUILD)
+	$(CC) $(ARCH_FLAGS) $(CPPFLAGS) $(CFLAGS) -std=c11 -fPIC -c platform.c -o "$@"
+
+$(BUILD)/bbcp-bootstrap.o: bootstrap.c kernel.h | $(BUILD)
+	$(CC) $(ARCH_FLAGS) $(CPPFLAGS) $(CFLAGS) -std=c11 -fPIC -c bootstrap.c -o "$@"
+
+$(BUILD)/libbbcp-kernel.$(SUFFIX): kernel.c foreign.c platform.c bootstrap.c kernel.h | $(BUILD)
 	$(CC) $(ARCH_FLAGS) $(CPPFLAGS) $(CFLAGS) $(FFI_CFLAGS) -std=c11 -fPIC -fno-omit-frame-pointer \
-	    $(SHARED_FLAGS) kernel.c foreign.c $(LDFLAGS) $(FFI_LIBS) $(DL_LIBS) -lm -pthread -o "$@"
+	    $(SHARED_FLAGS) kernel.c foreign.c platform.c bootstrap.c $(LDFLAGS) $(FFI_LIBS) $(DL_LIBS) -lm -pthread -o "$@"
 
 $(BUILD)/bbcp-run: $(LOADER) main.c $(LOADER_HEADERS) | $(BUILD)
 	$(CC) $(ARCH_FLAGS) $(CPPFLAGS) $(CFLAGS) -std=c11 $(LOADER) main.c $(LDFLAGS) $(DL_LIBS) -o "$@"

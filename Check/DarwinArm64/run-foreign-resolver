@@ -8,6 +8,7 @@ trap 'rm -rf "$work"' EXIT
 dl=
 if [ "$(uname -s)" = Linux ]; then dl=-ldl; fi
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -O2 -I"$repo/Darwin/arm64" \
-    "$repo/Darwin/arm64/foreign.c" "$tests/foreign-resolver.c" $dl -o "$work/resolver"
+    "$repo/Darwin/arm64/foreign.c" "$repo/Darwin/arm64/kernel.c" \
+    "$repo/Darwin/arm64/platform.c" "$repo/Darwin/arm64/bootstrap.c" "$tests/foreign-resolver.c" -lffi -lm -pthread $dl -o "$work/resolver"
 "$work/resolver"
 

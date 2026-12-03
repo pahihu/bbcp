@@ -1,10 +1,22 @@
 MODULE DarwinKernelLib ["bbcp-kernel"];
 	IMPORT SYSTEM;
 
+
 	TYPE
 		RootVisitor* = PROCEDURE [ccall] (candidate: LONGINT);
 		TryHandler* = PROCEDURE [ccall] (a, b, c: SYSTEM.ADDRESS);
 		TrapHandler* = PROCEDURE [ccall];
+
+    PROCEDURE [ccall] PageSize* ["bbcp_platform_page_size"] (): INTEGER;
+    PROCEDURE [ccall] Map* ["bbcp_platform_map"] (size: SYSTEM.ADDRESS): SYSTEM.ADDRESS;
+    PROCEDURE [ccall] Protect* ["bbcp_platform_protect"] (addr,size: SYSTEM.ADDRESS; executable: INTEGER): INTEGER;
+    PROCEDURE [ccall] Unmap* ["bbcp_platform_unmap"] (addr,size: SYSTEM.ADDRESS; release: INTEGER): INTEGER;
+    PROCEDURE [ccall] Readable* ["bbcp_platform_readable"] (from,to: SYSTEM.ADDRESS): INTEGER;
+    PROCEDURE [ccall] Time* ["bbcp_platform_time"] (): LONGINT;
+    PROCEDURE [ccall] LoadTime* ["bbcp_platform_load_time"] (address: SYSTEM.ADDRESS): INTEGER;
+    PROCEDURE [ccall] String* ["bbcp_platform_string"] (address: SYSTEM.ADDRESS; count: INTEGER);
+    PROCEDURE [ccall] Ln* ["bbcp_platform_ln"];
+    PROCEDURE [ccall] Exit* ["bbcp_platform_exit"] (code: INTEGER);
 
 	PROCEDURE [ccall] LoadLibrary* ["bbcp_kernel_load_library"]
 		(name: SYSTEM.ADDRESS; count: INTEGER): INTEGER;
