@@ -590,6 +590,11 @@ MODULE DevCPCarm64;
 		a.values[id].owner := owner
 	END KeepOwner;
 
+	PROCEDURE OwnerValue* (a: Allocator; id: INTEGER): INTEGER;
+	BEGIN
+		CheckValue(a,id); RETURN a.values[id].owner
+	END OwnerValue;
+
 	PROCEDURE FreeValue* (a: Allocator; id: INTEGER);
 		VAR owner: INTEGER;
 	BEGIN

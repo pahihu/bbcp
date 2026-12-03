@@ -10,10 +10,10 @@ MODULE DevCPVarm64;
 		var = 1; varPar = 2; con = 3; typ = 5; localProc = 6; exportedProc = 7; importedModule = 11; method = 13;
 		field = 4; arr = 2; openArr = 3; rec = 4;
 		nVar = 0; nVarPar = 1; nField = 2; nDeref = 3; nIndex = 4; nGuard = 5; nEguard = 6; nConst = 7; nType = 8; nProc = 9; nRange = 10; nMon = 11; nDy = 12; nCall = 13;
-		nInitType = 14; nEnter = 18; nAssign = 19; nIf = 20; nWhile = 22;
+		nInitType = 14; nEnter = 18; nAssign = 19; nIf = 20; nCase = 21; nWhile = 22;
 		nRepeat = 23; nLoop = 24; nExit = 25; nReturn = 26; nWith = 27; nTrap = 28; nComp = 30;
 		times = 1; slash = 2; div = 3; mod = 4; and = 5; plus = 6; minus = 7; or = 8;
-		eql = 9; neq = 10; lss = 11; leq = 12; gtr = 13; geq = 14; conv = 20;
+		eql = 9; neq = 10; lss = 11; leq = 12; gtr = 13; geq = 14; conv = 20; abs = 21; min = 34; max = 35;
 		member = 15; is = 16; ash = 17; msk = 18; len = 19; odd = 23; adr = 24; bit = 26; lsh = 27; rot = 28; val = 29; not = 33;
 		getfn = 24; putfn = 25; movefn = 31;
 		processor* = 13;
@@ -26,6 +26,9 @@ MODULE DevCPVarm64;
 		END;
 		CodeRef = POINTER TO RECORD
 			obj: T.Object; site, offset: INTEGER; next: CodeRef
+		END;
+		CaseBranch = POINTER TO RECORD
+			node: T.Node; target: INTEGER; next: CaseBranch
 		END;
 		Arguments = ARRAY maxArgs OF RECORD id: INTEGER; loc: C.ArgLocation; floating,signed: BOOLEAN END;
 
@@ -160,36 +163,71 @@ MODULE DevCPVarm64;
 	PROCEDURE ^ RecordDescriptor(n: T.Node; address: INTEGER): INTEGER;
 	PROCEDURE ^ CheckTag(id: INTEGER; target: T.Struct; equal: BOOLEAN);
 
-	PROCEDURE OpenView (t: T.Struct): BOOLEAN;
-	BEGIN RETURN (t # NIL) & (t.comp = openArr) & (t.n = 0) & (t.sysflag = 0) & Storage(t.BaseTyp)
+	PROCEDURE HeapView(t: T.Struct): BOOLEAN;
+		VAR rank: INTEGER;
+	BEGIN
+		IF (t = NIL) OR (t.comp # openArr) THEN RETURN FALSE END;
+		rank := t.n+1;
+		IF (rank < 1) OR (rank > 16) THEN RETURN FALSE END;
+		WHILE (t # NIL) & (t.comp = openArr) DO
+			IF t.untagged OR (t.sysflag # 0) THEN RETURN FALSE END;
+			t := t.BaseTyp
+		END;
+		RETURN Storage(t)
+	END HeapView;
+
+	PROCEDURE OpenView(t: T.Struct): BOOLEAN;
+	BEGIN RETURN HeapView(t)
 	END OpenView;
 
-	PROCEDURE ArrayLengthAt (n: T.Node; address: INTEGER): INTEGER;
-		VAR id,r,a,ra: INTEGER;
+	PROCEDURE ArrayElement(t: T.Struct; rank: INTEGER): T.Struct;
+		VAR i: INTEGER;
 	BEGIN
-		IF (n.typ.comp # arr) & ~OpenView(n.typ) THEN Error("unsupported array length"); RETURN -1 END;
+		FOR i := 0 TO rank-1 DO
+			IF (t = NIL) OR ~(t.comp IN {arr,openArr}) THEN RETURN NIL END;
+			t := t.BaseTyp
+		END;
+		RETURN t
+	END ArrayElement;
+
+	PROCEDURE ArrayLengthAt (n: T.Node; address, dimension: INTEGER): INTEGER;
+		VAR id,r,a,ra,owner,i: INTEGER; t: T.Struct; root: T.Node;
+	BEGIN
+		t := n.typ;
+		FOR i := 0 TO dimension-1 DO
+			IF (t = NIL) OR ~(t.comp IN {arr,openArr}) THEN Error("unsupported array dimension"); RETURN -1 END;
+			t := t.BaseTyp
+		END;
+		IF (t = NIL) OR ((t.comp # arr) & ~HeapView(t)) THEN Error("unsupported array length"); RETURN -1 END;
 		id := C.NewValue(alloc,4,FALSE,FALSE); r := C.WriteValue(alloc,id);
-		IF n.typ.comp = arr THEN C.LoadConstant(code,32,r,n.typ.n)
-		ELSIF (n.class IN {nVar,nVarPar}) & (n.obj # NIL) & (n.obj.mode IN {var,varPar}) & (n.obj.mnolev > 0) THEN
-			FrameBase(n.obj.mnolev,r);
-			C.Memory(code,TRUE,FALSE,4,r,r,n.obj.adr+8,16)
-		ELSIF objectMode & (n.class = nDeref) THEN
-			C.LoadConstant(code,32,r,0); C.Unpin(alloc,id);
-			a := address;
-			IF a < 0 THEN a := Address(n); IF failed THEN RETURN -1 END END;
-			ra := C.ReadValue(alloc,a); r := C.WriteValue(alloc,id);
-			C.Memory(code,TRUE,FALSE,4,r,ra,-4,16);
-			C.Unpin(alloc,a);
-			IF address < 0 THEN C.FreeValue(alloc,a) END
-		ELSE Error("unsupported open array view")
+		IF t.comp = arr THEN C.LoadConstant(code,32,r,t.n)
+		ELSE
+			root := n;
+			WHILE root.class = nIndex DO root := root.left END;
+			IF (root.class IN {nVar,nVarPar}) & (root.obj # NIL) & (root.obj.mode IN {var,varPar}) &
+				(root.obj.mnolev > 0) & OpenView(root.typ) THEN
+				FrameBase(root.obj.mnolev,r);
+				C.Memory(code,TRUE,FALSE,4,r,r,root.obj.adr+8+4*t.n,16)
+			ELSIF objectMode & (root.class = nDeref) THEN
+				C.LoadConstant(code,32,r,0); C.Unpin(alloc,id);
+				a := address;
+				IF a < 0 THEN a := Address(n); IF failed THEN RETURN -1 END END;
+				owner := C.OwnerValue(alloc,a);
+				IF owner < 0 THEN Error("missing heap array owner"); RETURN -1 END;
+				ra := C.ReadValue(alloc,owner); r := C.WriteValue(alloc,id);
+				(* Original Kernel length words: innermost dimension first. *)
+				C.Memory(code,TRUE,FALSE,4,r,ra,24+4*t.n,16);
+				C.Unpin(alloc,owner);
+				IF address < 0 THEN C.FreeValue(alloc,a) END
+			ELSE Error("unsupported open array view")
+			END
 		END;
 		C.Unpin(alloc,id); RETURN id
 	END ArrayLengthAt;
 
-	PROCEDURE ArrayLength(n: T.Node): INTEGER;
-	BEGIN RETURN ArrayLengthAt(n,-1)
+	PROCEDURE ArrayLength(n: T.Node; dimension: INTEGER): INTEGER;
+	BEGIN RETURN ArrayLengthAt(n,-1,dimension)
 	END ArrayLength;
-
 
 	PROCEDURE FrameBase (target, r: INTEGER);
 		VAR i: INTEGER;
@@ -201,7 +239,7 @@ MODULE DevCPVarm64;
 	END FrameBase;
 
 	PROCEDURE Address (n: T.Node): INTEGER;
-		VAR id, r, base, index, i, offset, length, rl: INTEGER;
+		VAR id, r, base, index, i, offset, length, rl, stride, rs, dim: INTEGER; t: T.Struct;
 	BEGIN
 		IF failed THEN RETURN -1 END;
 		IF (n = NIL) OR ~(Storage(n.typ) OR OpenView(n.typ)) THEN Error("unsupported designator type"); RETURN -1 END;
@@ -238,7 +276,7 @@ MODULE DevCPVarm64;
 			i := C.ReadValue(alloc,index); C.CheckNotNil(code,i,203);
 			id := AddressValue(); r := C.WriteValue(alloc,id);
 			offset := 0;
-			IF n.typ.comp = arr THEN offset := 24 ELSIF OpenView(n.typ) THEN offset := 28 END;
+			IF n.typ.comp = arr THEN offset := 24 ELSIF OpenView(n.typ) THEN offset := 24+4*(n.typ.n+1) END;
 			C.Emit(code,L.AddSubImm(64,FALSE,FALSE,r,i,offset,0));
 			C.Unpin(alloc,index); C.Unpin(alloc,id);
 			C.KeepOwner(alloc,id,index); RETURN id
@@ -250,13 +288,30 @@ MODULE DevCPVarm64;
 		| nIndex:
 			IF (n.left.typ.comp # arr) & ~OpenView(n.left.typ) THEN Error("unsupported array indexing"); RETURN -1 END;
 			id := Address(n.left); index := Expr(n.right); IF failed THEN RETURN -1 END;
-			length := ArrayLengthAt(n.left,id); IF failed THEN RETURN -1 END;
+			length := ArrayLengthAt(n.left,id,0); IF failed THEN RETURN -1 END;
 			r := C.ReadValue(alloc,id); i := C.ReadValue(alloc,index);
 			rl := C.ReadValue(alloc,length);
 			C.BoundsCheck(code,Width(n.right.typ),i,rl);
 			C.Unpin(alloc,length); C.FreeValue(alloc,length);
-			C.LoadConstant(code,64,16,Layout(n.typ));
-			C.Emit(code,L.MulAdd(64,FALSE,r,i,16,r));
+			IF HeapView(n.typ) THEN
+				C.Unpin(alloc,id); C.Unpin(alloc,index);
+				t := n.typ; WHILE t.comp = openArr DO t := t.BaseTyp END;
+				offset := Layout(t); IF failed THEN RETURN -1 END;
+				stride := C.NewValue(alloc,8,FALSE,FALSE); rs := C.WriteValue(alloc,stride);
+				C.LoadConstant(code,64,rs,offset); C.Unpin(alloc,stride);
+				FOR dim := 1 TO n.left.typ.n DO
+					length := ArrayLengthAt(n.left,id,dim); IF failed THEN RETURN -1 END;
+					rl := C.ReadValue(alloc,length); rs := C.ReadValue(alloc,stride);
+					C.Emit(code,L.MulAdd(64,FALSE,rs,rs,rl,L.zr));
+					C.Unpin(alloc,length); C.FreeValue(alloc,length); C.Unpin(alloc,stride)
+				END;
+				r := C.ReadValue(alloc,id); i := C.ReadValue(alloc,index); rs := C.ReadValue(alloc,stride);
+				C.Emit(code,L.MulAdd(64,FALSE,r,i,rs,r));
+				C.Unpin(alloc,stride); C.FreeValue(alloc,stride)
+			ELSE
+				C.LoadConstant(code,64,16,Layout(n.typ));
+				C.Emit(code,L.MulAdd(64,FALSE,r,i,16,r))
+			END;
 			C.Unpin(alloc,index); C.FreeValue(alloc,index); C.Unpin(alloc,id); RETURN id
 		ELSE Error("unsupported designator"); RETURN -1
 		END
@@ -357,7 +412,7 @@ MODULE DevCPVarm64;
 
 	PROCEDURE Call (n: T.Node; discard: BOOLEAN): INTEGER;
 		VAR p, formal: T.Object; arg: T.Node; a: C.ArgState; list: Arguments;
-			i,j,id,r,bytes, copies, size, dest, length, savedSP, callee, tag: INTEGER; rt: T.Struct;
+			i,j,id,r,bytes, copies, size, dest, length, savedSP, callee, tag, rank,k,count,rc,rl: INTEGER; rt: T.Struct; lens: ARRAY 16 OF INTEGER;
 	BEGIN
 		IF n.left = NIL THEN Error("missing call designator"); RETURN -1 END;
 		p := NIL; callee := -1;
@@ -387,17 +442,31 @@ MODULE DevCPVarm64;
 			END;
 			list[i].signed := FALSE;
 			IF OpenView(formal.typ) THEN
-				IF (i >= maxArgs-1) OR
-					((arg.typ.comp # arr) & ~OpenView(arg.typ)) OR
-					(formal.typ.BaseTyp # arg.typ.BaseTyp) THEN Error("unsupported open array parameter"); RETURN -1 END;
+				rank := formal.typ.n+1; rt := ArrayElement(formal.typ,rank);
+				IF (i+rank >= maxArgs) OR (ArrayElement(arg.typ,rank) # rt) THEN Error("unsupported open array parameter"); RETURN -1 END;
 				id := Address(arg); IF failed THEN RETURN -1 END;
-				length := ArrayLengthAt(arg,id); IF failed THEN RETURN -1 END;
-				IF formal.mode = var THEN
-					size := Layout(formal.typ.BaseTyp); IF failed THEN RETURN -1 END;
-					id := SnapshotOpen(id,length,size); IF failed THEN RETURN -1 END
+				FOR k := 0 TO rank-1 DO
+					lens[k] := ArrayLengthAt(arg,id,k); IF failed THEN RETURN -1 END
 				END;
-				list[i].id := id; list[i].floating := FALSE; C.PlaceScalar(a,FALSE,8,list[i].loc);
-				INC(i); id := length; list[i].floating := FALSE; C.PlaceScalar(a,FALSE,4,list[i].loc)
+				IF formal.mode = var THEN
+					size := Layout(rt); IF failed THEN RETURN -1 END;
+					count := C.NewValue(alloc,4,FALSE,FALSE); rc := C.WriteValue(alloc,count);
+					C.LoadConstant(code,32,rc,1); C.Unpin(alloc,count);
+					FOR k := 0 TO rank-1 DO
+						rl := C.ReadValue(alloc,lens[k]); rc := C.ReadValue(alloc,count);
+						C.CheckedMul(code,32,rc,rc,rl,16,17);
+						C.Unpin(alloc,count); C.Unpin(alloc,lens[k])
+					END;
+					id := SnapshotOpen(id,count,size); IF failed THEN RETURN -1 END;
+					C.FreeValue(alloc,count)
+				END;
+				list[i].id := id; list[i].floating := FALSE; list[i].signed := FALSE;
+				C.PlaceScalar(a,FALSE,8,list[i].loc);
+				FOR k := rank-1 TO 0 BY -1 DO
+					INC(i); id := lens[k]; list[i].id := id;
+					list[i].floating := FALSE; list[i].signed := FALSE;
+					C.PlaceScalar(a,FALSE,4,list[i].loc)
+				END
 			ELSIF RecordParameter(formal) THEN
 				IF (i >= maxArgs-1) OR (arg.typ.comp # rec) OR arg.typ.untagged THEN
 					Error("unsupported tagged parameter"); RETURN -1
@@ -555,17 +624,29 @@ MODULE DevCPVarm64;
 			C.FlushValues(alloc); C.Bind(code,done); RETURN a
 		END;
 		b := Expr(n.right); IF failed THEN RETURN -1 END;
-		IF (n.left.typ.form # n.right.typ.form) & ~(n.subcl IN {member,ash,lsh,rot}) &
+		IF (n.left.typ.form # n.right.typ.form) & ~(n.subcl IN {member,ash,lsh,rot,bit}) &
 			~((n.left.typ.form IN {T.Pointer,T.NilTyp,T.ProcTyp}) & (n.right.typ.form IN {T.Pointer,T.NilTyp,T.ProcTyp})) THEN
 			Error("mixed operand types"); RETURN -1
 		END;
-		IF (n.left.typ.form IN {T.Pointer,T.NilTyp,T.ProcTyp}) & ~(n.subcl IN {eql,neq}) THEN
+		IF (n.left.typ.form IN {T.Pointer,T.NilTyp,T.ProcTyp}) & ~(n.subcl IN {eql,neq,bit}) THEN
 			Error("unsupported pointer operator"); RETURN -1
 		END;
 		fp := Floating(n.left.typ); w := Width(n.left.typ);
 		r1 := C.ReadValue(alloc,a); r2 := C.ReadValue(alloc,b);
 		d := Make(n.typ); rd := C.WriteValue(alloc,d);
-		IF n.subcl = member THEN
+		IF n.subcl = bit THEN
+			(* Address a byte of the bit string using a signed bit offset. *)
+			IF Width(n.right.typ) = 32 THEN C.Emit(code,L.SignExtend(64,32,16,r2))
+			ELSE C.Move(code,64,16,r2) END;
+			C.Emit(code,L.ShiftImm(64,L.asr,16,16,3));
+			C.Emit(code,L.AddExtended(FALSE,FALSE,17,r1,16));
+			C.Memory(code,TRUE,FALSE,1,rd,17,0,16);
+			C.LoadConstant(code,32,16,7);
+			C.Emit(code,L.LogicalReg(32,L.and,FALSE,16,r2,16,L.lsl,0));
+			C.Emit(code,L.ShiftReg(32,L.lsr,rd,rd,16));
+			C.LoadConstant(code,32,16,1);
+			C.Emit(code,L.LogicalReg(32,L.and,FALSE,rd,rd,16,L.lsl,0))
+		ELSIF n.subcl = member THEN
 			SetBit(r1,w,rd); C.Emit(code,L.LogicalReg(32,L.and,FALSE,rd,rd,r2,L.lsl,0));
 			C.LoadConstant(code,32,16,0); C.Compare(code,32,rd,16); C.LoadConstant(code,32,16,1);
 			C.Emit(code,L.Select(32,rd,16,L.zr,L.ne))
@@ -580,6 +661,10 @@ MODULE DevCPVarm64;
 			IF (Bytes(n.left.typ) < 4) & (n.subcl # ash) THEN Error("unsupported narrow logical shift")
 			ELSE Shift(n.subcl,w,Width(n.right.typ),rd,r1,r2)
 			END
+		ELSIF ((n.subcl = min) OR (n.subcl = max)) & ~fp THEN
+			C.Compare(code,w,r1,r2);
+			IF n.subcl = min THEN cond := L.le ELSE cond := L.ge END;
+			C.Emit(code,L.Select(w,rd,r1,r2,cond))
 		ELSIF n.subcl IN {eql,neq,lss,leq,gtr,geq} THEN
 			cond := Condition(n.subcl,fp);
 			IF fp THEN C.Emit(code,L.FloatCompare(w,r1,r2)) ELSE C.Compare(code,w,r1,r2) END;
@@ -612,7 +697,7 @@ MODULE DevCPVarm64;
 	END Dyadic;
 
 	PROCEDURE Expr (n: T.Node): INTEGER;
-		VAR id,r,a,ra,w,tmp,bound,rt,rb: INTEGER; item: L.Item; t: T.Struct;
+		VAR id,r,a,ra,w,tmp,bound,rt,rb,done: INTEGER; item: L.Item; t: T.Struct;
 	BEGIN
 		IF failed THEN RETURN -1 END;
 		IF n = NIL THEN Error("missing expression"); RETURN -1 END;
@@ -632,10 +717,10 @@ MODULE DevCPVarm64;
 		| nVar,nVarPar,nField,nDeref,nIndex: RETURN ReadDesignator(n)
 		| nDy:
 			IF n.subcl = len THEN
-				IF (n.right.class # nConst) OR (n.right.conval.intval # 0) THEN
+				IF (n.right.class # nConst) OR (n.right.conval.intval < 0) OR (n.right.conval.intval > 16) THEN
 					Error("unsupported array dimension"); RETURN -1
 				END;
-				RETURN ArrayLength(n.left)
+				RETURN ArrayLength(n.left,n.right.conval.intval)
 			END;
 			RETURN Dyadic(n)
 		| nComp: Statements(n.left,-1); IF failed THEN RETURN -1 END; RETURN Expr(n.right)
@@ -688,9 +773,20 @@ MODULE DevCPVarm64;
 			a := Expr(n.left); IF failed THEN RETURN -1 END;
 			ra := C.ReadValue(alloc,a); id := Make(t); r := C.WriteValue(alloc,id);
 			CASE n.subcl OF
-			| minus:
-				IF t.form = T.Set THEN C.Emit(code,L.LogicalReg(32,L.orr,TRUE,r,L.zr,ra,L.lsl,0))
-				ELSIF Floating(t) THEN Error("floating negation not yet lowered")
+			| minus,abs:
+				IF Floating(t) THEN
+					C.Emit(code,L.FloatBits(FALSE,w,16,ra));
+					IF w = 64 THEN C.LoadConstant(code,64,17,MIN(LONGINT))
+					ELSE C.LoadConstant(code,32,17,80000000H) END;
+					IF n.subcl = minus THEN C.Emit(code,L.LogicalReg(w,L.eor,FALSE,16,16,17,L.lsl,0))
+					ELSE C.Emit(code,L.LogicalReg(w,L.and,TRUE,16,16,17,L.lsl,0))
+					END;
+					C.Emit(code,L.FloatBits(TRUE,w,r,16))
+				ELSIF n.subcl = abs THEN
+					C.Move(code,w,r,ra); C.LoadConstant(code,w,16,0); C.Compare(code,w,ra,16);
+					done := C.NewLabel(code); C.JumpCond(code,L.ge,done);
+					C.CheckedAddSub(code,w,TRUE,r,16,ra); C.Bind(code,done)
+				ELSIF t.form = T.Set THEN C.Emit(code,L.LogicalReg(32,L.orr,TRUE,r,L.zr,ra,L.lsl,0))
 				ELSE C.LoadConstant(code,w,16,0); C.CheckedAddSub(code,w,TRUE,r,16,ra)
 				END
 			| bit: SetBit(ra,Width(n.left.typ),r)
@@ -761,6 +857,42 @@ MODULE DevCPVarm64;
 		IF withtrap THEN C.Emit(code,L.Trap(129)) ELSE Statements(other,exit) END
 	END IfParts;
 
+	PROCEDURE CaseStatement(n: T.Node; exit: INTEGER);
+		VAR value,r,done,miss: INTEGER; b,lab: T.Node; first,last,branch: CaseBranch;
+	BEGIN
+		IF ~Integral(n.left.typ) OR (Bytes(n.left.typ) > 4) THEN Error("unsupported CASE selector"); RETURN END;
+		value := Expr(n.left); IF failed THEN RETURN END;
+		r := C.ReadValue(alloc,value); done := C.NewLabel(code); first := NIL; last := NIL;
+		b := n.right.left;
+		WHILE b # NIL DO
+			NEW(branch); branch.node := b; branch.target := C.NewLabel(code); branch.next := NIL;
+			IF first = NIL THEN first := branch ELSE last.next := branch END; last := branch;
+			lab := b.left;
+			WHILE lab # NIL DO
+				C.LoadConstant(code,32,16,lab.conval.intval); C.Compare(code,32,r,16);
+				IF lab.conval.intval = lab.conval.intval2 THEN C.JumpCond(code,L.eq,branch.target)
+				ELSE
+					miss := C.NewLabel(code); C.JumpCond(code,L.lt,miss);
+					C.LoadConstant(code,32,16,lab.conval.intval2); C.Compare(code,32,r,16);
+					C.JumpCond(code,L.le,branch.target); C.Bind(code,miss)
+				END;
+				lab := lab.link
+			END;
+			b := b.link
+		END;
+		C.Unpin(alloc,value); C.FreeValue(alloc,value);
+		IF n.right.conval.setval # {} THEN Statements(n.right.right,exit)
+		ELSE C.Emit(code,L.Trap(130))
+		END;
+		C.Jump(code,done);
+		branch := first;
+		WHILE (branch # NIL) & ~failed DO
+			C.Bind(code,branch.target); Statements(branch.node.right,exit);
+			C.Jump(code,done); branch := branch.next
+		END;
+		C.Bind(code,done)
+	END CaseStatement;
+
 	PROCEDURE CopyBytes (source, dest: INTEGER);
 	(* Consume both address registers. No safepoints during the copy. *)
 		VAR forward, loop, done: INTEGER;
@@ -806,62 +938,80 @@ MODULE DevCPVarm64;
 	END SystemMove;
 
 	PROCEDURE AllocateObject(n: T.Node);
-		VAR t,el: T.Struct; value,dst,r,rd,length,tag,dim,done: INTEGER;
+		VAR t,el: T.Struct; value,dst,r,rd,length,tag,dim,done,fact,i,total,rt: INTEGER;
+			lengths: ARRAY 16 OF INTEGER; arg: T.Node; descriptor: BOOLEAN;
 	BEGIN
 		t := n.left.typ.BaseTyp;
 		IF ~objectMode OR (n.left.typ.form # T.Pointer) OR (t = NIL) OR t.untagged THEN
 			Error("unsupported NEW"); RETURN
 		END;
-		length := -1; dim := 0;
+		length := -1; total := -1; dim := 0;
 		IF t.comp = rec THEN
 			IF (n.right # NIL) OR DevCPCamd64.ContainsIPtrs(t) THEN Error("unsupported NEW record"); RETURN END;
 			C.FlushValues(alloc);
 			LiteralAddress(E.TypeObj(t),0,0);
 			LiteralAddress(E.KNewRec,0,16)
-		ELSIF (t.comp = arr) OR OpenView(t) THEN
-			el := t.BaseTyp;
-			IF ~Scalar(el) OR (el.form = T.NilTyp) OR (el.sysflag = interface) THEN Error("unsupported NEW array element"); RETURN END;
-			CASE el.form OF
-			| T.Pointer: IF el.untagged THEN tag := 12 ELSE tag := 0 END
-			| T.Char8: tag := 1
-			| T.Int16: tag := 2
-			| T.Byte,T.Int8: tag := 3
-			| T.Set: tag := 6
-			| T.Char16: tag := 9
-			| T.ProcTyp: tag := 11
-			| T.Int32: tag := 4
-			| T.Int64: tag := 10
-			| T.Bool: tag := 5
-			| T.Real32: tag := 7
-			| T.Real64: tag := 8
-			ELSE Error("unsupported NEW array element"); RETURN
+		ELSIF (t.comp = arr) OR HeapView(t) THEN
+			el := t; fact := 1; descriptor := FALSE;
+			WHILE el.comp = openArr DO INC(dim); el := el.BaseTyp END;
+			WHILE el.comp = arr DO
+				IF (el.n <= 0) OR (fact > MAX(INTEGER) DIV el.n) THEN Error("array element count overflow"); RETURN END;
+				fact := fact*el.n; el := el.BaseTyp
 			END;
-			IF OpenView(t) THEN
-				IF (n.right = NIL) OR (n.right.link # NIL) OR (n.right.typ.form # T.Int32) THEN Error("unsupported NEW dimensions"); RETURN END;
-				length := Expr(n.right); IF failed THEN RETURN END;
-				r := C.ReadValue(alloc,length);
+			IF el.comp = rec THEN
+				IF el.untagged OR DevCPCamd64.ContainsIPtrs(el) THEN Error("unsupported record array element"); RETURN END;
+				descriptor := TRUE
+			ELSIF ~Scalar(el) OR (el.form = T.NilTyp) OR (el.sysflag = interface) THEN Error("unsupported NEW array element"); RETURN
+			ELSE
+				CASE el.form OF
+				| T.Pointer: IF el.untagged THEN tag := 12 ELSE tag := 0 END
+				| T.Byte,T.Char8: tag := 1
+				| T.Int16: tag := 2
+				| T.Int8: tag := 3
+				| T.Set: tag := 6
+				| T.Char16: tag := 9
+				| T.ProcTyp: tag := 11
+				| T.Int32: tag := 4
+				| T.Int64: tag := 10
+				| T.Bool: tag := 5
+				| T.Real32: tag := 7
+				| T.Real64: tag := 8
+				ELSE Error("unsupported NEW array element"); RETURN
+				END
+			END;
+			IF dim > 16 THEN Error("too many NEW dimensions"); RETURN END;
+			total := C.NewValue(alloc,4,FALSE,FALSE); rt := C.WriteValue(alloc,total);
+			C.LoadConstant(code,32,rt,fact); C.Unpin(alloc,total);
+			arg := n.right;
+			FOR i := 0 TO dim-1 DO
+				IF (arg = NIL) OR ~Signed(arg.typ) OR (Width(arg.typ) # 32) THEN Error("unsupported NEW dimensions"); RETURN END;
+				length := Expr(arg); IF failed THEN RETURN END;
+				lengths[i] := length; r := C.ReadValue(alloc,length);
 				C.LoadConstant(code,32,16,0); C.Compare(code,32,r,16); C.TrapUnless(code,L.gt,134);
-				C.Unpin(alloc,length); dim := 1
-			ELSIF n.right # NIL THEN Error("unsupported NEW dimensions"); RETURN
+				rt := C.ReadValue(alloc,total);
+				C.CheckedMul(code,32,rt,rt,r,16,17);
+				C.Unpin(alloc,total); C.Unpin(alloc,length); arg := arg.link
 			END;
-			C.FlushValues(alloc); C.LoadConstant(code,32,0,tag);
-			IF length >= 0 THEN
-				C.Memory(code,TRUE,FALSE,4,1,L.fp,C.ValueHome(alloc,length),16)
-			ELSE C.LoadConstant(code,32,1,t.n)
-			END;
-			C.LoadConstant(code,32,2,dim);
-			LiteralAddress(E.KNewArr,0,16)
+			IF arg # NIL THEN Error("unsupported NEW dimensions"); RETURN END;
+			C.FlushValues(alloc);
+			IF descriptor THEN LiteralAddress(E.TypeObj(el),0,0) ELSE C.LoadConstant(code,32,0,tag) END;
+			C.Memory(code,TRUE,FALSE,4,1,L.fp,C.ValueHome(alloc,total),16);
+			C.LoadConstant(code,32,2,dim); LiteralAddress(E.KNewArr,0,16)
 		ELSE Error("unsupported NEW type"); RETURN
 		END;
 		C.Emit(code,L.BranchReg(TRUE,16));
 		value := Make(n.left.typ); r := C.WriteValue(alloc,value);
 		C.Move(code,64,r,0); C.Unpin(alloc,value);
-		IF length >= 0 THEN
-			(* Original heap header: [last][actual][first][len0]... *)
-			r := C.ReadValue(alloc,value); rd := C.ReadValue(alloc,length);
-			done := C.NewLabel(code); C.JumpZero(code,64,r,done,FALSE);
-			C.Memory(code,FALSE,FALSE,4,rd,r,24,16); C.Bind(code,done);
-			C.Unpin(alloc,value); C.Unpin(alloc,length); C.FreeValue(alloc,length)
+		IF total >= 0 THEN C.FreeValue(alloc,total) END;
+		IF dim > 0 THEN
+			r := C.ReadValue(alloc,value); done := C.NewLabel(code); C.JumpZero(code,64,r,done,FALSE);
+			FOR i := 0 TO dim-1 DO
+				length := lengths[i]; rd := C.ReadValue(alloc,length);
+				C.Memory(code,FALSE,FALSE,4,rd,r,24+4*(dim-1-i),16);
+				C.Unpin(alloc,length)
+			END;
+			C.Bind(code,done); C.Unpin(alloc,value);
+			FOR i := 0 TO dim-1 DO C.FreeValue(alloc,lengths[i]) END
 		END;
 		dst := Address(n.left); IF failed THEN RETURN END;
 		r := C.ReadValue(alloc,value); rd := C.ReadValue(alloc,dst);
@@ -947,6 +1097,7 @@ MODULE DevCPVarm64;
 			| nCall: a := Call(n,TRUE)
 			| nIf,nWith:
 				done := C.NewLabel(code); IfParts(n.left,n.right,exit,done,(n.class = nWith) & (n.subcl = 0)); C.Bind(code,done)
+			| nCase: CaseStatement(n,exit)
 			| nWhile:
 				start := C.NewLabel(code); done := C.NewLabel(code); C.Bind(code,start);
 				BranchFalse(n.left,done); Statements(n.right,exit); C.Jump(code,start); C.Bind(code,done)
@@ -981,10 +1132,11 @@ MODULE DevCPVarm64;
 		IF (o = NIL) OR failed THEN RETURN END;
 		Scope(o.left);
 		IF o.mode IN {var,varPar} THEN
-			IF OpenView(o.typ) OR RecordParameter(o) THEN size := 16 ELSE size := Layout(o.typ) END;
+			IF OpenView(o.typ) THEN size := (8+4*(o.typ.n+1)+7) DIV 8*8
+			ELSIF RecordParameter(o) THEN size := 16 ELSE size := Layout(o.typ) END;
 			IF ~(Storage(o.typ) OR OpenView(o.typ)) OR (size < 0) OR (size > 30000-locals) THEN Error("unsupported or oversized local type")
 			ELSE o.adr := locals;
-				IF OpenView(o.typ) OR RecordParameter(o) THEN INC(locals,16)
+				IF OpenView(o.typ) OR RecordParameter(o) THEN INC(locals,size)
 				ELSIF o.mode = varPar THEN INC(locals,8)
 				ELSE INC(locals,MAX(8,(size+7) DIV 8*8))
 				END
@@ -1089,7 +1241,7 @@ MODULE DevCPVarm64;
 	END BiasGlobals;
 
 	PROCEDURE Generate (program: T.Node);
-		VAR main,p,f: T.Object; info: Proc; a: C.ArgState; loc: C.ArgLocation; i,r,bytes: INTEGER; fp: BOOLEAN;
+		VAR main,p,f: T.Object; info: Proc; a: C.ArgState; loc: C.ArgLocation; i,r,bytes,k: INTEGER; fp: BOOLEAN;
 	BEGIN
 		IF ((T.nofGmod # 1) & ~objectMode) OR (T.libName # "") THEN
 			Error("unsupported imports or foreign module"); RETURN
@@ -1170,13 +1322,20 @@ MODULE DevCPVarm64;
 				ELSE r := loc.reg
 				END;
 				C.Memory(code,FALSE,fp,bytes,r,L.fp,C.LocalOffset(alloc,f.adr),16);
-				IF OpenView(f.typ) OR RecordParameter(f) THEN
-					IF RecordParameter(f) THEN bytes := 8 ELSE bytes := 4 END;
-					C.PlaceScalar(a,FALSE,bytes,loc);
+				IF OpenView(f.typ) THEN
+					FOR k := 0 TO f.typ.n DO
+						C.PlaceScalar(a,FALSE,4,loc);
+						IF loc.kind = C.argStack THEN
+							r := 9; C.Memory(code,TRUE,FALSE,4,r,L.fp,16+loc.offset,16)
+						ELSE r := loc.reg END;
+						C.Memory(code,FALSE,FALSE,4,r,L.fp,C.LocalOffset(alloc,f.adr+8+4*k),16)
+					END
+				ELSIF RecordParameter(f) THEN
+					C.PlaceScalar(a,FALSE,8,loc);
 					IF loc.kind = C.argStack THEN
-						r := 9; C.Memory(code,TRUE,FALSE,bytes,r,L.fp,16+loc.offset,16)
+						r := 9; C.Memory(code,TRUE,FALSE,8,r,L.fp,16+loc.offset,16)
 					ELSE r := loc.reg END;
-					C.Memory(code,FALSE,FALSE,bytes,r,L.fp,C.LocalOffset(alloc,f.adr+8),16)
+					C.Memory(code,FALSE,FALSE,8,r,L.fp,C.LocalOffset(alloc,f.adr+8),16)
 				END;
 				f := f.link
 			END;

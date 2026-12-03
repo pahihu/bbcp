@@ -818,3 +818,39 @@ still rejects unsupported global declarations; machine-specific x86 inline
 procedures (e.g. FINIT, ALLOC, ADDREF, CALLREL, Next) remain present. CASE,
 foreign calls, remaining SYSTEM operations and multidimensional/record
 arrays are outstanding before the original Kernel can execute natively.
+
+### CASE and multidimensional arrays
+
+CASE evaluates its selector once and branches to grouped labels/ranges
+using the existing frontend's validated case list. It emits a linear
+comparison dispatch (not a jump table yet), with the original unmatched
+CASE trap 130 and distinct explicit empty ELSE handling.
+
+The direct backend supports multidimensional fixed, dynamic and mixed
+arrays, up to 16 dynamic dimensions. NEW flattens fixed suffixes and
+checks the product of dynamic lengths, passes the original element
+code or record descriptor to Kernel.NewArr, and writes dimension words
+only on successful allocation. As in the original AMD64 generator
+(SetDim/LenDesc), the innermost dynamic length is at +24 and the
+outermost at +24+4*(rank-1); data follows the dimension words.
+No heap-block or Type layout changes. Record arrays use the original
+descriptor and pointer map; untagged and interface-pointer-containing
+record elements remain unsupported.
+
+Indexing calculates row-major strides from the original lengths and
+checks each dimension. LEN supports dimension arguments. The exact
+managed array owner is retained across index evaluation and calls.
+Open multidimensional array parameters transport a data address and
+32-bit length words in innermost-first order; VAR, IN, forwarding,
+and value snapshots use this view, not a new heap representation.
+Value snapshot sizes remain bounded by the existing temporary stack
+limit. NativeArrays verifies register arguments, NIL allocation paths,
+descriptor/length bytes, bounds, overflow, slice forwarding, stack
+arguments, value isolation and exact roots; allocation hooks are ABI
+fixtures and do not exercise the original collector.
+
+SYSTEM.BIT uses a signed bit-string offset and reads the corresponding
+byte. Integer ABS is checked, integer MIN/MAX and floating sign
+negation/ABS are implemented. Floating MIN/MAX, narrow logical shifts,
+machine-specific register operations, native foreign calls and the
+original Kernel's inline x86 primitives remain outstanding.

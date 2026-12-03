@@ -371,7 +371,56 @@ expect_trap("Narrow", 134, primitives)
 expect_trap("BadSet", 134, primitives)
 expect_trap("BadShift", 134, primitives)
 expect_trap("Overflow", 138, primitives)
+expect_trap("BadAbs", 138, primitives)
 print("NativePrimitives: narrow scalars, signed/unsigned calls, sets, shifts and range/overflow traps OK")
+
+arrays = module("Native", "Arrays", 0x7e000000)
+arrays.call()
+item = arrays.symbols["Item"][3]
+array_calls = []
+nil_arrays = True
+def array_probe(uc, addr, size, data):
+    args = tuple(uc.reg_read(r) for r in (UC_ARM64_REG_X0,UC_ARM64_REG_X1,UC_ARM64_REG_X2))
+    array_calls.append(args)
+    ptr = 0x380010+0x1000*(len(array_calls)-1)
+    uc.reg_write(UC_ARM64_REG_X0,0 if nil_arrays else ptr)
+hook = uc.hook_add(UC_HOOK_CODE,array_probe,begin=NEWARR,end=NEWARR)
+try:
+    assert arrays.call("Main") == 0
+    assert array_calls == [(4,6,2),(4,6,0),(4,6,1),(item,6,2)]
+    nil_arrays = False
+    array_calls.clear()
+    assert arrays.call("Main") == 37
+    assert array_calls == [(4,6,2),(4,6,0),(4,6,1),(item,6,2)]
+    assert get(0x380010+24,"<I") == 3 and get(0x380010+28,"<I") == 2
+    assert get(0x380010+32+5*4,"<I") == 7
+    assert get(0x381010+24+5*4,"<I") == 37
+    assert get(0x382010+24,"<I") == 2 and get(0x382010+28+5*4,"<I") == 37
+    assert get(0x383010+32+5*get(item,"<I"),"<I") == 37
+    expect_trap("InnerBounds",135,arrays)
+    expect_trap("OuterBounds",135,arrays)
+    expect_trap("BadSize",138,arrays)
+    assert len(array_calls) == 4
+finally:
+    uc.hook_del(hook)
+assert get(item+160,"<i") == 8
+def check_array_root(uc, addr, size, data):
+    sp = uc.reg_read(UC_ARM64_REG_SP)
+    words = struct.unpack("<"+"Q"*((SP-sp)//8),uc.mem_read(sp,SP-sp))
+    assert 0x380010 in words
+clear = arrays.code+arrays.symbols["Clear"][1]
+hook = uc.hook_add(UC_HOOK_CODE,check_array_root,begin=clear,end=clear)
+try:
+    assert arrays.call("Root") == 7
+finally:
+    uc.hook_del(hook)
+assert get(arrays.vars+arrays.symbols["a"][1]) == 0
+print("NativeArrays: original multidimensional headers, fixed/dynamic/record arrays, slices, open views, roots and traps OK (ABI probes only)")
+cases = module("Native","Case",0x80000000)
+cases.call()
+assert cases.call("Main") == 37
+expect_trap("Bad",130,cases)
+print("NativeCase: ranges, alternatives, selector evaluation, EXIT, ELSE and trap 130 OK")
 
 # Negative checks of this independent reader, not of a running native StdLoader.
 from tempfile import TemporaryDirectory

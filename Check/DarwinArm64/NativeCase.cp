@@ -1,0 +1,34 @@
+MODULE NativeCase;
+VAR calls: INTEGER;
+PROCEDURE Selector(n: INTEGER): INTEGER;
+BEGIN INC(calls); RETURN n END Selector;
+PROCEDURE Select(n: INTEGER): INTEGER;
+BEGIN
+ CASE Selector(n) OF
+ -12..-9, -5: RETURN 10
+ | 0,1,3..5: RETURN 20
+ | 7: RETURN 30
+ | 1000..2000: RETURN 37
+ ELSE RETURN 0
+ END
+END Select;
+PROCEDURE Main*(): INTEGER;
+VAR i: INTEGER; c: CHAR;
+BEGIN
+ calls:=0;
+ ASSERT(Select(-10)=10); ASSERT(Select(-5)=10); ASSERT(Select(-6)=0);
+ ASSERT(Select(0)=20); ASSERT(Select(2)=0); ASSERT(Select(5)=20);
+ ASSERT(Select(7)=30); ASSERT(Select(1000)=37); ASSERT(Select(2000)=37);
+ ASSERT(Select(2001)=0); ASSERT(calls=10);
+ c:=0FFFFX;
+ CASE c OF 0X..7FX: HALT(22) | 0FF00X..0FFFFX: i:=37 ELSE i:=0 END;
+ LOOP
+  CASE i OF 37: EXIT ELSE HALT(23) END
+ END;
+ CASE i OF 0: HALT(24) ELSE END;
+ RETURN i
+END Main;
+PROCEDURE Bad*();
+VAR i: INTEGER;
+BEGIN i:=9; CASE i OF 1: HALT(25) END END Bad;
+END NativeCase.
