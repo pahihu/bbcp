@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+"$repo/Dev/Arm64/emit-ocf" "$work/out" "$tests/NativeOne.cp" "$tests/NativeTwo.cp" "$tests/NativeTypes.cp"
+python3 "$tests/check-ocf-emulated.py" "$work/out"
+# The raw standalone path must not acquire an alternate allocation runtime.
+cat > "$work/Rejected.cp" <<'CP'
+MODULE Rejected;
+TYPE P = POINTER TO RECORD x: INTEGER END;
+VAR p: P;
+PROCEDURE Main*(): INTEGER;
+BEGIN NEW(p); RETURN 37 END Main;
+END Rejected.
+CP
+printf 'unchanged' > "$work/rejected.bin"
+if sh "$repo/Dev/Arm64/emit-direct" "$work/Rejected.cp" "$work/rejected.bin" > "$work/reject.log" 2>&1 ||
+   [ "$(cat "$work/rejected.bin")" != "unchanged" ] || ! grep -q "unsupported NEW" "$work/reject.log"; then
+    cat "$work/reject.log" >&2
+    exit 1
+fi

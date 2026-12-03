@@ -38,7 +38,7 @@ MODULE DevCPCarm64;
 		END;
 		Value = RECORD
 			used, defined, floating, root: BOOLEAN;
-			bytes, reg, pins: INTEGER
+			bytes, reg, pins, owner: INTEGER
 		END;
 		Allocator* = POINTER TO RECORD
 			code: Code; frame: Frame;
@@ -518,7 +518,7 @@ MODULE DevCPCarm64;
 		ASSERT(i < LEN(a.values), 20);
 		a.values[i].used := TRUE; a.values[i].defined := FALSE;
 		a.values[i].floating := floating; a.values[i].root := root;
-		a.values[i].bytes := bytes; a.values[i].reg := -1; a.values[i].pins := 0;
+		a.values[i].bytes := bytes; a.values[i].reg := -1; a.values[i].pins := 0; a.values[i].owner := -1;
 		RETURN i
 	END NewValue;
 
@@ -580,11 +580,24 @@ MODULE DevCPCarm64;
 	BEGIN CheckValue(a, id); ASSERT(a.values[id].pins > 0, 20); DEC(a.values[id].pins)
 	END Unpin;
 
+	PROCEDURE KeepOwner* (a: Allocator; id, owner: INTEGER);
+	(* The strict original collector recognizes object starts, not interior
+	   addresses. Transfer ownership of the exact pointer to the designator. *)
+	BEGIN
+		CheckValue(a,id); CheckValue(a,owner);
+		ASSERT((id # owner) & (a.values[id].owner < 0) &
+			a.values[owner].root & (a.values[owner].pins = 0),20);
+		a.values[id].owner := owner
+	END KeepOwner;
+
 	PROCEDURE FreeValue* (a: Allocator; id: INTEGER);
+		VAR owner: INTEGER;
 	BEGIN
 		CheckValue(a, id); ASSERT(a.values[id].pins = 0, 20);
 		IF a.values[id].root THEN Memory(a.code, FALSE, FALSE, 8, L.zr, L.fp, Home(a, id), L.x16) END;
-		a.values[id].used := FALSE; a.values[id].reg := -1
+		owner := a.values[id].owner;
+		a.values[id].used := FALSE; a.values[id].reg := -1;
+		IF owner >= 0 THEN FreeValue(a,owner) END
 	END FreeValue;
 
 	PROCEDURE FlushValues* (a: Allocator);

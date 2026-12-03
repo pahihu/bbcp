@@ -590,12 +590,144 @@ are relative to the standalone global area; they are **not** OCF module
 offsets and are not registered with Kernel. DevCPE must apply its module data
 bias, emit the original module/type descriptors and link them before the
 original GC handles any allocations. The diagnostic map is not a new heap
-ABI or a substitute for the original descriptor writer.
+ABI or a substitute for the original descriptor writer (see the native OCF section below).
 
 DirectParams checks argument evaluation order, value independence, nested
 and forwarded open arrays, LEN, and stack arguments. DirectRoots verifies
 a global pointer, inherited record fields and nested fixed arrays of
 pointers. OpenBounds checks the upper bound trap. The existing raw image
-still rejects imports, dynamically tagged records and NEW. No changes to
+still rejects imports, dynamically tagged records and NEW; object mode is described below. No changes to
 Kernel.NewRec, Kernel.NewArr, Kernel.Type, the collector, or heap blocks
 have been made in this stage.
+
+### Direct native OCF integration (processor 13)
+
+The direct backend has an additional object mode. Use the native AMD64
+compiler as the cross-compiler host:
+
+```sh
+export BBCP_AMD64_INTERP=/path/to/run-BlackBoxInterp
+Dev/Arm64/emit-ocf /tmp/native-ocf \
+  Check/DarwinArm64/NativeOne.cp Check/DarwinArm64/NativeTwo.cp \
+  Check/DarwinArm64/NativeTypes.cp
+```
+
+The output directory must not exist; inputs must be in dependency order.
+Only ARM64 OCFs and matching portable symbol files are published. The
+wrapper verifies that every import has an ARM64 object in the input set,
+rather than silently picking up a host AMD64 symbol or library. Foreign
+and COM imports remain unsupported.
+
+**This is the original OCF format, not the earlier dlopen container.**
+The file starts with the original OFtag and processor 13. The existing
+AMD64 target remains processor 12; neither target may load the other's
+machine code. `make-cpe` exports the actual repository Dev/Mod/CPE.odc
+using BlackBox, then generates a temporary DevCPEarm64 source in which
+the LP64 layout predicates are shared between 12 and 13, only AMD64 emits
+its unwind block, and ARM64 adds an absolute code-reference helper.
+This temporary module avoids replacing the host's loaded DevCPE and
+does not introduce a second permanent descriptor writer. The original
+ODCs remain unchanged. The native compiler should eventually consolidate
+this source transformation into the original compiler target-selection
+machinery.
+
+DevCPVarm64 uses the existing AMD64 frontend layout and allocation pass
+on the host, then emits ARM64 instructions. Module global offsets follow
+DevCPE's existing negative-offset convention, with the original dsize
+bias. The native OCF entry point is BEGIN; CLOSE is emitted separately
+and recorded in Kernel.Module.term. Procedures have byte-offset exports,
+not internal label numbers. Main is no longer required in object mode.
+
+An external address is an aligned 64-bit literal skipped by a branch,
+loaded using LDR (literal). DevCPE's existing absolute fixup-chain
+encoding relocates the slot, including imports, descriptors, global
+addresses and Kernel allocation entry points. Calls use BLR for imported
+procedures; local calls still use resolved BL. This does not depend on
+a cross-module branch range or placing data and code within 2 GB.
+
+The original writer emits type descriptors (including inherited base
+links, method table marker/FINALIZE slot, field directories and pointer
+maps), export/import fingerprints, signatures and module pointer maps.
+Tagged VAR/IN record parameters carry address plus descriptor; a heap
+record obtains the tag from object-8, and a forwarded parameter preserves
+its incoming tag. Record IS uses the canonical base descriptor table.
+Full pointer type guards, method calls, finalizers and COM remain
+unimplemented in the direct syntax-tree backend.
+
+NEW is now lowered in OCF mode for supported tagged records and fixed
+or one-dimensional dynamic arrays of supported scalar elements. The
+reference is to the original DevCPE.KNewRec/KNewArr link group; no C
+allocation implementation is used. Kernel returns NIL on allocation
+failure; the generated code skips dimension storage in that case. Fixed
+heap arrays access data at header+24; one-dimensional dynamic heap arrays
+read or write len0 at header+24 and access data at header+28. The original
+NewArr element codes are used. Multidimensional heap arrays, record
+elements and interface-pointer arrays remain unsupported. Standalone raw
+mode still rejects NEW.
+
+The original collector has strictStackSweep=TRUE. Interior addresses
+alone do not anchor objects. The allocator now retains the exact managed
+pointer as an owner of a derived designator until that designator is
+released. FlushValues spills this owner across nested calls (including
+allocation). This is not a replacement collector and does not prove
+complete collection safety; real collection/finalization and module
+unload tests remain to be performed.
+
+#### Source preparation for original StdLoader and Kernel
+
+```sh
+Dev/Arm64/prepare-native-loader "$BBCP_AMD64_INTERP" /tmp/native-loader-source
+```
+
+This exports the original System/Mod64/Kernel.odc and Std/Mod64/Loader.odc
+as text, makes the minimum source-level ARM64 integration changes and
+leaves the original ODCs untouched. The generated sources:
+
+- select processor 13, maintaining the original Module, Type, Signature
+  and heap layouts;
+- use S.ADDRESS for module-memory allocation, protection and release
+  addresses, eliminating the signed-32-bit truncation in the AMD64 API;
+- widen only the NewArr element code/descriptor argument to S.ADDRESS;
+  element counts, dimensions, heap headers and collector logic remain
+  unchanged;
+- restrict StdLoader fixups to absolute and copy (the emitted subset),
+  check fixup bounds, alignment, sentinel and chain length, check header
+  sizes, and reject unsupported foreign-library imports;
+- retain the original import binding, Kernel.RegisterMod, protection,
+  initialization and error-path deallocation logic.
+
+These are **source integration inputs**, not a completed Darwin Kernel.
+The text exports still contain machine-specific code; the host compiler
+type check only confirms compatible syntax and interfaces. Do not run
+the generated AMD64 validation objects. The ARM64 Kernel requires native
+implementations of its machine primitives, reflective Kernel.Call and
+Darwin Platform (including executable-memory policy, instruction cache
+synchronization and trap/stack hooks). Source exports are not compiled
+ODCs and should not simply replace the original ODC files.
+
+#### Tests
+
+```sh
+sh Check/DarwinArm64/run-direct-emulated
+sh Check/DarwinArm64/run-ocf-emulated
+sh Check/DarwinArm64/run-native-loader-source
+```
+
+The first two execute actual emitted AArch64 instructions under Unicorn.
+The independent OCF test reader applies the original six fixup groups
+and use blocks, checks fingerprints, cross-module records and signatures,
+and calls module BEGIN/CLOSE with modules more than 128 MB apart. It
+verifies descriptor bytes, original global pointer maps, tagged VAR
+forwarding, record IS, NewRec/NewArr argument registers, NIL allocation
+results, heap-array header offsets and the exact owner pointer on the
+stack across a nested allocation after clearing the global pointer.
+The allocation hooks return fixed test-fixture addresses only; they are
+ABI probes, not a runtime heap or tests of the original GC. The reader
+also rejects a wrong machine ID and an incompatible fingerprint.
+The third test compiles the prepared sources with the existing AMD64
+compiler only, without executing them.
+
+Remaining: integrate the generated CPE changes into the actual compiler,
+native Darwin Platform/Kernel and StdLoader build, reflection/unwind,
+full dynamic type/method lowering, collection/finalization and unload
+tests on Apple Silicon, executable linking, and native self-hosting.

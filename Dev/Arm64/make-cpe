@@ -1,0 +1,16 @@
+#!/bin/sh
+# Derive the temporary ARM64 writer from the actual ODC source, without
+# changing the original compiler's loaded DevCPE module.
+set -eu
+[ "$#" = 2 ] || { echo "usage: $0 interpreter output.cp" >&2; exit 1; }
+runner=$(realpath "$1")
+out=$(realpath -m "$2")
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp "$dir/ExportCP.cp" "$work/"
+cp "$dir/../Mod/CPE.odc" "$work/Input.odc"
+cd "$work"
+printf "%s\n" "ConsCompiler.Compile('', 'ExportCP.cp')" "DevExportCP.Run" | "$runner" > export.log
+if [ ! -s Output.cp ] || grep -Eq 'TRAP REPORT|error\(s\) detected|^failed$|^command error:' export.log; then cat export.log >&2; exit 1; fi
+python3 "$dir/make-cpe.py" Output.cp "$out"

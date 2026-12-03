@@ -1,0 +1,16 @@
+#!/bin/sh
+# Host compiler syntax/type check only. Never run these AMD64-compiled
+# objects: the source still contains machine-dependent Kernel primitives.
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+runner=$(realpath "${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInterp}")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+"$repo/Dev/Arm64/prepare-native-loader" "$runner" "$work/source"
+cd "$work/source"
+printf "%s\n" "ConsCompiler.Compile('', 'Kernel.cp')" "ConsCompiler.Compile('', 'Loader.cp')" | "$runner" > compile.log 2>&1
+cat compile.log
+if grep -Eq 'TRAP REPORT|error\(s\) detected|errors detected|^failed$|^command error:' compile.log; then exit 1; fi
+[ -s System/Code/Kernel.ocf ] && [ -s Std/Code/Loader.ocf ]
+echo "Prepared native loader/Kernel source passed AMD64 compiler type checking (not ARM64 execution)"

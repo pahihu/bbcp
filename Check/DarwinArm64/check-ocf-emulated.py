@@ -1,0 +1,276 @@
+"""Independent test reader for original 64-bit OCF fixup chains.
+
+This is a test, not a production loader or an implementation of Kernel's GC.
+Allocation entry points are instrumented ABI probes returning fixture addresses.
+"""
+import pathlib
+import struct
+import sys
+
+from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_HOOK_CODE
+from unicorn.arm64_const import (
+    UC_ARM64_REG_SP, UC_ARM64_REG_LR, UC_ARM64_REG_PC,
+    UC_ARM64_REG_X0, UC_ARM64_REG_X1, UC_ARM64_REG_X2, UC_ARM64_REG_X28,
+)
+
+root = pathlib.Path(sys.argv[1])
+uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+uc.mem_map(0x100000, 0x100000)
+uc.mem_map(0x300000, 0x100000)
+STOP, SP = 0x100000, 0x1ff000
+NEWREC, NEWARR = 0x300000, 0x300004
+uc.mem_write(NEWREC, struct.pack("<II", 0xd65f03c0, 0xd65f03c0))
+modules = {}
+
+
+def get(addr, fmt="<Q"):
+    return struct.unpack(fmt, uc.mem_read(addr, struct.calcsize(fmt)))[0]
+
+
+def put(addr, value, fmt="<Q"):
+    uc.mem_write(addr, struct.pack(fmt, value))
+
+
+def string(addr):
+    result = bytearray()
+    for i in range(256):
+        v = get(addr + i, "<B")
+        if not v:
+            return result.decode()
+        result.append(v)
+    raise AssertionError("unterminated name")
+
+
+class Module:
+    def __init__(self, file, base):
+        self.blob = file.read_bytes()
+        magic, proc, hs, ms, ds, cs, vs = struct.unpack_from("<7I", self.blob)
+        assert (magic, proc) == (0x6f4f4346, 13)
+        assert hs >= 32 and hs % 16 == 0 and cs % 4 == 0
+        assert max(ms, ds, cs, vs) < 0x10000
+        assert hs + ms + ds + cs < len(self.blob)
+        self.pos = 28
+        count = self.num()
+        self.name = self.name_at_pos()
+        imports = [self.name_at_pos() for _ in range(count)]
+        assert self.pos <= hs
+        uc.mem_map(base, 0x40000)
+        self.meta, self.desc, self.code, self.vars = [base + 0x10000*i for i in range(4)]
+        self.ms, self.ds, self.cs = ms, ds, cs
+        self.pos = hs
+        for dest, size in [(self.meta, ms), (self.desc, ds), (self.code, cs)]:
+            if size:
+                uc.mem_write(dest, self.blob[self.pos:self.pos+size])
+            self.pos += size
+        self.patched = set()
+        for addr in (NEWREC, NEWARR, self.meta, self.desc, self.code, self.vars):
+            self.fix(addr)
+        assert get(self.desc+80) == self.code
+        assert get(self.desc+88) == self.vars
+        assert get(self.desc+104) == self.code
+        assert get(self.desc+112) == self.vars
+        assert get(self.desc+64, "<I") == cs
+        assert get(self.desc+68, "<I") == vs
+        assert get(self.desc+56, "<I") == count
+        assert string(self.desc+152) == self.name
+        for i, imp in enumerate(imports):
+            target = modules[imp]
+            kind = self.num()
+            while kind:
+                name, fp = self.name_at_pos(), self.num()
+                obj = target.symbols[name] if name else target.anonymous[fp]
+                ofp, off, ident, ref = obj
+                assert ident & 15 == kind, (name, kind, obj)
+                if kind == 2:
+                    opt = self.num()
+                    assert (off if opt & 1 else ofp) == fp
+                    self.fix(ref)
+                elif kind == 3:
+                    assert ofp == fp
+                    self.fix(target.vars + off)
+                elif kind == 4:
+                    assert ofp == fp
+                    self.fix(target.code + off)
+                else:
+                    assert kind == 1 and ofp == fp
+                kind = self.num()
+            put(get(self.desc+136)+8*i, target.desc)
+        assert self.pos == len(self.blob), (self.name, self.pos, len(self.blob))
+        names = get(self.desc+120)
+        exports = get(self.desc+144)
+        self.symbols, self.anonymous = {}, {}
+        n = get(exports, "<I")
+        assert n < 1000
+        for i in range(n):
+            fp, off, ident, pad, ref = struct.unpack("<iiiIQ", uc.mem_read(exports+4+24*i, 24))
+            name = string(names + (ident >> 8))
+            obj = fp, off, ident, ref
+            if name:
+                self.symbols[name] = obj
+            else:
+                self.anonymous[off] = obj
+        modules[self.name] = self
+
+    def num(self):
+        val, shift = 0, 0
+        for _ in range(5):
+            b = self.blob[self.pos]
+            self.pos += 1
+            val |= (b & 127) << shift
+            shift += 7
+            if not b & 128:
+                return val - (1 << shift) if b & 64 else val
+        raise AssertionError("bad signed number")
+
+    def name_at_pos(self):
+        end = self.blob.index(0, self.pos)
+        name = self.blob[self.pos:end].decode()
+        self.pos = end + 1
+        return name
+
+    def fix(self, addr):
+        link = self.num()
+        while link:
+            offset = self.num()
+            while link:
+                if link > 0:
+                    assert link + 8 <= self.cs and link % 8 == 0
+                    site = self.code + link
+                elif -link < self.ms:
+                    assert -link + 8 <= self.ms
+                    site = self.meta - link
+                else:
+                    assert -link - self.ms + 8 <= self.ds
+                    site = self.desc - link - self.ms
+                assert site not in self.patched, (self.name, link)
+                self.patched.add(site)
+                word = get(site, "<I")
+                kind, nxt = word >> 24, word & 0xffffff
+                if nxt & 0x800000:
+                    nxt -= 0x1000000
+                assert get(site+4, "<I") == 0x11223344
+                if kind == 100:
+                    put(site, addr+offset)
+                elif kind == 102:
+                    put(site, get(addr+offset))
+                else:
+                    raise AssertionError(("unexpected fixup", kind))
+                link = nxt
+            link = self.num()
+
+    def call(self, name=None):
+        addr = self.code if name is None else self.code + self.symbols[name][1]
+        return execute(addr)
+
+
+def execute(addr):
+    uc.reg_write(UC_ARM64_REG_SP, SP)
+    uc.reg_write(UC_ARM64_REG_LR, STOP)
+    uc.reg_write(UC_ARM64_REG_X28, 0x12345)
+    uc.emu_start(addr, STOP, count=1000000)
+    assert uc.reg_read(UC_ARM64_REG_PC) == STOP
+    assert uc.reg_read(UC_ARM64_REG_SP) == SP
+    assert uc.reg_read(UC_ARM64_REG_X28) == 0x12345
+    return uc.reg_read(UC_ARM64_REG_X0)
+
+
+def module(sub, tail, base):
+    return Module(root/sub/"Code"/(tail+".ocf"), base)
+
+
+one = module("Native", "One", 0x10000000)
+two = module("Native", "Two", 0x30000000)
+assert get(two.symbols["D"][3]+24) == one.symbols["R"][3]
+assert get(two.symbols["D"][3]+32) == two.symbols["D"][3]
+sig = one.symbols["Add"][3]
+assert get(sig) == 6 and get(sig+8, "<I") == 1
+assert get(sig+12, "<I") & 15 == 10 and get(sig+16) == 6
+one.call()
+two.call()
+assert two.call("Main") == 37
+assert get(one.vars+one.symbols["n"][1], "<I") == 35
+execute(get(one.desc+48))
+assert get(one.vars+one.symbols["n"][1], "<I") == 0
+print("NativeOne/Two: cross-module procedure, record variable, inherited type, signature, BEGIN/CLOSE and fingerprints OK")
+
+types = module("Native", "Types", 0x50000000)
+d = types.symbols["Derived"][3]
+b = types.symbols["Base"][3]
+assert get(d, "<i") == 24
+assert get(d+8) == types.desc and get(b+8) == types.desc
+assert get(d+24) == b and get(d+32) == d
+assert get(d-8) == 0 and get(d-16) == (1<<64)-1
+assert get(d+160, "<i") == 8 and get(d+164, "<i") == -8 and get(d+168, "<i") == -1
+assert get(types.desc+60, "<i") == 4
+ptrmap = get(types.desc+128)
+assert sorted(get(ptrmap+i*4, "<i") for i in range(4)) == sorted([types.symbols[n][1] for n in ("a", "f", "p")] + [24])
+print("NativeTypes: original Kernel.Type and Module pointer map verified")
+
+# Only verify the calls and the generated code's use of the canonical layouts.
+# These fixed addresses are test fixtures, not a heap/GC implementation.
+calls = []
+return_nil = True
+def probe(uc, addr, size, data):
+    if addr == NEWREC:
+        assert uc.reg_read(UC_ARM64_REG_X0) == d
+        if calls:
+            # This procedure cleared the global p before NEW.  A strict
+            # stack scan must still see the exact record start while the
+            # caller retains only a field designator.
+            assert calls == ["rec"]
+            assert get(types.vars+types.symbols["p"][1]) == 0
+            sp = uc.reg_read(UC_ARM64_REG_SP)
+            words = struct.unpack("<" + "Q"*((SP-sp)//8), uc.mem_read(sp, SP-sp))
+            assert 0x310010 in words, "exact record owner missing from stack"
+            ptr = 0x340010
+        else:
+            ptr = 0x310010
+        calls.append("rec")
+        put(ptr-8, d)
+    else:
+        args = tuple(uc.reg_read(r) for r in (UC_ARM64_REG_X0, UC_ARM64_REG_X1, UC_ARM64_REG_X2))
+        assert args in ((4, 3, 1), (4, 3, 0)), args
+        calls.append(args)
+        ptr = 0x320010 if args[2] else 0x330010
+    uc.reg_write(UC_ARM64_REG_X0, 0 if return_nil else ptr)
+uc.hook_add(UC_HOOK_CODE, probe, begin=NEWREC, end=NEWARR)
+types.call()
+assert types.call("Main") == 0
+assert calls == ["rec", (4, 3, 1), (4, 3, 0)], calls
+return_nil = False
+calls.clear()
+assert types.call("Main") == 37
+assert get(0x320010+24, "<I") == 3
+assert get(0x320010+28+4, "<I") == 4
+assert get(0x330010+24+8, "<I") == 3
+assert calls == ["rec", (4, 3, 1), (4, 3, 0)]
+calls.clear()
+assert types.call("Root") == 37
+assert calls == ["rec", "rec"]
+assert get(0x310010+16,"<I") == 31
+print("NativeTypes: tagged VAR forwarding, IS, NEW call ABI, NIL returns, array layout and exact root retention OK (ABI probes only)")
+
+# Negative checks of this independent reader, not of a running native StdLoader.
+from tempfile import TemporaryDirectory
+with TemporaryDirectory() as temp:
+    wrong_target = pathlib.Path(temp)/"wrong.ocf"
+    blob = bytearray((root/"Native/Code/One.ocf").read_bytes())
+    struct.pack_into("<I", blob, 4, 12)
+    wrong_target.write_bytes(blob)
+    try:
+        Module(wrong_target, 0x70000000)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("AMD64 target accepted")
+old = one.symbols["Add"]
+one.symbols["Add"] = (old[0]^1, *old[1:])
+try:
+    Module(root/"Native/Code/Two.ocf", 0x71000000)
+except AssertionError:
+    pass
+else:
+    raise AssertionError("wrong imported fingerprint accepted")
+finally:
+    one.symbols["Add"] = old
+print("Independent OCF reader: AMD64 target and incompatible import fingerprint rejected")

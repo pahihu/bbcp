@@ -1,0 +1,72 @@
+#!/bin/sh
+# Compile dependency-ordered native CP modules into a fresh output tree.
+set -eu
+[ "$#" -ge 2 ] || { echo "Usage: $0 output-directory source.cp|source.odc ..." >&2; exit 1; }
+out=$(realpath -m "$1"); shift
+[ ! -e "$out" ] || { echo "Output directory must not exist" >&2; exit 1; }
+module=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$module/../.." && pwd)
+runner=$(realpath "${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInterp}")
+[ -x "$runner" ] || { echo "Set BBCP_AMD64_INTERP to the native amd64 interpreter" >&2; exit 1; }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+cp "$module/CPLarm64.cp" "$module/CPCarm64.cp" "$module/CPVarm64.cp" "$work/"
+"$module/make-cpe" "$runner" "$work/CPEarm64.cp"
+i=0
+for source do
+    case "$source" in *.cp) ext=cp;; *.odc) ext=odc;; *) exit 1;; esac
+    i=$((i+1))
+    cp "$source" "$work/Input$i.$ext"
+    printf "DevCPVarm64.CompileOCF('Input%s.%s')\n" "$i" "$ext" >> "$work/inputs"
+done
+cd "$work"
+printf "%s\n" "ConsCompiler.Compile('', 'CPLarm64.cp')" "ConsCompiler.Compile('', 'CPCarm64.cp')" \
+    "ConsCompiler.Compile('', 'CPEarm64.cp')" "ConsCompiler.Compile('', 'CPVarm64.cp')" > commands
+cat inputs >> commands
+if ! "$runner" < commands > compile.log 2>&1 ||
+    [ "$(grep -c 'arm64 OCF translation complete' compile.log)" -ne "$i" ] ||
+    grep -Eq 'TRAP REPORT|error\(s\) detected|^failed$|^command error:|arm64 direct:' compile.log; then
+    cat compile.log >&2; exit 1
+fi
+# Only copy target 13 objects and their portable symbols, never the host compiler.
+# Validate dependency closure so accidental AMD64 symbol imports fail closed.
+python3 - "$out" "$i" <<'PY'
+import pathlib, shutil, struct, sys
+out = pathlib.Path(sys.argv[1])
+objects = {}
+for p in pathlib.Path(".").glob("*/Code/*.ocf"):
+    b = p.read_bytes()
+    if b[:8] != struct.pack("<II", 0x6f4f4346, 13):
+        continue
+    hs = struct.unpack_from("<I", b, 8)[0]
+    pos = 28
+    count = 0
+    shift = 0
+    while True:
+        c = b[pos]; pos += 1
+        count |= (c & 127) << shift
+        shift += 7
+        if not c & 128:
+            assert not c & 64
+            break
+        assert shift < 32
+    names = []
+    for _ in range(count+1):
+        end = b.index(0, pos, hs)
+        names.append(b[pos:end].decode("utf-8")); pos = end+1
+    sym = p.parent.parent / "Sym" / p.with_suffix(".osf").name
+    assert sym.read_bytes()[:5] == b"FSOo\x00", f"nonportable symbol: {sym}"
+    assert names[0] not in objects
+    objects[names[0]] = (p, sym, names[1:])
+assert len(objects) == int(sys.argv[2]), "missing or duplicate module"
+for name, (_, _, imports) in objects.items():
+    assert all(imp in objects for imp in imports), f"{name}: external/host import not supplied: {imports}"
+out.mkdir(parents=True)
+for p, sym, _ in objects.values():
+    for src in (p, sym):
+        dest = out/src
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dest)
+print(f"ARM64 OCF: {len(objects)} modules in {out}")
+PY
