@@ -62,3 +62,21 @@ The next major stage should implement the concrete Darwin Kernel.Platform, parti
 - Module initialization and process termination.
 - Bootstrap binding of the native foreign library services.
 - Integration of the existing trap, reflective-call and stack-scanning hooks.
+
+
+~~~
+1. Extending DevCPVarm64 to compile the remaining expressions and statements in the complete original Kernel.
+2. Direct ARM64 compilation of Kernel, DarwinPlatformHooks and DarwinPlatform.
+3. Bootstrapping the initial native module image, including foreign relocations and Kernel.BootInfo.
+4. Native execution of the original garbage collector, allocation, finalization and module unloading.
+5. Native Mach-O executable generation.
+6. Compiler self-hosting.
+
+
+~~~
+Direct compilation of StdLoader. I attempted this, and the current blocker is an unsupported open-array parameter in LoadMod.
+Dynamic module loading, finalization and physical release of module memory. The present test verifies logical unloading of a statically linked module.
+Replace the fixed-address bootstrap witness with a production, ASLR-compatible image linker.
+Implement native ARM64 Mach-O executable generation, including startup, sections, relocations and library binding.
+Compile the compiler modules themselves with DevCPVarm64.
+Perform second-generation native compiler self-hosting.
