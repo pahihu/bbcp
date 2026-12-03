@@ -441,6 +441,11 @@ assert hooks.call("Main") == 37
 expect_trap("FailScan",20,hooks)
 print("NativeKernelHooks: original Call/MarkLocals/FPU hook paths and stack-register queries OK (mock platform callbacks)")
 
+strings = module("Direct","Strings",0x86000000)
+strings.call()
+assert strings.call("Main") == 37
+print("DirectStrings OCF: relocated globals and position-independent string data OK")
+
 # Negative checks of this independent reader, not of a running native StdLoader.
 from tempfile import TemporaryDirectory
 with TemporaryDirectory() as temp:

@@ -2,7 +2,7 @@
 The backend still needs compound types, pointers, floating-point values, and
 native calls before it can translate the compiler and most of the system.
 
-???
++++
 Self-hosting also requires the Darwin runtime services, including the
 architecture-specific Kernel and garbage collector. The native module ABI
 currently serves this backend's scalar modules.
@@ -22,4 +22,26 @@ and the ARM64 system rebuild are still pending.
 The remaining blockers include cross-module records and variables, dynamic
 type guards and dispatch, and ARM64 replacements for inline x86 code in Math
 and Kernel.
+
++++
+1. Untagged records and untagged pointer designators.
+2. Portable Component Pascal replacement of the original x86 Next heap-block traversal routine.
+
++++
+3. ARM64-specific stack and register primitives.
+4. Native foreign procedure calling conventions.
+5. Reflective Kernel.Call integration.
+Stack scanning, trap handling and Darwin Platform hooks
+
+
+6. Native collector execution through the original Kernel and StdLoader.
+7. Mach-O executable generation and self-hosting.
+
+
+~~~
+The remaining priorities are therefore:
+1. String constants, string assignment and string comparison lowering.
+2. Native foreign procedure imports and calls.
+3. Concrete Darwin Platform memory, console and loader services.
+
 

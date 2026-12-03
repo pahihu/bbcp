@@ -4,11 +4,11 @@ MODULE DevCPVarm64;
     AArch64 words and original-format OCF objects. No C generation. *)
 	IMPORT T := DevCPT, DevCPM, DevCPB, DevCPP, DevCPVamd64, DevCPCamd64, DevCPE, E := DevCPEarm64,
 		L := DevCPLarm64, C := DevCPCarm64, Files, Documents, Stores,
-		StdLog, StdTextConv, TextModels, TextViews, TextMappers;
+		Utf, StdLog, StdTextConv, TextModels, TextViews, TextMappers;
 
 	CONST
 		var = 1; varPar = 2; con = 3; typ = 5; localProc = 6; exportedProc = 7; importedModule = 11; method = 13;
-		field = 4; arr = 2; openArr = 3; rec = 4;
+		field = 4; arr = 2; openArr = 3; rec = 4; inPar = 3;
 		nVar = 0; nVarPar = 1; nField = 2; nDeref = 3; nIndex = 4; nGuard = 5; nEguard = 6; nConst = 7; nType = 8; nProc = 9; nRange = 10; nMon = 11; nDy = 12; nCall = 13;
 		nInitType = 14; nEnter = 18; nAssign = 19; nIf = 20; nCase = 21; nWhile = 22;
 		nRepeat = 23; nLoop = 24; nExit = 25; nReturn = 26; nWith = 27; nTrap = 28; nComp = 30;
@@ -230,6 +230,108 @@ MODULE DevCPVarm64;
 		END;
 		C.Unpin(alloc,id); RETURN id
 	END ArrayLengthAt;
+
+	PROCEDURE StringNode(n: T.Node): T.Node;
+	BEGIN
+		WHILE (n.class = nMon) & (n.subcl = conv) DO n := n.left END;
+		IF (n.class = nDeref) & (n.subcl = 1) THEN n := n.left END;
+		RETURN n
+	END StringNode;
+
+	PROCEDURE StringWidth(n: T.Node): INTEGER;
+	BEGIN
+		n := StringNode(n);
+		IF n.typ.form = T.String8 THEN RETURN 1
+		ELSIF n.typ.form = T.String16 THEN RETURN 2
+		ELSIF (n.typ.comp = arr) OR OpenView(n.typ) THEN
+			IF n.typ.BaseTyp.form = T.Char8 THEN RETURN 1
+			ELSIF n.typ.BaseTyp.form = T.Char16 THEN RETURN 2 END
+		END;
+		RETURN 0
+	END StringWidth;
+
+	PROCEDURE StringLiteral(n: T.Node; OUT id, length: INTEGER);
+		VAR c: T.Const; wide: POINTER TO ARRAY OF CHAR;
+			r,i,j,b,w,res,words: INTEGER; word,factor: LONGINT;
+	BEGIN
+		IF n.obj = NIL THEN c := n.conval ELSE c := n.obj.conval END;
+		w := StringWidth(n);
+		IF (c = NIL) OR (c.ext = NIL) OR (c.intval2 < 1) OR (c.intval2 > 65536) THEN
+			Error("invalid string literal"); RETURN
+		END;
+		IF w = 2 THEN
+			NEW(wide,c.intval2); Utf.Utf8ToString(c.ext^,wide^,res);
+			IF res # 0 THEN Error("invalid wide string literal"); RETURN END
+		END;
+		(* ADR and B skip a word-padded read-only literal. No absolute
+		   address or extra loader relocation is needed. *)
+		words := (c.intval2*w+3) DIV 4;
+		id := C.NewValue(alloc,8,FALSE,FALSE); r := C.WriteValue(alloc,id);
+		C.Emit(code,L.ByteAddress(r,8)); C.Emit(code,L.Branch(FALSE,4+4*words));
+		i := 0;
+		WHILE i < words DO
+			word := 0; factor := 1;
+			FOR j := 0 TO 4 DIV w-1 DO
+				b := 0;
+				IF i*(4 DIV w)+j < c.intval2 THEN
+					IF w = 1 THEN b := ORD(c.ext[i*4+j]) ELSE b := ORD(wide[i*2+j]) END
+				END;
+				word := word + factor*b;
+				IF w = 1 THEN factor := factor*100H ELSE factor := factor*10000H END
+			END;
+			C.Emit(code,L.Bits(word)); INC(i)
+		END;
+		C.Unpin(alloc,id);
+		length := C.NewValue(alloc,4,FALSE,FALSE); r := C.WriteValue(alloc,length);
+		C.LoadConstant(code,32,r,c.intval2); C.Unpin(alloc,length)
+	END StringLiteral;
+
+	PROCEDURE StringView(n: T.Node; OUT id,length,w: INTEGER);
+	BEGIN
+		n := StringNode(n); w := StringWidth(n);
+		IF w = 0 THEN Error("unsupported string operand"); RETURN END;
+		IF n.class = nConst THEN StringLiteral(n,id,length)
+		ELSE
+			id := Address(n); IF failed THEN RETURN END;
+			length := ArrayLengthAt(n,id,0)
+		END
+	END StringView;
+
+	PROCEDURE ReleaseString(id,length: INTEGER);
+	BEGIN
+		C.Unpin(alloc,id); C.FreeValue(alloc,id);
+		C.Unpin(alloc,length); C.FreeValue(alloc,length)
+	END ReleaseString;
+
+	PROCEDURE StringStep(address,count,width: INTEGER);
+	BEGIN
+		C.Emit(code,L.AddSubImm(64,FALSE,FALSE,address,address,width,0));
+		C.Emit(code,L.AddSubImm(32,TRUE,FALSE,count,count,1,0))
+	END StringStep;
+
+	PROCEDURE CheckStringCount(r: INTEGER);
+	BEGIN
+		C.LoadConstant(code,32,16,0); C.Compare(code,32,r,16); C.TrapUnless(code,L.gt,202)
+	END CheckStringCount;
+
+	PROCEDURE CopyString(n: T.Node);
+		VAR a,b,al,bl,aw,bw,ra,rb,rl,rs,loop,done: INTEGER;
+	BEGIN
+		StringView(n.left,a,al,aw); IF failed THEN RETURN END;
+		StringView(n.right,b,bl,bw); IF failed THEN RETURN END;
+		ra := C.ReadValue(alloc,a); rb := C.ReadValue(alloc,b);
+		rl := C.ReadValue(alloc,al); rs := C.ReadValue(alloc,bl);
+		loop := C.NewLabel(code); done := C.NewLabel(code); C.Bind(code,loop);
+		CheckStringCount(rl); CheckStringCount(rs);
+		C.Memory(code,TRUE,FALSE,bw,17,rb,0,16);
+		IF aw < bw THEN
+			C.LoadConstant(code,32,16,255); C.Compare(code,32,17,16); C.TrapUnless(code,L.ls,134)
+		END;
+		C.Memory(code,FALSE,FALSE,aw,17,ra,0,16);
+		C.JumpZero(code,32,17,done,FALSE);
+		StringStep(ra,rl,aw); StringStep(rb,rs,bw); C.Jump(code,loop);
+		C.Bind(code,done); ReleaseString(a,al); ReleaseString(b,bl)
+	END CopyString;
 
 	PROCEDURE ArrayLength(n: T.Node; dimension: INTEGER): INTEGER;
 	BEGIN RETURN ArrayLengthAt(n,-1,dimension)
@@ -455,16 +557,23 @@ MODULE DevCPVarm64;
 		WHILE (arg # NIL) & ~failed DO
 			IF (i >= maxArgs) OR (formal = NIL) OR ~(formal.mode IN {var,varPar}) OR
 				~(Storage(formal.typ) OR OpenView(formal.typ)) OR ((formal.typ.form # arg.typ.form) & ~((formal.typ.form IN {T.Pointer,T.ProcTyp}) & (arg.typ.form = T.NilTyp)) &
-					~((formal.typ.form = T.ProcTyp) & (arg.class = nProc)) & ~(Integral(formal.typ) & Integral(arg.typ))) THEN
+					~((formal.typ.form = T.ProcTyp) & (arg.class = nProc)) & ~(Integral(formal.typ) & Integral(arg.typ)) &
+					~(OpenView(formal.typ) & (StringWidth(arg) > 0))) THEN
 				Error("unsupported parameter"); RETURN -1
 			END;
 			list[i].signed := FALSE;
 			IF OpenView(formal.typ) THEN
 				rank := formal.typ.n+1; rt := ArrayElement(formal.typ,rank);
-				IF (i+rank >= maxArgs) OR (ArrayElement(arg.typ,rank) # rt) THEN Error("unsupported open array parameter"); RETURN -1 END;
-				id := Address(arg); IF failed THEN RETURN -1 END;
-				FOR k := 0 TO rank-1 DO
-					lens[k] := ArrayLengthAt(arg,id,k); IF failed THEN RETURN -1 END
+				IF i+rank >= maxArgs THEN Error("too many open array arguments"); RETURN -1 END;
+				IF (rank = 1) & (formal.vis = inPar) & (StringNode(arg).class = nConst) &
+					(((rt.form = T.Char8) & (StringWidth(arg) = 1)) OR ((rt.form = T.Char16) & (StringWidth(arg) = 2))) THEN
+					StringLiteral(StringNode(arg),id,lens[0]); IF failed THEN RETURN -1 END
+				ELSE
+					IF ArrayElement(arg.typ,rank) # rt THEN Error("unsupported open array parameter"); RETURN -1 END;
+					id := Address(arg); IF failed THEN RETURN -1 END;
+					FOR k := 0 TO rank-1 DO
+						lens[k] := ArrayLengthAt(arg,id,k); IF failed THEN RETURN -1 END
+					END
 				END;
 				IF formal.mode = var THEN
 					size := Layout(rt); IF failed THEN RETURN -1 END;
@@ -594,6 +703,26 @@ MODULE DevCPVarm64;
 		END
 	END Condition;
 
+	PROCEDURE CompareString(n: T.Node): INTEGER;
+		VAR a,b,al,bl,aw,bw,ra,rb,rl,rs,id,r,loop,done: INTEGER;
+	BEGIN
+		StringView(n.left,a,al,aw); IF failed THEN RETURN -1 END;
+		StringView(n.right,b,bl,bw); IF failed THEN RETURN -1 END;
+		ra := C.ReadValue(alloc,a); rb := C.ReadValue(alloc,b);
+		rl := C.ReadValue(alloc,al); rs := C.ReadValue(alloc,bl);
+		id := Make(n.typ); r := C.WriteValue(alloc,id);
+		loop := C.NewLabel(code); done := C.NewLabel(code); C.Bind(code,loop);
+		CheckStringCount(rl); CheckStringCount(rs);
+		C.Memory(code,TRUE,FALSE,aw,16,ra,0,17);
+		C.Memory(code,TRUE,FALSE,bw,17,rb,0,16);
+		C.Compare(code,32,16,17); C.JumpCond(code,L.ne,done);
+		C.JumpZero(code,32,16,done,FALSE);
+		StringStep(ra,rl,aw); StringStep(rb,rs,bw); C.Jump(code,loop);
+		C.Bind(code,done);
+		C.LoadConstant(code,32,16,1); C.Emit(code,L.Select(32,r,16,L.zr,Condition(n.subcl,FALSE)));
+		ReleaseString(a,al); ReleaseString(b,bl); C.Unpin(alloc,id); RETURN id
+	END CompareString;
+
 	PROCEDURE CheckSetIndex(index,width: INTEGER);
 	BEGIN C.LoadConstant(code,width,16,32); C.Compare(code,width,index,16); C.TrapUnless(code,L.lo,134)
 	END CheckSetIndex;
@@ -629,6 +758,7 @@ MODULE DevCPVarm64;
 	PROCEDURE Dyadic (n: T.Node): INTEGER;
 		VAR a,b,d,r1,r2,rd,extra,re,w,cond,done: INTEGER; fp: BOOLEAN;
 	BEGIN
+		IF (n.subcl IN {eql,neq,lss,leq,gtr,geq}) & (StringWidth(n.left) > 0) & (StringWidth(n.right) > 0) THEN RETURN CompareString(n) END;
 		a := Expr(n.left); IF failed THEN RETURN -1 END;
 		IF n.subcl IN {and,or} THEN
 			(* Left result is a stable home on both paths, and right is
@@ -1097,6 +1227,7 @@ MODULE DevCPVarm64;
 				ELSIF n.subcl IN {getfn,putfn} THEN SystemMemory(n)
 				ELSIF n.subcl = getrfn THEN ReadStackRegister(n)
 				ELSIF n.subcl = movefn THEN SystemMove(n)
+				ELSIF (n.subcl = T.assign) & (StringWidth(n.left) > 0) & (n.right.typ.form IN {T.String8,T.String16}) THEN CopyString(n)
 				ELSIF n.subcl IN {T.inclfn,T.exclfn} THEN
 					d := Address(n.left); IF failed THEN RETURN END;
 					a := Expr(n.right); IF failed THEN RETURN END;

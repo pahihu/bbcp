@@ -1,0 +1,17 @@
+MODULE DirectStrings;
+CONST greeting = "hello";
+VAR a: ARRAY 16 OF SHORTCHAR; b: ARRAY 16 OF CHAR; exact: ARRAY 6 OF SHORTCHAR;
+PROCEDURE Test(IN text: ARRAY OF SHORTCHAR): BOOLEAN;
+BEGIN RETURN (LEN(text) = 6) & (text = "hello") END Test;
+PROCEDURE Main*(): INTEGER;
+BEGIN
+ a := greeting; b := "hello"; exact := greeting; ASSERT(exact = a);
+ ASSERT(Test("hello")); ASSERT(a = b); ASSERT(a = "hello"); ASSERT(b # "hell");
+ ASSERT(a < "world"); ASSERT(b > "hell");
+ b := "水"; ASSERT(b = "水"); ASSERT(b > a);
+ b := ""; ASSERT(b = ""); ASSERT(b < a);
+ b := "árvíz"; ASSERT(b = "árvíz"); b := a$; ASSERT(b = a);
+ ASSERT(a[5] = 0X); ASSERT(b[5] = 0X);
+ RETURN 37
+END Main;
+END DirectStrings.

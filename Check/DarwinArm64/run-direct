@@ -38,6 +38,11 @@ status=0
 "${QEMU_AARCH64:-qemu-aarch64}" ./roots || status=$?
 [ "$status" -eq 37 ] || { echo "pointer-map compiler returned $status" >&2; exit 1; }
 [ "$(xargs < roots.txt)" = "88 9 0 8 24 32 40 48 56 64 72 0" ] || exit 1
+sh "$repo/Dev/Arm64/emit-direct" "$tests/DirectStrings.cp" "$work/code.bin"
+"${CLANG:-clang}" --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static start.S -o strings
+status=0
+"${QEMU_AARCH64:-qemu-aarch64}" ./strings || status=$?
+[ "$status" -eq 37 ] || { echo "string compiler returned $status" >&2; exit 1; }
 cat > Unsupported.cp <<'CP'
 MODULE Unsupported;
 TYPE P = POINTER TO RECORD x: INTEGER END;

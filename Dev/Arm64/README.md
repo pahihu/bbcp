@@ -939,3 +939,33 @@ Full native Kernel compilation remains incomplete; the next blocker
 is a String16 constant (node class 7, form 17), not x86 inline declarations.
 The older Darwin/Mod/port-kernel-source.py is the bootstrap seed and
 should not be used instead of prepare-native-loader for the direct port.
+
+### Direct strings
+
+The direct backend now emits SHORTCHAR and CHAR string literals as
+word-padded inline data reached by ADR and skipped by B. The data remains
+position-independent after OCF loading; it does not change object metadata,
+heap descriptors or the collector. Named constants use the same path.
+UTF-8 frontend constants of type String16 are decoded into CHAR code units
+at compilation time, not by a target runtime.
+
+String assignment (including the explicit array string designator `a$`)
+copies through the terminating zero, supports character-width conversion,
+checks source and destination extents, and uses BRK 202 if a required
+terminator cannot fit or be found. Ordinary whole-array assignment still
+copies the complete aggregate. Comparisons walk unsigned character units
+lexicographically and check the extents before loading. The bound checks
+also apply to open array views. Matching-width literals may be passed to
+read-only IN open character arrays, including their terminating zero in
+the hidden length. Mutable literal arguments are not accepted.
+
+The regression fixture covers named and empty strings, exact-sized arrays,
+mixed-width comparisons, non-ASCII characters, explicit string views and
+IN open-array literals. Both standalone and original OCF code paths
+execute the fixture. Negative standalone tests check insufficient capacity
+and missing terminators. String concatenation, general string-valued
+expressions, all conversion combinations (including nested narrowing),
+raw/unbounded C strings and string-specific aggregate value parameter
+lowering are not yet complete. Foreign library imports remain deliberately
+rejected by the native writer/loader; direct native foreign ABI and
+concrete Darwin Platform integration are the next stage.

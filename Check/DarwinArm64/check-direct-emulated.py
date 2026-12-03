@@ -14,6 +14,7 @@ assert roots == [88, 9, 0, 8, 24, 32, 40, 48, 56, 64, 72, 0], roots
 print("DirectRoots: global storage 88 bytes; 9 managed roots; no interface roots")
 for name, expected, trap in [
     ("DirectSmoke", 37, None), ("DirectCompound", 37, None), ("DirectParams", 37, None), ("DirectRoots", 37, None),
+    ("DirectStrings", 37, None), ("StringBounds", None, 202), ("StringUnterminated", None, 202),
     ("Bounds", None, 135), ("OpenBounds", None, 135), ("NilRecord", None, 203),
 ]:
     code = (root / (name + ".bin")).read_bytes()

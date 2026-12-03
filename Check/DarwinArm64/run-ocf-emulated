@@ -33,7 +33,7 @@ for marker, start_text, end_text in [
 (work / "NativeKernelHooks.cp").write_text(template)
 
 PYCODE
-"$repo/Dev/Arm64/emit-ocf" "$work/out" "$tests/NativeOne.cp" "$tests/NativeTwo.cp" "$tests/NativeTypes.cp" "$tests/NativeGuards.cp" "$tests/NativeMethods.cp" "$tests/NativeOverrides.cp" "$tests/NativeCallbacks.cp" "$tests/NativeIndirect.cp" "$tests/NativeSystem.cp" "$tests/NativePrimitives.cp" "$tests/NativeArrays.cp" "$tests/NativeCase.cp" "$work/NativeKernelMemory.cp" "$work/NativeKernelHooks.cp"
+"$repo/Dev/Arm64/emit-ocf" "$work/out" "$tests/NativeOne.cp" "$tests/NativeTwo.cp" "$tests/NativeTypes.cp" "$tests/NativeGuards.cp" "$tests/NativeMethods.cp" "$tests/NativeOverrides.cp" "$tests/NativeCallbacks.cp" "$tests/NativeIndirect.cp" "$tests/NativeSystem.cp" "$tests/NativePrimitives.cp" "$tests/NativeArrays.cp" "$tests/NativeCase.cp" "$tests/DirectStrings.cp" "$work/NativeKernelMemory.cp" "$work/NativeKernelHooks.cp"
 python3 "$tests/check-ocf-emulated.py" "$work/out"
 # The raw standalone path must not acquire an alternate allocation runtime.
 cat > "$work/Rejected.cp" <<'CP'
