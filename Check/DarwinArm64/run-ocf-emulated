@@ -33,7 +33,9 @@ for marker, start_text, end_text in [
 (work / "NativeKernelHooks.cp").write_text(template)
 
 PYCODE
-"$repo/Dev/Arm64/emit-ocf" "$work/out" "$tests/NativeOne.cp" "$tests/NativeTwo.cp" "$tests/NativeTypes.cp" "$tests/NativeGuards.cp" "$tests/NativeMethods.cp" "$tests/NativeOverrides.cp" "$tests/NativeCallbacks.cp" "$tests/NativeIndirect.cp" "$tests/NativeSystem.cp" "$tests/NativePrimitives.cp" "$tests/NativeArrays.cp" "$tests/NativeCase.cp" "$tests/DirectStrings.cp" "$work/NativeKernelMemory.cp" "$work/NativeKernelHooks.cp"
+"$repo/Dev/Arm64/emit-ocf" "$work/out" "$tests/NativeOne.cp" "$tests/NativeTwo.cp" "$tests/NativeTypes.cp" "$tests/NativeGuards.cp" "$tests/NativeMethods.cp" "$tests/NativeOverrides.cp" "$tests/NativeCallbacks.cp" "$tests/NativeIndirect.cp" "$tests/NativeSystem.cp" "$tests/NativePrimitives.cp" "$tests/NativeArrays.cp" "$tests/NativeCase.cp" "$tests/DirectStrings.cp" "$tests/HostMath.cp" "$tests/HostForeignABI.cp" "$tests/NativeForeign.cp" "$work/NativeKernelMemory.cp" "$work/NativeKernelHooks.cp"
+"${CLANG:-clang}" --target=aarch64-linux-gnu -c "$tests/foreign-abi.s" -o "$work/foreign.o"
+"${LLVM_OBJCOPY:-llvm-objcopy}" -O binary --only-section=.text "$work/foreign.o" "$work/out/foreign.bin"
 python3 "$tests/check-ocf-emulated.py" "$work/out"
 # The raw standalone path must not acquire an alternate allocation runtime.
 cat > "$work/Rejected.cp" <<'CP'
@@ -50,3 +52,21 @@ if sh "$repo/Dev/Arm64/emit-direct" "$work/Rejected.cp" "$work/rejected.bin" > "
     cat "$work/reject.log" >&2
     exit 1
 fi
+cat > "$work/HostBad.cp" <<'CP'
+MODULE HostBad ["bbcp-test"];
+ TYPE Compare* = PROCEDURE [ccall] (a,b: INTEGER): INTEGER;
+ PROCEDURE [ccall] Apply* (f: Compare): INTEGER;
+END HostBad.
+CP
+cat > "$work/NativeBad.cp" <<'CP'
+MODULE NativeBad;
+IMPORT HostBad;
+PROCEDURE Main*(): INTEGER;
+BEGIN RETURN HostBad.Apply(NIL) END Main;
+END NativeBad.
+CP
+if sh "$repo/Dev/Arm64/emit-ocf" "$work/bad" "$work/HostBad.cp" "$work/NativeBad.cp" > "$work/bad.log" 2>&1 ||
+    [ -e "$work/bad" ] || ! grep -q 'unsupported call\|unsupported foreign signature' "$work/bad.log"; then
+    cat "$work/bad.log" >&2; exit 1
+fi
+echo "Unsupported foreign callback signature rejected without publishing OCF"

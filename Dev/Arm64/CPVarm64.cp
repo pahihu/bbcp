@@ -8,6 +8,7 @@ MODULE DevCPVarm64;
 
 	CONST
 		var = 1; varPar = 2; con = 3; typ = 5; localProc = 6; exportedProc = 7; importedModule = 11; method = 13;
+		ccall = -10;
 		field = 4; arr = 2; openArr = 3; rec = 4; inPar = 3;
 		nVar = 0; nVarPar = 1; nField = 2; nDeref = 3; nIndex = 4; nGuard = 5; nEguard = 6; nConst = 7; nType = 8; nProc = 9; nRange = 10; nMon = 11; nDy = 12; nCall = 13;
 		nInitType = 14; nEnter = 18; nAssign = 19; nIf = 20; nCase = 21; nWhile = 22;
@@ -33,7 +34,8 @@ MODULE DevCPVarm64;
 		Arguments = ARRAY maxArgs OF RECORD id: INTEGER; loc: C.ArgLocation; floating,signed: BOOLEAN END;
 
 	VAR code: C.Code; alloc: C.Allocator; procs: Proc;
-		failed, objectMode: BOOLEAN; locals, globals, returnLabel, level, closeOffset: INTEGER; refs: CodeRef;
+		failed, objectMode, interfaceMode: BOOLEAN; locals, globals, returnLabel, level, closeOffset: INTEGER; refs: CodeRef;
+		interfaceName: T.Name;
 		rootCount, interfaceCount: INTEGER;
 		rootOffsets, interfaceOffsets: ARRAY maxRoots OF INTEGER;
 
@@ -356,6 +358,7 @@ MODULE DevCPVarm64;
 			IF (n.obj = NIL) OR ~(n.obj.mode IN {var,varPar}) OR
 				((n.obj.mnolev < 0) & ~objectMode) OR (n.obj.mnolev > level) THEN Error("unsupported variable scope"); RETURN -1 END;
 			id := AddressValue(); r := C.WriteValue(alloc,id);
+			IF (n.obj.mnolev < 0) & (T.GlbMod[-n.obj.mnolev].library # NIL) THEN Error("unsupported foreign variable"); RETURN -1 END;
 			IF objectMode & (n.obj.mnolev <= 0) THEN
 				offset := 0; IF n.obj.mnolev = 0 THEN offset := n.obj.adr END;
 				LiteralAddress(n.obj,offset,r);
@@ -530,6 +533,26 @@ MODULE DevCPVarm64;
 	BEGIN RETURN objectMode & (o.mode = varPar) & (o.typ.comp = rec) & ~o.typ.untagged
 	END RecordParameter;
 
+	PROCEDURE Foreign(o: T.Object): BOOLEAN;
+	BEGIN RETURN (o # NIL) & (o.mnolev < 0) & (T.GlbMod[-o.mnolev].library # NIL)
+	END Foreign;
+
+	PROCEDURE ForeignScalar(t: T.Struct): BOOLEAN;
+	BEGIN RETURN Scalar(t) & ~(t.form = T.ProcTyp) & ((t.form # T.Pointer) OR t.untagged)
+	END ForeignScalar;
+
+	PROCEDURE ForeignSignature(p: T.Object): BOOLEAN;
+		VAR f: T.Object;
+	BEGIN
+		IF (p.sysflag # ccall) OR ((p.typ.form # T.NoTyp) & ~ForeignScalar(p.typ)) THEN RETURN FALSE END;
+		f := p.link;
+		WHILE f # NIL DO
+			IF ~(f.mode IN {var,varPar}) OR (f.sysflag # 0) OR ~ForeignScalar(f.typ) THEN RETURN FALSE END;
+			f := f.link
+		END;
+		RETURN TRUE
+	END ForeignSignature;
+
 	PROCEDURE Call (n: T.Node; discard: BOOLEAN): INTEGER;
 		VAR p, formal: T.Object; arg: T.Node; a: C.ArgState; list: Arguments;
 			i,j,id,r,bytes, copies, size, dest, length, savedSP, callee, tag, rank,k,count,rc,rl: INTEGER; rt: T.Struct; lens: ARRAY 16 OF INTEGER;
@@ -539,9 +562,11 @@ MODULE DevCPVarm64;
 		IF n.left.class = nProc THEN
 			p := n.left.obj;
 			IF (p = NIL) OR (((p.mnolev < 0) & ~objectMode) OR (p.mnolev > level)) OR
-				~((p.mode IN {localProc,exportedProc}) OR (objectMode & (p.mode = method))) OR (p.sysflag # 0) THEN
+				~((p.mode IN {localProc,exportedProc}) OR (objectMode & (p.mode = method))) OR
+				((p.sysflag # 0) & ~(objectMode & Foreign(p) & ForeignSignature(p))) THEN
 				Error("unsupported call"); RETURN -1
 			END;
+			IF Foreign(p) & ~ForeignSignature(p) THEN Error("unsupported foreign signature"); RETURN -1 END;
 			formal := p.link
 		ELSIF objectMode & (n.left.typ.form = T.ProcTyp) & (n.left.typ.sysflag = 0) THEN
 			formal := n.left.typ.link; callee := Expr(n.left); IF failed THEN RETURN -1 END;
@@ -1415,6 +1440,17 @@ MODULE DevCPVarm64;
 		END
 	END BiasGlobals;
 
+	PROCEDURE CheckForeignImports(o: T.Object);
+	BEGIN
+		IF o # NIL THEN
+			CheckForeignImports(o.left);
+			IF o.used & (o.mode = var) THEN Error("unsupported foreign variable")
+			ELSIF o.used & (o.mode = exportedProc) & ~ForeignSignature(o) THEN Error("unsupported foreign signature")
+			END;
+			CheckForeignImports(o.right)
+		END
+	END CheckForeignImports;
+
 	PROCEDURE Generate (program: T.Node);
 		VAR main,p,f: T.Object; info: Proc; a: C.ArgState; loc: C.ArgLocation; i,r,bytes,k: INTEGER; fp: BOOLEAN;
 	BEGIN
@@ -1423,8 +1459,8 @@ MODULE DevCPVarm64;
 		END;
 		IF objectMode THEN
 			FOR i := 1 TO T.nofGmod-1 DO
-				IF (T.GlbMod[i].library # NIL) OR (T.GlbMod[i].name^ = "$$") THEN
-					Error("unsupported foreign or COM import"); RETURN
+				IF T.GlbMod[i].name^ = "$$" THEN
+					Error("unsupported COM import"); RETURN
 				END
 			END
 		END;
@@ -1530,6 +1566,11 @@ MODULE DevCPVarm64;
 			IF p.typ.form # T.NoTyp THEN C.Emit(code,L.Trap(131)) END;
 			C.Bind(code,returnLabel); C.FinishAllocator(alloc); info := info.next
 		END;
+		IF objectMode THEN
+			FOR i := 1 TO T.nofGmod-1 DO
+				IF T.GlbMod[i].library # NIL THEN CheckForeignImports(T.GlbMod[i].right) END
+			END
+		END;
 		IF ~failed THEN
 			C.Resolve(code);
 			IF objectMode THEN
@@ -1564,14 +1605,19 @@ MODULE DevCPVarm64;
 		IF p # DevCPVamd64.processor THEN T.processor := DevCPVamd64.processor; T.InitDefault END;
 		T.Init({2}); typeSize := DevCPB.typSize; DevCPB.typSize := DevCPVamd64.TypeSize;
 		DevCPP.Module(program);
+		interfaceMode := objectMode & (T.libName # ""); interfaceName := T.SelfName;
 		IF DevCPM.noerr THEN
 			IF objectMode THEN
 				DevCPVamd64.Init({2}); DevCPVamd64.Allocate; DevCPVamd64.Close
 			END;
-			IF DevCPM.noerr THEN Generate(program) ELSE Error("type allocation failed") END;
+			IF DevCPM.noerr THEN
+				IF (T.libName = "") OR ~objectMode THEN Generate(program) END
+			ELSE Error("type allocation failed") END;
 			IF objectMode & ~failed THEN
 				T.Export(ext,new);
-				IF DevCPM.noerr THEN EmitObject ELSE Error("symbol export failed") END;
+				IF DevCPM.noerr THEN
+					IF T.libName = "" THEN EmitObject END
+				ELSE Error("symbol export failed") END;
 				IF ~failed & DevCPM.noerr & (ext OR new) THEN DevCPM.RegisterNewSym
 				ELSE DevCPM.DeleteNewSym END
 			END
@@ -1593,7 +1639,9 @@ MODULE DevCPVarm64;
 		ELSE Error("expected .cp or .odc"); RETURN END;
 		IF ~(store IS TextViews.View) THEN Error("source is not text"); RETURN END;
 		Translate(store(TextViews.View).ThisModel());
-		IF ~failed & objectMode THEN StdLog.String("arm64 OCF translation complete"); StdLog.Ln
+		IF ~failed & objectMode THEN
+			IF interfaceMode THEN StdLog.String("arm64 interface translation complete "); StdLog.String(LONG(interfaceName))
+			ELSE StdLog.String("arm64 OCF translation complete") END; StdLog.Ln
 		ELSIF ~failed THEN
 			target := TextModels.dir.New(); out.ConnectTo(target);
 			out.WriteInt(globals); out.WriteLn;

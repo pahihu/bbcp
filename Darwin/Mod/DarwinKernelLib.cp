@@ -6,6 +6,11 @@ MODULE DarwinKernelLib ["bbcp-kernel"];
 		TryHandler* = PROCEDURE [ccall] (a, b, c: SYSTEM.ADDRESS);
 		TrapHandler* = PROCEDURE [ccall];
 
+	PROCEDURE [ccall] LoadLibrary* ["bbcp_kernel_load_library"]
+		(name: SYSTEM.ADDRESS; count: INTEGER): INTEGER;
+	PROCEDURE [ccall] LibrarySymbol* ["bbcp_kernel_library_symbol"]
+		(library: SYSTEM.ADDRESS; libraryCount: INTEGER; symbol: SYSTEM.ADDRESS; symbolCount: INTEGER): SYSTEM.ADDRESS;
+
 	PROCEDURE [ccall] InitFpu* ["bbcp_kernel_fpu"] (): INTEGER;
 	PROCEDURE [ccall] StackBounds* ["bbcp_kernel_stack"]
 		(VAR low, high: SYSTEM.ADDRESS): INTEGER;

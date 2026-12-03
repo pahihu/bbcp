@@ -16,6 +16,7 @@ esac
 # Compile the direct CP code and use the independent OCF reader's actual
 # exported Signature/descriptor bytes, then call that code via libffi.
 BBCP_NATIVE_REFLECT_FIXTURE="$work/native-reflect-fixture.h" \
+BBCP_NATIVE_FOREIGN_FIXTURE="$work/native-foreign-fixture.h" \
     sh "$tests/run-ocf-emulated" > "$work/ocf.log"
 "${AARCH64_CC:-aarch64-linux-gnu-gcc}" -std=c11 -Wall -Wextra -Werror -O2 \
     -fno-omit-frame-pointer -I"$repo/Darwin/arm64" -I"$work" \
@@ -27,3 +28,11 @@ case "$(uname -m)" in
 esac
 echo "Actual emitted AArch64 CP procedure invoked through its OCF signature"
 echo "Native AArch64 CP signature bridge, stack roots and trap tests passed"
+
+"${AARCH64_CC:-aarch64-linux-gnu-gcc}" -std=c11 -Wall -Wextra -Werror -O2 \
+    -I"$work" "$tests/native-foreign.c" -lm -o "$work/foreign"
+case "$(uname -m)" in
+    aarch64|arm64) "$work/foreign";;
+    *) "${QEMU_AARCH64:-qemu-aarch64}" "$work/foreign";;
+esac
+echo "Actual emitted AArch64 CP foreign calls executed against native libm"

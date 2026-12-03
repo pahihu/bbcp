@@ -34,14 +34,31 @@ and Kernel.
 Stack scanning, trap handling and Darwin Platform hooks
 
 
+~~~
 6. Native collector execution through the original Kernel and StdLoader.
+3. Concrete Darwin Platform memory, console and loader services.
 7. Mach-O executable generation and self-hosting.
 
 
-~~~
-The remaining priorities are therefore:
++++
 1. String constants, string assignment and string comparison lowering.
-2. Native foreign procedure imports and calls.
-3. Concrete Darwin Platform memory, console and loader services.
 
 
+~~~
+- Supporting fixed-signature [ccall] procedures in DevCPVarm64.
+- Reusing the original foreign import metadata in DevCPE.
+- Extending the native OCF loader with Darwin dlopen and dlsym resolution.
+- Applying the Apple ARM64 ABI for scalar, floating-point and stack arguments.
+- Supporting foreign callbacks and variadic procedures.
+- Connecting these facilities to the concrete Darwin Kernel.Platform.
+
+
+~~~
+The next major stage should implement the concrete Darwin Kernel.Platform, particularly:
+- mmap, munmap and mprotect memory services.
+- Instruction-cache synchronization.
+- Heap cluster allocation and release.
+- Console output and system time services.
+- Module initialization and process termination.
+- Bootstrap binding of the native foreign library services.
+- Integration of the existing trap, reflective-call and stack-scanning hooks.

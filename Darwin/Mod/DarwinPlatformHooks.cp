@@ -36,6 +36,21 @@ BEGIN
  ASSERT(status>=0,20)
 END Try;
 
+(* The concrete Platform.LoadDll and ThisDllObj methods delegate here.
+   The OCF foreign fingerprint describes the declaration, not a runtime
+   C signature supplied by dyld; the compiler validates the ABI subset. *)
+PROCEDURE LoadDll*(IN name: ARRAY OF CHAR; VAR ok: BOOLEAN);
+BEGIN
+ ok := FALSE;
+ IF LEN(name)>0 THEN ok:=Host.LoadLibrary(S.ADR(name[0]),LEN(name))#0 END
+END LoadDll;
+
+PROCEDURE ThisDllObj*(mode,fprint: INTEGER; IN dll,name: ARRAY OF CHAR): S.ADDRESS;
+BEGIN
+ IF (mode#4) OR (LEN(dll)=0) OR (LEN(name)=0) THEN RETURN 0 END;
+ RETURN Host.LibrarySymbol(S.ADR(dll[0]),LEN(dll),S.ADR(name[0]),LEN(name))
+END ThisDllObj;
+
 PROCEDURE GetTrapInfo*(VAR pc,sp,fp: S.ADDRESS; VAR err: INTEGER; VAR val: S.ADDRESS; OUT recursive: BOOLEAN);
 VAR r: INTEGER;
 BEGIN

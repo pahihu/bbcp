@@ -21,6 +21,15 @@ STOP, SP = 0x100000, 0x1ff000
 NEWREC, NEWARR = 0x300000, 0x300004
 uc.mem_write(NEWREC, struct.pack("<II", 0xd65f03c0, 0xd65f03c0))
 modules = {}
+# External addresses deliberately exceed 4GB, unlike the normal fixtures.
+FOREIGN = 0x120000000
+uc.mem_map(FOREIGN, 0x10000)
+uc.mem_write(FOREIGN, (root / "foreign.bin").read_bytes())
+foreign_targets = {
+    "$libm": {"sqrt": FOREIGN, "frexp": FOREIGN+64},
+    "$bbcp-test": {"mix": FOREIGN+128, "floats": FOREIGN+192,
+                   "identity": FOREIGN+256, "negative_byte": FOREIGN+320},
+}
 
 
 def get(addr, fmt="<Q"):
@@ -74,6 +83,16 @@ class Module:
         assert get(self.desc+56, "<I") == count
         assert string(self.desc+152) == self.name
         for i, imp in enumerate(imports):
+            if imp.startswith("$"):
+                symbols = foreign_targets[imp]
+                kind = self.num()
+                while kind:
+                    assert kind == 4
+                    name, fp = self.name_at_pos(), self.num()
+                    self.fix(symbols[name])
+                    kind = self.num()
+                assert get(get(self.desc+136)+8*i) == 0
+                continue
             target = modules[imp]
             kind = self.num()
             while kind:
@@ -446,6 +465,11 @@ strings.call()
 assert strings.call("Main") == 37
 print("DirectStrings OCF: relocated globals and position-independent string data OK")
 
+foreign = module("Native","Foreign",0x88000000)
+foreign.call()
+assert foreign.call("Main") == 37
+print("NativeForeign: $library aliases, >4GB targets, VAR, integer/FP register and Darwin stack arguments, narrow return OK")
+
 # Negative checks of this independent reader, not of a running native StdLoader.
 from tempfile import TemporaryDirectory
 with TemporaryDirectory() as temp:
@@ -498,3 +522,28 @@ if fixture:
         c_array("reflect_signature",sig,24)+
         c_array("reflect_outer",outer,32)+
         c_array("reflect_inner",inner,32))
+
+# Optional real AArch64 Linux execution of the exact code calling libm.
+# Only the Darwin-specific stack overflow cases use assembly witnesses.
+fixture = os.environ.get("BBCP_NATIVE_FOREIGN_FIXTURE")
+if fixture:
+    _, entry, _, _ = foreign.symbols["MathOnly"]
+    data = uc.mem_read(foreign.code, foreign.cs)
+    parts = ["#define FOREIGN_ENTRY "+str(entry)+"\n",
+             "#define FOREIGN_VAR_BYTES "+str(get(foreign.desc+68,"<I"))+"\n",
+             "static unsigned char foreign_code[] = {\n"+",".join(map(str,data))+"};\n"]
+    for site in sorted(foreign.patched):
+        if foreign.code <= site < foreign.code+foreign.cs:
+            target = get(site)
+            offset = site-foreign.code
+            if target == FOREIGN:
+                parts.append(f"FIX({offset}, sqrt_fn);\n")
+            elif target == FOREIGN+64:
+                parts.append(f"FIX({offset}, frexp_fn);\n")
+            elif foreign.vars <= target < foreign.vars+get(foreign.desc+68,"<I"):
+                parts.append(f"FIX({offset}, variables+{target-foreign.vars});\n")
+            else:
+                # These sites belong to functions not executed by this test.
+                assert target in foreign_targets["$bbcp-test"].values(), hex(target)
+    pathlib.Path(fixture).write_text("#ifndef FIX\n"+"".join(parts[:3])+
+        "#else\n"+"".join(parts[3:])+"#endif\n")

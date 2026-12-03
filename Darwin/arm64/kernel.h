@@ -8,6 +8,11 @@ enum BbCallKind {
     BB_CALL_FLOAT, BB_CALL_DOUBLE
 };
 
+/* Foreign library interface uses bounded CP CHAR strings and full addresses.
+ * Loaded libraries remain pinned until process termination. */
+int bbcp_kernel_load_library(long long name, int count);
+long long bbcp_kernel_library_symbol(long long library, int library_count,
+                                    long long symbol, int symbol_count);
 int bbcp_kernel_fpu(void);
 int bbcp_kernel_stack(long long *low, long long *high);
 int bbcp_kernel_call(long long target, int result_kind, long long kinds,

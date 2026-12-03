@@ -33,6 +33,12 @@ assert n == 14, n
 kernel = change(kernel, "CASE eltyp OF", "IF (eltyp >= -1) & (eltyp <= 12) THEN CASE SHORT(eltyp) OF")
 kernel = change(kernel, "ELSE\t(* eltyp is desc *)", "END ELSE\t(* eltyp is desc *)")
 
+# Foreign entry points are addresses, not 32-bit integers.
+kernel = change(kernel, "ThisDllObj* (mode, fprint: INTEGER; IN dll, name: ARRAY OF CHAR): INTEGER",
+                "ThisDllObj* (mode, fprint: INTEGER; IN dll, name: ARRAY OF CHAR): S.ADDRESS", 2)
+kernel = change(kernel, "ThisDllObj*: PROCEDURE (mode, fprint: INTEGER; IN dll, name: ARRAY OF CHAR): INTEGER;",
+                "ThisDllObj*: PROCEDURE (mode, fprint: INTEGER; IN dll, name: ARRAY OF CHAR): S.ADDRESS;")
+
 # Replace only the AMD64 instruction body of the original block walker.
 # The same rounded stride is used for records, arrays and free blocks.
 # Keep all address arithmetic wide, including descriptor addresses >4 GB.
@@ -148,7 +154,7 @@ kernel = change(kernel, "IF ~(defLogger IN dirty) THEN LogThisStack(pc, fp) END;
                 "IF (fp # 0) & ~(defLogger IN dirty) THEN LogThisStack(pc, fp) END;")
 
 
-loader = change(loader, "i, x, fp, ofp, opt, a, di, mi, ci, vi: INTEGER;", "i, x, fp, ofp, opt, a: INTEGER; di, mi, ci, vi: S.ADDRESS;")
+loader = change(loader, "i, x, fp, ofp, opt, a, di, mi, ci, vi: INTEGER;", "i, x, fp, ofp, opt: INTEGER; a, di, mi, ci, vi: S.ADDRESS;")
 loader = change(loader, "SHORT(mod.mad), SHORT(mod.cad)", "mod.mad, mod.cad", 2)
 loader = change(loader, "SHORT(mod.dad),", "mod.dad,")
 loader = change(loader, "SHORT(mod.vad)", "mod.vad")
@@ -182,8 +188,7 @@ loader = change(loader, "ELSE Error(syntaxError, mod, NIL); n := 0", "ELSE Error
 # If a malformed group fails, subsequent Fixup calls do not use the file
 # cursor or write any memory; the original error path deallocates the module.
 loader = change(loader, "steps := 0; RNum(link);", "IF res # done THEN RETURN END; steps := 0; RNum(link);")
-# Validate the producer's header sizes before allocation and reject the
-# unsupported foreign-library path. This is not a sandbox for hostile OCF.
+# Validate the producer's header sizes before allocation. This is not a sandbox for hostile OCF.
 loader = change(loader, "RWord(mod.cs); RWord(mod.vs);", """RWord(mod.cs); RWord(mod.vs);
 					IF (mod.hs < 32) OR (mod.hs MOD 16 # 0) OR
 						(mod.ms < 1) OR (mod.ds < 160) OR (mod.cs < 4) OR
@@ -194,6 +199,13 @@ loader = change(loader, "RWord(mod.cs); RWord(mod.vs);", """RWord(mod.cs); RWord
 						Error(syntaxError,mod,NIL); RETURN
 					END;""")
 loader = change(loader, "RNum(n); RName(name);", "RNum(n); IF (n < 0) OR (n > 127) THEN Error(syntaxError,mod,NIL); RETURN END; RName(name);")
-loader = change(loader, "NEW(imp); RName(imp.name);", "NEW(imp); RName(imp.name); IF imp.name[0] = '$' THEN Error(syntaxError,mod,NIL); RETURN END;")
+# Current direct backend permits only procedure imports, never foreign data
+# or descriptors. The original loader handles library load failures and
+# keeps NIL in the CP module import table for foreign libraries.
+loader = change(loader, "IF x IN {mVar, mProc} THEN", "IF x = mProc THEN")
+start = loader.index("\t\t\t\t\t\t\tELSIF x = mTyp THEN", loader.index("ELSE\t(* imp is dll *)"))
+end = loader.index("\n\t\t\t\t\t\t\tEND\n", start)
+loader = loader[:start] + "\t\t\t\t\t\t\tELSE Error(syntaxError,mod,NIL)" + loader[end:]
+loader = change(loader, "\t\t\t\t\t\tRNum(x)\n\t\t\t\t\tEND;", "\t\t\t\t\t\tIF res <= done THEN RNum(x) END\n\t\t\t\t\tEND;")
 (root / "Kernel.cp").write_text(kernel)
 (root / "Loader.cp").write_text(loader)

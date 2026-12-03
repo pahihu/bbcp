@@ -25,13 +25,14 @@ printf "%s\n" "ConsCompiler.Compile('', 'CPLarm64.cp')" "ConsCompiler.Compile(''
     "ConsCompiler.Compile('', 'CPEarm64.cp')" "ConsCompiler.Compile('', 'CPVarm64.cp')" > commands
 cat inputs >> commands
 if ! "$runner" < commands > compile.log 2>&1 ||
-    [ "$(grep -c 'arm64 OCF translation complete' compile.log)" -ne "$i" ] ||
+    [ "$(grep -Ec 'arm64 (OCF|interface) translation complete' compile.log)" -ne "$i" ] ||
     grep -Eq 'TRAP REPORT|error\(s\) detected|^failed$|^command error:|arm64 direct:' compile.log; then
     cat compile.log >&2; exit 1
 fi
 # Only copy target 13 objects and their portable symbols, never the host compiler.
 # Validate dependency closure so accidental AMD64 symbol imports fail closed.
-python3 - "$out" "$i" <<'PY'
+objects=$(grep -c 'arm64 OCF translation complete' compile.log || :)
+python3 - "$out" "$objects" <<'PY'
 import pathlib, shutil, struct, sys
 out = pathlib.Path(sys.argv[1])
 objects = {}
@@ -60,13 +61,29 @@ for p in pathlib.Path(".").glob("*/Code/*.ocf"):
     assert names[0] not in objects
     objects[names[0]] = (p, sym, names[1:])
 assert len(objects) == int(sys.argv[2]), "missing or duplicate module"
+interfaces = []
+for line in pathlib.Path("compile.log").read_text().splitlines():
+    marker = "arm64 interface translation complete "
+    if marker not in line:
+        continue
+    name = line.split(marker, 1)[1].strip()
+    matches = [p for p in pathlib.Path(".").glob("*/Sym/*.osf")
+               if (p.parent.parent.name + p.stem == name or
+                   (p.parent.parent.name == "System" and p.stem == name))]
+    assert len(matches) == 1, f"missing/ambiguous interface symbols: {name}"
+    assert matches[0] not in interfaces, f"duplicate interface: {name}"
+    interfaces.append(matches[0])
 for name, (_, _, imports) in objects.items():
-    assert all(imp in objects for imp in imports), f"{name}: external/host import not supplied: {imports}"
+    assert all(imp in objects or (imp.startswith("$") and len(imp) > 1 and imp != "$$") for imp in imports), f"{name}: external/host import not supplied: {imports}"
 out.mkdir(parents=True)
 for p, sym, _ in objects.values():
     for src in (p, sym):
         dest = out/src
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dest)
-print(f"ARM64 OCF: {len(objects)} modules in {out}")
+for src in interfaces:
+    dest = out/src
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, dest)
+print(f"ARM64 OCF: {len(objects)} modules, {len(interfaces)} interfaces in {out}")
 PY

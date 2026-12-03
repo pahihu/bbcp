@@ -706,7 +706,7 @@ leaves the original ODCs untouched. The generated sources:
   unchanged;
 - restrict StdLoader fixups to absolute and copy (the emitted subset),
   check fixup bounds, alignment, sentinel and chain length, check header
-  sizes, and reject unsupported foreign-library imports;
+  sizes, and restrict foreign-library imports to supported procedure entries;
 - retain the original import binding, Kernel.RegisterMod, protection,
   initialization and error-path deallocation logic.
 
@@ -966,6 +966,61 @@ execute the fixture. Negative standalone tests check insufficient capacity
 and missing terminators. String concatenation, general string-valued
 expressions, all conversion combinations (including nested narrowing),
 raw/unbounded C strings and string-specific aggregate value parameter
-lowering are not yet complete. Foreign library imports remain deliberately
-rejected by the native writer/loader; direct native foreign ABI and
-concrete Darwin Platform integration are the next stage.
+lowering are not yet complete. See the native foreign-call section below
+for the next integration stage.
+
+
+### Fixed-signature native foreign calls
+
+The direct CP backend supports imported fixed-signature [ccall] procedures
+with scalar values, scalar VAR/OUT arguments and scalar results (including
+64-bit SYSTEM.ADDRESS). It uses the Apple ARM64 register and packed named
+stack-argument layout already implemented by DevCPCarm64. Managed pointers,
+callback procedure types, aggregate boundary types, foreign data variables
+and variadic signatures are not enabled. Use SYSTEM.ADDRESS for passing raw
+native addresses without registering them as managed roots.
+
+Library interface modules are compiled to symbol files only; the existing
+DevCPE CollectDll/OutUseBlock path emits $library groups, external entry
+aliases and original absolute fixup chains for callers. An interface is not
+a CP runtime module. Interface symbol files use the current cross-compiler's
+AMD64 LP64 frontend format (foreign declarations are not portable OSFs);
+they are not ARM64 executable objects. Ordinary CP module symbols remain
+portable and their OCF dependencies still must be supplied in the batch.
+
+The prepared Kernel.Platform and Kernel.ThisDllObj now return S.ADDRESS.
+StdLoader's corresponding fixup value is wide; procedure imports use the
+original library-load path, leaving NIL in the CP module import array.
+Foreign non-procedure imports are rejected. Recompile Kernel, StdLoader
+and Platform implementations together because the ThisDllObj signature
+fingerprint changed. No original Type/Module/Signature field or heap
+layout changed and no new OCF record format is introduced.
+
+DarwinPlatformHooks.LoadDll and ThisDllObj delegate to the C OS bridge in
+Darwin/arm64/foreign.c. The bridge resolves bounded ASCII CP CHAR names
+through dlopen/dlsym; libm and libSystem map to Darwin libSystem.
+Library handles are intentionally pinned until process exit, preventing
+dangling procedure addresses if callers unload. The registry assumes the
+original single-threaded loader; it is not a general concurrent plugin
+manager. Explicit library names are otherwise passed to the host loader.
+A foreign fingerprint describes the CP declaration: dyld does not expose
+a C signature to compare, so the declaration must match the native library.
+
+Regression checks:
+- run-ocf-emulated: original $library entry aliases, 64-bit relocations,
+  scalar register/VAR passing, packed integer and FP overflow arguments,
+  signed narrow results, and refusal of unsupported callback signatures.
+  The external targets here are actual AArch64 assembly ABI witnesses.
+- run-native-bridge: the real emitted MathOnly routine is rebased and run
+  against native AArch64 libm sqrt/frexp under QEMU, not simulated in Python.
+- run-foreign-resolver: actual host dlopen/dlsym with positive, repeated,
+  absent-library, absent-symbol and invalid-name cases.
+- run-native-loader-source: prepared Kernel, StdLoader and hook adapters
+  type-check using the AMD64 compiler, not executed as ARM64.
+
+The concrete Darwin Platform still has to install/delegate these hooks and
+bootstrap the bridge itself from a statically linked or pre-resolved image.
+No physical macOS execution or end-to-end original StdLoader boot is claimed.
+Foreign callbacks, procedure values, aggregate and variadic ABI, Darwin
+memory/console/startup services, full original Kernel execution, Mach-O
+linking and self-hosting remain outstanding.

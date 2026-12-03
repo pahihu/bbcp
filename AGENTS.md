@@ -61,7 +61,9 @@ temporary C structs) when changing metadata. For the currently selected
   The native trap test additionally requires an AArch64 Linux compiler,
   target libc/sysroot and matching target libffi headers/libraries.
   Run `Check/DarwinArm64/run-native-bridge` as well for the direct CP
-  reflective ABI and native stack-root enumeration.
+  reflective ABI and native stack-root enumeration. Run
+  `Check/DarwinArm64/run-foreign-resolver` for host library resolution;
+  the OCF suite also checks actual AArch64 foreign ABI witnesses.
 - For fresh non-root Debian 13 amd64 workspaces, run
   `sh Check/DarwinArm64/install-debian-deps` to restore the host tools
   and AArch64 Linux target sysroot. The script uses signed Debian APT
