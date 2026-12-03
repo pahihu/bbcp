@@ -8,7 +8,8 @@ MODULE DevCPVarm64;
 
 	CONST
 		var = 1; varPar = 2; con = 3; typ = 5; localProc = 6; exportedProc = 7;
-		nVar = 0; nConst = 7; nProc = 9; nMon = 11; nDy = 12; nCall = 13;
+		field = 4; arr = 2; rec = 4;
+		nVar = 0; nVarPar = 1; nField = 2; nDeref = 3; nIndex = 4; nConst = 7; nProc = 9; nMon = 11; nDy = 12; nCall = 13;
 		nInitType = 14; nEnter = 18; nAssign = 19; nIf = 20; nWhile = 22;
 		nRepeat = 23; nLoop = 24; nExit = 25; nReturn = 26; nTrap = 28;
 		times = 1; slash = 2; div = 3; mod = 4; and = 5; plus = 6; minus = 7; or = 8;
@@ -18,12 +19,12 @@ MODULE DevCPVarm64;
 
 	TYPE
 		Proc = POINTER TO RECORD
-			node: T.Node; next: Proc
+			node: T.Node; next: Proc; localBytes: INTEGER
 		END;
 		Arguments = ARRAY maxArgs OF RECORD id: INTEGER; loc: C.ArgLocation; floating: BOOLEAN END;
 
 	VAR code: C.Code; alloc: C.Allocator; procs: Proc;
-		failed: BOOLEAN; locals, returnLabel: INTEGER;
+		failed: BOOLEAN; locals, globals, returnLabel, level: INTEGER;
 
 	PROCEDURE Error (IN text: ARRAY OF CHAR);
 	BEGIN
@@ -68,21 +69,95 @@ MODULE DevCPVarm64;
 		END
 	END Constant;
 
-	PROCEDURE Local (n: T.Node): BOOLEAN;
-	BEGIN RETURN (n # NIL) & (n.class = nVar) & (n.obj # NIL) &
-			(n.obj.mode = var) & (n.obj.mnolev = 1) & Scalar(n.obj.typ)
-	END Local;
+	PROCEDURE Storage (t: T.Struct): BOOLEAN;
+	BEGIN RETURN Scalar(t) OR ((t # NIL) & (t.comp IN {arr,rec}))
+	END Storage;
 
-	PROCEDURE ReadLocal (n: T.Node): INTEGER;
-		VAR id, r: INTEGER; item: L.Item;
+	PROCEDURE Layout (t: T.Struct): INTEGER;
+		VAR f: T.Object; ignored: INTEGER;
 	BEGIN
-		IF ~Local(n) OR (n.typ.form # n.obj.typ.form) THEN Error("unsupported local designator"); RETURN -1 END;
-		id := Make(n.typ); r := C.WriteValue(alloc,id);
-		L.MemoryItem(L.fp, C.LocalOffset(alloc,n.obj.adr), Bytes(n.typ), Floating(n.typ), TRUE,item);
-		C.LoadItem(code,item,r,16); C.Unpin(alloc,id); RETURN id
-	END ReadLocal;
+		IF Scalar(t) THEN RETURN Bytes(t)
+		ELSIF t.comp = arr THEN
+			ignored := Layout(t.BaseTyp);
+			IF ~failed THEN DevCPVamd64.TypeSize(t) END
+		ELSIF t.comp = rec THEN
+			IF t.sysflag # 0 THEN Error("unsupported record layout"); RETURN 0 END;
+			IF (t.BaseTyp # NIL) & (t.BaseTyp.comp = rec) THEN ignored := Layout(t.BaseTyp) END;
+			f := t.link;
+			WHILE (f # NIL) & (f.mode = field) & ~failed DO
+				ignored := Layout(f.typ); f := f.link
+			END;
+			IF ~failed THEN DevCPVamd64.TypeSize(t) END
+		ELSE Error("unsupported storage type"); RETURN 0
+		END;
+		RETURN t.size
+	END Layout;
+
+	PROCEDURE AddressValue (): INTEGER;
+	BEGIN RETURN C.NewValue(alloc,8,FALSE,TRUE)
+	END AddressValue;
 
 	PROCEDURE ^ Expr (n: T.Node): INTEGER;
+
+	PROCEDURE FrameBase (target, r: INTEGER);
+		VAR i: INTEGER;
+	BEGIN
+		ASSERT((target > 0) & (target <= level));
+		C.LoadConstant(code,64,16,C.LocalOffset(alloc,0));
+		C.Emit(code,L.AddExtended(FALSE,FALSE,r,L.fp,16));
+		FOR i := target+1 TO level DO C.Memory(code,TRUE,FALSE,8,r,r,0,16) END
+	END FrameBase;
+
+	PROCEDURE Address (n: T.Node): INTEGER;
+		VAR id, r, base, index, i, offset: INTEGER;
+	BEGIN
+		IF failed THEN RETURN -1 END;
+		IF (n = NIL) OR ~Storage(n.typ) THEN Error("unsupported designator type"); RETURN -1 END;
+		CASE n.class OF
+		| nVar,nVarPar:
+			IF (n.obj = NIL) OR ~(n.obj.mode IN {var,varPar}) OR
+				(n.obj.mnolev < 0) OR (n.obj.mnolev > level) THEN Error("unsupported variable scope"); RETURN -1 END;
+			id := AddressValue(); r := C.WriteValue(alloc,id);
+			IF n.obj.mnolev = 0 THEN
+				base := 28; offset := n.obj.adr
+			ELSE FrameBase(n.obj.mnolev,r); base := r; offset := n.obj.adr
+			END;
+			C.LoadConstant(code,64,16,offset);
+			C.Emit(code,L.AddExtended(FALSE,FALSE,r,base,16));
+			IF n.obj.mode = varPar THEN C.Memory(code,TRUE,FALSE,8,r,r,0,16) END;
+			C.Unpin(alloc,id); RETURN id
+		| nField:
+			id := Address(n.left); IF failed THEN RETURN -1 END;
+			offset := Layout(n.left.typ); IF failed THEN RETURN -1 END;
+			r := C.ReadValue(alloc,id); C.LoadConstant(code,64,16,n.obj.adr);
+			C.Emit(code,L.AddExtended(FALSE,FALSE,r,r,16));
+			C.Unpin(alloc,id); RETURN id
+		| nDeref:
+			IF (n.subcl # 0) OR (n.typ.comp # rec) THEN Error("unsupported dereference"); RETURN -1 END;
+			id := Expr(n.left); IF failed THEN RETURN -1 END;
+			r := C.ReadValue(alloc,id); C.CheckNotNil(code,r,203); C.Unpin(alloc,id); RETURN id
+		| nIndex:
+			IF n.left.typ.comp # arr THEN Error("only fixed array indexing is supported"); RETURN -1 END;
+			id := Address(n.left); index := Expr(n.right); IF failed THEN RETURN -1 END;
+			r := C.ReadValue(alloc,id); i := C.ReadValue(alloc,index);
+			C.LoadConstant(code,Width(n.right.typ),16,n.left.typ.n);
+			C.BoundsCheck(code,Width(n.right.typ),i,16);
+			C.LoadConstant(code,64,16,Layout(n.typ));
+			C.Emit(code,L.MulAdd(64,FALSE,r,i,16,r));
+			C.Unpin(alloc,index); C.FreeValue(alloc,index); C.Unpin(alloc,id); RETURN id
+		ELSE Error("unsupported designator"); RETURN -1
+		END
+	END Address;
+
+	PROCEDURE ReadDesignator (n: T.Node): INTEGER;
+		VAR a, id, r, ra: INTEGER; item: L.Item;
+	BEGIN
+		a := Address(n); IF failed THEN RETURN -1 END;
+		ra := C.ReadValue(alloc,a); id := Make(n.typ); r := C.WriteValue(alloc,id);
+		L.MemoryItem(ra,0,Bytes(n.typ),Floating(n.typ),TRUE,item);
+		C.LoadItem(code,item,r,16); C.Unpin(alloc,id);
+		C.Unpin(alloc,a); C.FreeValue(alloc,a); RETURN id
+	END ReadDesignator;
 
 	PROCEDURE Call (n: T.Node; discard: BOOLEAN): INTEGER;
 		VAR p, formal: T.Object; arg: T.Node; a: C.ArgState; list: Arguments;
@@ -90,18 +165,26 @@ MODULE DevCPVarm64;
 	BEGIN
 		IF (n.left = NIL) OR (n.left.class # nProc) THEN Error("direct named calls only"); RETURN -1 END;
 		p := n.left.obj;
-		IF (p = NIL) OR (p.mnolev # 0) OR ~(p.mode IN {localProc,exportedProc}) OR (p.sysflag # 0) THEN
+		IF (p = NIL) OR ((p.mnolev < 0) OR (p.mnolev > level)) OR ~(p.mode IN {localProc,exportedProc}) OR (p.sysflag # 0) THEN
 			Error("unsupported call"); RETURN -1
 		END;
 		C.InitArgs(a,TRUE); i := 0; arg := n.right; formal := p.link;
 		WHILE (arg # NIL) & ~failed DO
-			IF (i >= maxArgs) OR (formal = NIL) OR (formal.mode # var) OR
-				~Scalar(formal.typ) OR ((formal.typ.form # arg.typ.form) & ~((formal.typ.form = T.Pointer) & (arg.typ.form = T.NilTyp))) THEN
+			IF (i >= maxArgs) OR (formal = NIL) OR ~(formal.mode IN {var,varPar}) OR
+				~Storage(formal.typ) OR ((formal.typ.form # arg.typ.form) & ~((formal.typ.form = T.Pointer) & (arg.typ.form = T.NilTyp))) THEN
 				Error("unsupported parameter"); RETURN -1
 			END;
-			id := Expr(arg); IF failed THEN RETURN -1 END;
-			list[i].id := id; list[i].floating := Floating(formal.typ);
-			C.PlaceScalar(a,list[i].floating,Bytes(formal.typ),list[i].loc);
+			IF formal.mode = varPar THEN
+				IF (formal.typ # arg.typ) OR (formal.typ.comp = rec) THEN Error("unsupported VAR parameter type"); RETURN -1 END;
+				id := Address(arg); list[i].floating := FALSE;
+				C.PlaceScalar(a,FALSE,8,list[i].loc)
+			ELSE
+				IF ~Scalar(formal.typ) THEN Error("unsupported value aggregate parameter"); RETURN -1 END;
+				id := Expr(arg); list[i].floating := Floating(formal.typ);
+				C.PlaceScalar(a,list[i].floating,Bytes(formal.typ),list[i].loc)
+			END;
+			IF failed THEN RETURN -1 END;
+			list[i].id := id;
 			INC(i); arg := arg.link; formal := formal.link
 		END;
 		IF formal # NIL THEN Error("missing parameter"); RETURN -1 END;
@@ -111,6 +194,7 @@ MODULE DevCPVarm64;
 			C.PassScalar(code,list[j].loc,list[j].floating,TRUE,r,16);
 			C.Unpin(alloc,id)
 		END;
+		IF p.mnolev > 0 THEN FrameBase(p.mnolev,8) END;
 		C.CallLabel(code,p.adr); C.AdjustSP(code,FALSE,bytes);
 		(* Homes of pointer arguments stay live throughout the call. *)
 		FOR j := 0 TO i-1 DO C.FreeValue(alloc,list[j].id) END;
@@ -200,7 +284,7 @@ MODULE DevCPVarm64;
 			id := Make(t); r := C.WriteValue(alloc,id);
 			L.Constant(Constant(n),Bytes(t),Floating(t),TRUE,item);
 			C.LoadItem(code,item,r,16); C.Unpin(alloc,id); RETURN id
-		| nVar: RETURN ReadLocal(n)
+		| nVar,nVarPar,nField,nDeref,nIndex: RETURN ReadDesignator(n)
 		| nDy: RETURN Dyadic(n)
 		| nCall: RETURN Call(n,FALSE)
 		| nMon:
@@ -265,25 +349,63 @@ MODULE DevCPVarm64;
 		Statements(other,exit)
 	END IfParts;
 
+	PROCEDURE Copy (source, dest, bytes: INTEGER);
+	(* Consume both address registers. No safepoints during the copy. *)
+		VAR forward, loop, done: INTEGER;
+	BEGIN
+		IF bytes = 0 THEN RETURN END;
+		forward := C.NewLabel(code); loop := C.NewLabel(code); done := C.NewLabel(code);
+		C.LoadConstant(code,64,16,bytes);
+		C.Compare(code,64,dest,source); C.JumpCond(code,L.eq,done); C.JumpCond(code,L.lo,forward);
+		C.Emit(code,L.AddExtended(FALSE,FALSE,source,source,16));
+		C.Emit(code,L.AddExtended(FALSE,FALSE,dest,dest,16));
+		C.Bind(code,loop);
+		C.Emit(code,L.AddSubImm(64,TRUE,FALSE,source,source,1,0));
+		C.Emit(code,L.AddSubImm(64,TRUE,FALSE,dest,dest,1,0));
+		C.Memory(code,TRUE,FALSE,1,17,source,0,16);
+		C.Memory(code,FALSE,FALSE,1,17,dest,0,16);
+		C.Emit(code,L.AddSubImm(64,TRUE,FALSE,16,16,1,0));
+		C.JumpZero(code,64,16,loop,TRUE); C.Jump(code,done);
+		C.Bind(code,forward); loop := C.NewLabel(code); C.Bind(code,loop);
+		C.Memory(code,TRUE,FALSE,1,17,source,0,16);
+		C.Memory(code,FALSE,FALSE,1,17,dest,0,16);
+		C.Emit(code,L.AddSubImm(64,FALSE,FALSE,source,source,1,0));
+		C.Emit(code,L.AddSubImm(64,FALSE,FALSE,dest,dest,1,0));
+		C.Emit(code,L.AddSubImm(64,TRUE,FALSE,16,16,1,0));
+		C.JumpZero(code,64,16,loop,TRUE); C.Bind(code,done)
+	END Copy;
+
 	PROCEDURE Statements (n: T.Node; exit: INTEGER);
-		VAR a,r,start,done,old,q: INTEGER; item: L.Item;
+		VAR a,r,start,done,old,q,d,rd: INTEGER; item: L.Item;
 	BEGIN
 		WHILE (n # NIL) & ~failed DO
 			CASE n.class OF
+			| nInitType: (* Static storage only; no descriptor-dependent operation is enabled. *)
 			| nAssign:
-				IF ~Local(n.left) OR ~(n.subcl IN {T.assign,T.incfn,T.decfn}) THEN Error("unsupported assignment"); RETURN END;
-				a := Expr(n.right); IF failed THEN RETURN END;
-				r := C.ReadValue(alloc,a);
-				L.MemoryItem(L.fp,C.LocalOffset(alloc,n.left.obj.adr),Bytes(n.left.typ),Floating(n.left.typ),TRUE,item);
-				IF n.subcl # T.assign THEN
-					IF Floating(n.left.typ) THEN Error("unsupported FP increment"); RETURN END;
-					old := Make(n.left.typ); q := C.WriteValue(alloc,old);
-					C.LoadItem(code,item,q,16);
-					C.CheckedAddSub(code,Width(n.left.typ),n.subcl = T.decfn,q,q,r);
-					C.StoreItem(code,item,q,16); C.Unpin(alloc,old); C.FreeValue(alloc,old)
-				ELSE C.StoreItem(code,item,r,16)
-				END;
-				C.Unpin(alloc,a); C.FreeValue(alloc,a)
+				IF ~(n.subcl IN {T.assign,T.incfn,T.decfn}) THEN Error("unsupported assignment"); RETURN END;
+				d := Address(n.left); IF failed THEN RETURN END;
+				IF ~Scalar(n.left.typ) THEN
+					IF (n.subcl # T.assign) OR (n.left.typ # n.right.typ) THEN Error("unsupported aggregate assignment"); RETURN END;
+					a := Address(n.right); IF failed THEN RETURN END;
+					r := C.ReadValue(alloc,a); rd := C.ReadValue(alloc,d);
+					Copy(r,rd,Layout(n.left.typ));
+					C.Unpin(alloc,a); C.FreeValue(alloc,a);
+					C.Unpin(alloc,d); C.FreeValue(alloc,d)
+				ELSE
+					a := Expr(n.right); IF failed THEN RETURN END;
+					r := C.ReadValue(alloc,a); rd := C.ReadValue(alloc,d);
+					L.MemoryItem(rd,0,Bytes(n.left.typ),Floating(n.left.typ),TRUE,item);
+					IF n.subcl # T.assign THEN
+						IF Floating(n.left.typ) THEN Error("unsupported FP increment"); RETURN END;
+						old := Make(n.left.typ); q := C.WriteValue(alloc,old);
+						C.LoadItem(code,item,q,16);
+						C.CheckedAddSub(code,Width(n.left.typ),n.subcl = T.decfn,q,q,r);
+						C.StoreItem(code,item,q,16); C.Unpin(alloc,old); C.FreeValue(alloc,old)
+					ELSE C.StoreItem(code,item,r,16)
+					END;
+					C.Unpin(alloc,d); C.FreeValue(alloc,d);
+					C.Unpin(alloc,a); C.FreeValue(alloc,a)
+				END
 			| nCall: a := Call(n,TRUE)
 			| nIf:
 				done := C.NewLabel(code); IfParts(n.left,n.right,exit,done); C.Bind(code,done)
@@ -315,14 +437,19 @@ MODULE DevCPVarm64;
 	END Statements;
 
 	PROCEDURE Scope (o: T.Object);
+		VAR size: INTEGER;
 	BEGIN
 		IF (o = NIL) OR failed THEN RETURN END;
 		Scope(o.left);
-		IF o.mode = var THEN
-			IF ~Scalar(o.typ) THEN Error("unsupported local type")
-			ELSE o.adr := locals; INC(locals,8)
+		IF o.mode IN {var,varPar} THEN
+			size := Layout(o.typ);
+			IF ~Storage(o.typ) OR (size < 0) OR (size > 30000-locals) THEN Error("unsupported or oversized local type")
+			ELSE o.adr := locals;
+				IF o.mode = varPar THEN INC(locals,8)
+				ELSE INC(locals,MAX(8,(size+7) DIV 8*8))
+				END
 			END
-		ELSIF ~(o.mode IN {typ,con}) THEN Error("unsupported local declaration")
+		ELSIF ~(o.mode IN {typ,con,localProc,exportedProc}) THEN Error("unsupported local declaration")
 		END;
 		Scope(o.right)
 	END Scope;
@@ -333,56 +460,93 @@ MODULE DevCPVarm64;
 		WHILE (n # NIL) & ~failed DO
 			IF n.class = nEnter THEN
 				p := n.obj;
-				IF (p = NIL) OR ~(p.mode IN {localProc,exportedProc}) OR (p.mnolev # 0) OR (p.sysflag # 0) OR
-					(~Scalar(p.typ) & (p.typ.form # T.NoTyp)) OR (n.left # NIL) THEN
+				IF (p = NIL) OR ~(p.mode IN {localProc,exportedProc}) OR (p.mnolev < 0) OR (p.sysflag # 0) OR
+					(~Scalar(p.typ) & (p.typ.form # T.NoTyp)) THEN
 					Error("unsupported procedure"); RETURN
 				END;
 				p.adr := C.NewLabel(code); NEW(info); info.node := n; info.next := procs; procs := info;
-				IF p.name^ = "Main" THEN main := p END
-			ELSE Error("unsupported declaration")
+				IF (p.mnolev = 0) & (p.name^ = "Main") THEN main := p END;
+				Register(n.left,main)
+			ELSIF n.class # nInitType THEN Error("unsupported declaration")
 			END;
 			n := n.link
 		END
 	END Register;
 
 	PROCEDURE GlobalScope (o: T.Object);
+		VAR size: INTEGER;
 	BEGIN
 		IF o = NIL THEN RETURN END;
 		GlobalScope(o.left);
-		IF ~(o.mode IN {con,typ,localProc,exportedProc}) THEN Error("unsupported global declaration") END;
+		IF o.mode = var THEN
+			size := Layout(o.typ);
+			IF ~Storage(o.typ) OR (size < 0) OR (size > 30000-globals) THEN Error("unsupported or oversized global type")
+			ELSE o.adr := globals; INC(globals,MAX(8,(size+7) DIV 8*8))
+			END
+		ELSIF ~(o.mode IN {con,typ,localProc,exportedProc}) THEN Error("unsupported global declaration") END;
 		GlobalScope(o.right)
 	END GlobalScope;
 
 	PROCEDURE Generate (program: T.Node);
-		VAR main,p,f: T.Object; info: Proc; a: C.ArgState; loc: C.ArgLocation; i,r: INTEGER;
+		VAR main,p,f: T.Object; info: Proc; a: C.ArgState; loc: C.ArgLocation; i,r,bytes: INTEGER; fp: BOOLEAN;
 	BEGIN
-		IF (T.nofGmod # 1) OR (T.libName # "") OR (program.right # NIL) OR (program.link # NIL) THEN
-			Error("imports and module initialization/termination not yet lowered"); RETURN
+		IF (T.nofGmod # 1) OR (T.libName # "") THEN
+			Error("imports not yet lowered"); RETURN
 		END;
-		GlobalScope(T.topScope.right); IF failed THEN RETURN END;
+		globals := 0; GlobalScope(T.topScope.right); IF failed THEN RETURN END;
 		code := C.New(65536,4096,4096,128); procs := NIL; main := NIL;
 		Register(program.left,main); IF failed THEN RETURN END;
 		IF (main = NIL) OR (main.mode # exportedProc) OR (main.link # NIL) OR (main.typ.form # T.Int32) THEN
 			Error("expected Main*(): INTEGER"); RETURN
 		END;
-		C.Jump(code,main.adr); info := procs;
+		info := procs;
 		WHILE (info # NIL) & ~failed DO
-			p := info.node.obj; locals := 0; Scope(p.scope.right); IF failed THEN RETURN END;
+			locals := 8; Scope(info.node.obj.scope.right); info.localBytes := locals;
+			IF locals > 30000 THEN Error("local storage exceeds standalone frame") END;
+			info := info.next
+		END;
+		IF failed THEN RETURN END;
+		level := 0;
+		(* Standalone module activation. x28 is preserved by the generated
+		   procedures; storage lives until CLOSE completes. *)
+		IF globals > 30000 THEN Error("global storage exceeds standalone frame"); RETURN END;
+		C.BeginAllocator(code,globals+16,maxValues,alloc);
+		C.Memory(code,FALSE,FALSE,8,28,L.fp,C.LocalOffset(alloc,globals),16);
+		C.LoadConstant(code,64,16,C.LocalOffset(alloc,0));
+		C.Emit(code,L.AddExtended(FALSE,FALSE,28,L.fp,16));
+		i := 0;
+		WHILE i < globals DO C.Memory(code,FALSE,FALSE,8,L.zr,28,i,16); INC(i,8) END;
+		returnLabel := C.NewLabel(code); Statements(program.right,-1); IF failed THEN RETURN END;
+		C.Bind(code,returnLabel); C.CallLabel(code,main.adr);
+		C.Memory(code,FALSE,FALSE,4,0,L.fp,C.LocalOffset(alloc,globals+8),16);
+		returnLabel := C.NewLabel(code); Statements(program.link,-1); IF failed THEN RETURN END;
+		C.Bind(code,returnLabel);
+		C.Memory(code,TRUE,FALSE,4,0,L.fp,C.LocalOffset(alloc,globals+8),16);
+		C.Memory(code,TRUE,FALSE,8,28,L.fp,C.LocalOffset(alloc,globals),16);
+		C.FinishAllocator(alloc); info := procs;
+		WHILE (info # NIL) & ~failed DO
+			p := info.node.obj; level := p.mnolev+1; locals := info.localBytes;
 			C.Bind(code,p.adr); C.BeginAllocator(code,locals,maxValues,alloc);
 			i := 0;
 			WHILE i < locals DO
 				C.Memory(code,FALSE,FALSE,8,L.zr,L.fp,C.LocalOffset(alloc,i),16); INC(i,8)
 			END;
+			IF p.mnolev > 0 THEN C.Memory(code,FALSE,FALSE,8,8,L.fp,C.LocalOffset(alloc,0),16) END;
 			C.InitArgs(a,TRUE); f := p.link;
 			WHILE f # NIL DO
-				IF (f.mode # var) OR ~Scalar(f.typ) THEN Error("unsupported parameter"); RETURN END;
-				C.PlaceScalar(a,Floating(f.typ),Bytes(f.typ),loc);
+				IF f.mode = varPar THEN
+					IF ~Storage(f.typ) OR (f.typ.comp = rec) THEN Error("unsupported VAR parameter"); RETURN END;
+					fp := FALSE; bytes := 8
+				ELSIF (f.mode = var) & Scalar(f.typ) THEN fp := Floating(f.typ); bytes := Bytes(f.typ)
+				ELSE Error("unsupported parameter"); RETURN
+				END;
+				C.PlaceScalar(a,fp,bytes,loc);
 				IF loc.kind = C.argStack THEN
-					IF Floating(f.typ) THEN r := 16 ELSE r := 9 END;
-					C.Memory(code,TRUE,Floating(f.typ),Bytes(f.typ),r,L.fp,16+loc.offset,16)
+					IF fp THEN r := 16 ELSE r := 9 END;
+					C.Memory(code,TRUE,fp,bytes,r,L.fp,16+loc.offset,16)
 				ELSE r := loc.reg
 				END;
-				C.Memory(code,FALSE,Floating(f.typ),Bytes(f.typ),r,L.fp,C.LocalOffset(alloc,f.adr),16);
+				C.Memory(code,FALSE,fp,bytes,r,L.fp,C.LocalOffset(alloc,f.adr),16);
 				f := f.link
 			END;
 			returnLabel := C.NewLabel(code); Statements(info.node.right,-1);

@@ -439,6 +439,48 @@ module initialization, nested routines, VAR/open-array parameters,
 aggregate types or allocation/record operations, and does not emit OCF
 or complete reflective metadata.
 
+### Direct compound and module lowering
+
+The next standalone stage supports zero-initialized global and local static
+storage, default-layout records (including inherited fields), fixed arrays,
+checked indexing, record pointer dereference, same-type aggregate assignment
+with overlap-safe copies, scalar and fixed-array VAR parameters, lexically
+nested named procedures and recursive static links. The module BEGIN body
+runs before Main, and CLOSE runs after Main without losing its result.
+
+This is deliberately an internal standalone ABI: x28 points to the module
+activation's storage, and nested calls pass the lexical parent storage base
+in x8. The outer entry saves/restores x28. The hidden static link is stored
+at offset zero of each procedure's local storage. All compound storage is
+zeroed before execution and stays on the ordinary stack. Address temporaries
+are conservatively rooted and survive calls through the existing spill
+allocator. Neither x28 storage nor the static-link convention constitutes
+registered Kernel.Module metadata or a foreign-call ABI. No new heap
+objects are allocated; descriptor-dependent operations remain unsupported.
+The layout uses the existing AMD64 frontend type-size procedure, rather
+than defining a new record layout.
+
+Remaining frontend work includes smaller scalar forms, dynamic/open arrays,
+record VAR parameters with tags, aggregate value parameters and results,
+NEW through the original Kernel, type guards/dispatch, imports, native
+calls and variadics. DevCPE and the native loader/linker are not connected
+yet; the raw image is not a loadable OCF. The activation's global offsets
+must ultimately refer to Kernel.Module.varBase and carry a pointer map
+before module registration and original GC integration.
+
+The original QEMU test now also executes DirectCompound and checks that
+unsupported allocation leaves existing output untouched. A separate
+instruction-emulation regression can run without LLVM/QEMU:
+
+```sh
+python3 -m pip install unicorn
+BBCP_AMD64_INTERP=/path/to/run-BlackBoxInterp sh Check/DarwinArm64/run-direct-emulated
+```
+
+It checks both smoke/compound return values, stack and x28 preservation,
+negative indexing (BRK 135), and nil record access (BRK 203). This is
+instruction emulation, not real Apple Silicon/macOS verification.
+
 Run the direct tests on the compiler host:
 
 ```sh
