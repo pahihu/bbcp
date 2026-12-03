@@ -260,7 +260,7 @@ put(0x310010-8, d)
 
 # A failing guard must execute the canonical type-check BRK, not a load
 # from an invalid address, a fall-through, or an assertion in the fixture.
-def expect_trap(name, number):
+def expect_trap(name, number, target=guards):
     observed = []
     def trap(uc, addr, size, data):
         word = get(addr, "<I")
@@ -270,7 +270,7 @@ def expect_trap(name, number):
     hook = uc.hook_add(UC_HOOK_CODE, trap)
     try:
         try:
-            guards.call(name)
+            target.call(name)
         except AssertionError:
             pass
         assert observed == [number], (name, observed)
@@ -290,6 +290,40 @@ assert types.call("Root") == 37
 assert calls == ["rec", "rec"]
 assert get(0x310010+16,"<I") == 31
 print("NativeTypes: tagged VAR forwarding, IS, NEW call ABI, NIL returns, array layout and exact root retention OK (ABI probes only)")
+
+methods = module("Native", "Methods", 0x72000000)
+overrides = module("Native", "Overrides", 0x74000000)
+methods.call()
+overrides.call()
+md = methods.symbols["Base"][3]
+od = overrides.symbols["Derived"][3]
+assert get(od+24) == md and get(od+32) == od
+assert methods.code <= get(md-8) < methods.code + methods.cs
+assert get(md-8) == get(od-8)  # inherited FINALIZE
+slots = [i for i in range(1, 5) if get(md-8*(i+1)) != get(od-8*(i+1))]
+assert len(slots) == 2
+assert overrides.call("Main") == 37
+put(0x350010-8, od)
+put(overrides.vars+overrides.symbols["p"][1], 0x350010)
+assert overrides.call("PointerMain") == 37
+# Invoke the inherited FINALIZE slot with the original Kernel argument ABI.
+uc.reg_write(UC_ARM64_REG_X0, 0x350010)
+execute(get(od-8))
+assert get(0x350010, "<i") == 37
+put(0x350010, 15, "<i")
+def check_receiver_root(uc, addr, size, data):
+    sp = uc.reg_read(UC_ARM64_REG_SP)
+    words = struct.unpack("<" + "Q"*((SP-sp)//8), uc.mem_read(sp, SP-sp))
+    assert 0x350010 in words, "method receiver was not spilled as a root"
+clear = overrides.code+overrides.symbols["Clear"][1]
+hook = uc.hook_add(UC_HOOK_CODE, check_receiver_root, begin=clear, end=clear)
+try:
+    assert overrides.call("Root") == 37
+finally:
+    uc.hook_del(hook)
+assert get(overrides.vars+overrides.symbols["p"][1]) == 0
+expect_trap("NilCall", 203, overrides)
+print("NativeMethods/Overrides: canonical method slots, imported inherited methods, dynamic VAR/pointer and superclass dispatch OK")
 
 # Negative checks of this independent reader, not of a running native StdLoader.
 from tempfile import TemporaryDirectory

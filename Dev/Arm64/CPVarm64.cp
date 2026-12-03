@@ -7,7 +7,7 @@ MODULE DevCPVarm64;
 		StdLog, StdTextConv, TextModels, TextViews, TextMappers;
 
 	CONST
-		var = 1; varPar = 2; con = 3; typ = 5; localProc = 6; exportedProc = 7; importedModule = 11;
+		var = 1; varPar = 2; con = 3; typ = 5; localProc = 6; exportedProc = 7; importedModule = 11; method = 13;
 		field = 4; arr = 2; openArr = 3; rec = 4;
 		nVar = 0; nVarPar = 1; nField = 2; nDeref = 3; nIndex = 4; nGuard = 5; nEguard = 6; nConst = 7; nProc = 9; nMon = 11; nDy = 12; nCall = 13;
 		nInitType = 14; nEnter = 18; nAssign = 19; nIf = 20; nWhile = 22;
@@ -322,16 +322,19 @@ MODULE DevCPVarm64;
 
 	PROCEDURE Call (n: T.Node; discard: BOOLEAN): INTEGER;
 		VAR p, formal: T.Object; arg: T.Node; a: C.ArgState; list: Arguments;
-			i,j,id,r,bytes, copies, size, dest, length, savedSP: INTEGER;
+			i,j,id,r,bytes, copies, size, dest, length, savedSP, callee, tag: INTEGER; rt: T.Struct;
 	BEGIN
 		IF (n.left = NIL) OR (n.left.class # nProc) THEN Error("direct named calls only"); RETURN -1 END;
 		p := n.left.obj;
-		IF (p = NIL) OR (((p.mnolev < 0) & ~objectMode) OR (p.mnolev > level)) OR ~(p.mode IN {localProc,exportedProc}) OR (p.sysflag # 0) THEN
+		IF (p = NIL) OR (((p.mnolev < 0) & ~objectMode) OR (p.mnolev > level)) OR ~((p.mode IN {localProc,exportedProc}) OR (objectMode & (p.mode = method))) OR (p.sysflag # 0) THEN
 			Error("unsupported call"); RETURN -1
 		END;
 		savedSP := C.NewValue(alloc,8,FALSE,FALSE); r := C.WriteValue(alloc,savedSP);
 		C.Emit(code,L.AddSubImm(64,FALSE,FALSE,r,L.sp,0,0)); C.Unpin(alloc,savedSP);
-		C.InitArgs(a,TRUE); i := 0; copies := 0; arg := n.right; formal := p.link;
+		C.InitArgs(a,TRUE); i := 0; copies := 0; arg := n.right; formal := p.link; callee := -1;
+		IF (p.mode = method) & ((formal = NIL) OR (arg = NIL) OR (n.left.subcl > 2)) THEN
+			Error("unsupported method receiver"); RETURN -1
+		END;
 		WHILE (arg # NIL) & ~failed DO
 			IF (i >= maxArgs) OR (formal = NIL) OR ~(formal.mode IN {var,varPar}) OR
 				~(Storage(formal.typ) OR OpenView(formal.typ)) OR ((formal.typ.form # arg.typ.form) & ~((formal.typ.form = T.Pointer) & (arg.typ.form = T.NilTyp))) THEN
@@ -382,6 +385,30 @@ MODULE DevCPVarm64;
 			END;
 			IF failed THEN RETURN -1 END;
 			list[i].id := id;
+			IF (p.mode = method) & (formal = p.link) THEN
+				rt := RecordType(formal.typ); IF failed THEN RETURN -1 END;
+				IF n.left.subcl = 1 THEN
+					rt := RecordType(arg.typ); IF failed THEN RETURN -1 END;
+					rt := rt.BaseTyp;
+					IF rt = NIL THEN Error("missing superclass"); RETURN -1 END
+				END;
+				IF n.left.subcl # 0 THEN
+					IF formal.typ.form = T.Pointer THEN
+						r := C.ReadValue(alloc,id); C.CheckNotNil(code,r,203); C.Unpin(alloc,id)
+					END;
+					tag := C.NewValue(alloc,8,FALSE,FALSE); r := C.WriteValue(alloc,tag);
+					LiteralAddress(E.TypeObj(rt),0,r); C.Unpin(alloc,tag)
+				ELSIF formal.typ.form = T.Pointer THEN
+					tag := PointerDescriptor(id,arg.typ); IF failed THEN RETURN -1 END
+				ELSE
+					(* Receiver pair contains the actual address and dynamic tag. *)
+					tag := RecordDescriptor(arg,list[i-1].id); IF failed THEN RETURN -1 END
+				END;
+				r := C.ReadValue(alloc,tag);
+				callee := C.NewValue(alloc,8,FALSE,FALSE); dest := C.WriteValue(alloc,callee);
+				C.MethodAddress(code,r,p.num,dest,16);
+				C.Unpin(alloc,tag); C.FreeValue(alloc,tag); C.Unpin(alloc,callee)
+			END;
 			INC(i); arg := arg.link; formal := formal.link
 		END;
 		IF formal # NIL THEN Error("missing parameter"); RETURN -1 END;
@@ -391,9 +418,14 @@ MODULE DevCPVarm64;
 			C.PassScalar(code,list[j].loc,list[j].floating,TRUE,r,16);
 			C.Unpin(alloc,id)
 		END;
-		IF p.mnolev > 0 THEN FrameBase(p.mnolev,8) END;
-		IF p.mnolev < 0 THEN LiteralAddress(p,0,16); C.Emit(code,L.BranchReg(TRUE,16))
-		ELSE C.CallLabel(code,p.adr)
+		IF callee >= 0 THEN
+			C.Memory(code,TRUE,FALSE,8,16,L.fp,C.ValueHome(alloc,callee),17);
+			C.Emit(code,L.BranchReg(TRUE,16)); C.FreeValue(alloc,callee)
+		ELSE
+			IF p.mnolev > 0 THEN FrameBase(p.mnolev,8) END;
+			IF p.mnolev < 0 THEN LiteralAddress(p,0,16); C.Emit(code,L.BranchReg(TRUE,16))
+			ELSE C.CallLabel(code,p.adr)
+			END
 		END;
 		C.Memory(code,TRUE,FALSE,8,16,L.fp,C.ValueHome(alloc,savedSP),17);
 		C.Emit(code,L.AddSubImm(64,FALSE,FALSE,L.sp,16,0,0));
@@ -755,7 +787,7 @@ MODULE DevCPVarm64;
 		WHILE (n # NIL) & ~failed DO
 			IF n.class = nEnter THEN
 				p := n.obj;
-				IF (p = NIL) OR ~(p.mode IN {localProc,exportedProc}) OR (p.mnolev < 0) OR (p.sysflag # 0) OR
+				IF (p = NIL) OR ~((p.mode IN {localProc,exportedProc}) OR (objectMode & (p.mode = method))) OR (p.mnolev < 0) OR (p.sysflag # 0) OR
 					(~Scalar(p.typ) & (p.typ.form # T.NoTyp)) THEN
 					Error("unsupported procedure"); RETURN
 				END;

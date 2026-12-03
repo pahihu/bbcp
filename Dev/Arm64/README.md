@@ -658,8 +658,15 @@ at object-8, masking the two GC tag bits, with the existing nil trap 203
 for a null dynamic pointer. A guarded VAR record retains its original
 dynamic descriptor when forwarded. Layout validation skips imported
 hidden-pointer marker pseudo-fields, while pointer-map emission still
-includes their offsets. Method calls, finalizers and COM remain
-unimplemented in the direct syntax-tree backend.
+includes their offsets. Type-bound procedures in direct OCF mode now use the original frontend
+method numbering and CPE method table. Calls lower the pointer receiver
+or tagged VAR receiver, resolve the slot at descriptor - 8*(slot+1),
+and preserve the receiver (and target address) across argument evaluation.
+Superclass and static calls use the corresponding static descriptor;
+nil receivers trap. The original writer emits inherited/overridden slots
+and FINALIZE at descriptor - 8. The inherited finalizer is tested by invoking
+that slot with the original Kernel ABI; execution by the actual collector
+has not yet been verified. COM and interface dispatch remain unsupported.
 
 NEW is now lowered in OCF mode for supported tagged records and fixed
 or one-dimensional dynamic arrays of supported scalar elements. The
@@ -737,5 +744,12 @@ compiler only, without executing them.
 
 Remaining: integrate the generated CPE changes into the actual compiler,
 native Darwin Platform/Kernel and StdLoader build, reflection/unwind,
-method dispatch and WITH lowering, collection/finalization and unload
+WITH lowering, collection/finalization and unload
 tests on Apple Silicon, executable linking, and native self-hosting.
+
+NativeMethods/NativeOverrides additionally verify virtual pointer and
+tagged VAR receivers, cross-module inherited and overridden method slots,
+explicit superclass calls, inherited FINALIZE slot invocation, NIL receiver
+traps, and a receiver root spilled across nested argument evaluation.
+These execute native AArch64 words in the independent OCF test reader,
+not the production StdLoader or garbage collector.

@@ -1,0 +1,20 @@
+MODULE NativeOverrides;
+IMPORT NativeMethods;
+TYPE Derived* = RECORD (NativeMethods.Base) y*: INTEGER END;
+ Q* = POINTER TO Derived;
+VAR obj: Derived; p*: Q;
+PROCEDURE (q: Q) Value* (n: INTEGER): INTEGER;
+BEGIN RETURN q.Value^(n)+q.y END Value;
+PROCEDURE (VAR b: Derived) Code* (): INTEGER;
+BEGIN RETURN b.Code^()+b.y END Code;
+PROCEDURE Main* (): INTEGER;
+BEGIN obj.x:=15; obj.y:=5; RETURN NativeMethods.Dynamic(obj) END Main;
+PROCEDURE PointerMain* (): INTEGER;
+BEGIN p.x:=15; p.y:=5; RETURN NativeMethods.Virtual(p,17) END PointerMain;
+PROCEDURE Clear*(): INTEGER;
+BEGIN p:=NIL; RETURN 17 END Clear;
+PROCEDURE Root*(): INTEGER;
+BEGIN RETURN p.Value(Clear()) END Root;
+PROCEDURE NilCall*(): INTEGER;
+BEGIN RETURN p.Constant() END NilCall;
+END NativeOverrides.

@@ -52,6 +52,20 @@ temporary C structs) when changing metadata. For the currently selected
 
 ## Testing and delivery
 
+- Install the host test dependencies before running the ARM64 suites. On
+  Debian/Ubuntu use `apt-get install clang lld llvm libffi-dev pkg-config
+  qemu-user` (with administrator privileges if needed); on macOS use the
+  Apple command-line tools and install libffi/pkg-config if not provided.
+  Clang must support both arm64-apple-macos and aarch64-linux-gnu; LLD
+  links the freestanding Linux test and llvm-objcopy extracts code bytes.
+  The native trap test additionally requires an AArch64 Linux compiler,
+  target libc/sysroot and matching target libffi headers/libraries.
+- In the non-root Debian workspace, the packages were downloaded using
+  a user-local APT state and extracted under `$HOME/bbcp-deps/root`.
+  Source `$HOME/bbcp-deps/env.sh` before tests to activate PATH,
+  LD_LIBRARY_PATH, CPATH, LIBRARY_PATH and PKG_CONFIG_PATH. Verified
+  Clang/LLVM/LLD 19.1.7, libffi 3.4.8 and QEMU 10.0.13; do not confuse
+  the host libffi headers with an AArch64 target sysroot.
 - Preserve the original ODC files and their variants. A source conversion
   script or text export must be clearly distinguished from an ODC that has
   been compiled.

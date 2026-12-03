@@ -4,7 +4,7 @@ tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-"$repo/Dev/Arm64/emit-ocf" "$work/out" "$tests/NativeOne.cp" "$tests/NativeTwo.cp" "$tests/NativeTypes.cp" "$tests/NativeGuards.cp"
+"$repo/Dev/Arm64/emit-ocf" "$work/out" "$tests/NativeOne.cp" "$tests/NativeTwo.cp" "$tests/NativeTypes.cp" "$tests/NativeGuards.cp" "$tests/NativeMethods.cp" "$tests/NativeOverrides.cp"
 python3 "$tests/check-ocf-emulated.py" "$work/out"
 # The raw standalone path must not acquire an alternate allocation runtime.
 cat > "$work/Rejected.cp" <<'CP'

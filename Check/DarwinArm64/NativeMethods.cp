@@ -1,0 +1,18 @@
+MODULE NativeMethods;
+TYPE Base* = EXTENSIBLE RECORD x*: INTEGER END;
+ P* = POINTER TO Base;
+PROCEDURE (p: P) Value* (n: INTEGER): INTEGER, NEW, EXTENSIBLE;
+BEGIN RETURN p.x+n END Value;
+PROCEDURE (VAR b: Base) Code* (): INTEGER, NEW, EXTENSIBLE;
+BEGIN RETURN b.x END Code;
+PROCEDURE (VAR b: Base) Inherited* (): INTEGER, NEW;
+BEGIN RETURN b.x+2 END Inherited;
+PROCEDURE (p: P) FINALIZE-;
+BEGIN p.x:=37 END FINALIZE;
+PROCEDURE (p: P) Constant* (): INTEGER, NEW;
+BEGIN RETURN 37 END Constant;
+PROCEDURE Virtual* (p: P; n: INTEGER): INTEGER;
+BEGIN RETURN p.Value(n) END Virtual;
+PROCEDURE Dynamic* (VAR b: Base): INTEGER;
+BEGIN RETURN b.Code()+b.Inherited() END Dynamic;
+END NativeMethods.
