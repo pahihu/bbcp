@@ -1,0 +1,70 @@
+MODULE NativePrimitives;
+IMPORT SYSTEM;
+TYPE R* = RECORD
+ b*: BYTE; s*: SHORTINT; c*: SHORTCHAR; w*: CHAR; flags*: SET;
+END;
+VAR r*: R;
+ b: POINTER TO ARRAY 2 OF BYTE;
+ s: POINTER TO ARRAY OF SHORTINT;
+ c: POINTER TO ARRAY 2 OF SHORTCHAR;
+ w: POINTER TO ARRAY OF CHAR;
+ flags: POINTER TO ARRAY 2 OF SET;
+ callbacks: POINTER TO ARRAY 2 OF PROCEDURE (): INTEGER;
+PROCEDURE Small(s: SHORTINT): SHORTINT;
+BEGIN RETURN s END Small;
+PROCEDURE Wide(s: SHORTINT): LONGINT;
+BEGIN RETURN s END Wide;
+PROCEDURE Char(c: CHAR): CHAR;
+BEGIN RETURN c END Char;
+PROCEDURE Stack(a,b,c,d,e,f,g,h: INTEGER; x: SHORTCHAR; y: SHORTINT): INTEGER;
+BEGIN RETURN ORD(x)+y END Stack;
+PROCEDURE Main*(): INTEGER;
+VAR i,j,k: INTEGER; s,t: SET; b: BYTE; a: ARRAY 5 OF BYTE; f: SHORTREAL; x: REAL;
+BEGIN
+ r.b:=-5; r.s:=-32760; r.c:=0FFX; r.w:=0F123X;
+ ASSERT(r.b=-5); ASSERT(Small(r.s)=-32760); ASSERT(Wide(r.s)=-32760);
+ ASSERT(ORD(r.c)=255); ASSERT(ORD(Char(r.w))=0F123H);
+ ASSERT(Stack(0,0,0,0,0,0,0,0,r.c,r.s)=-32505);
+ SYSTEM.PUT(SYSTEM.ADR(b),r.b); SYSTEM.GET(SYSTEM.ADR(b),r.b); ASSERT(r.b=-5);
+ i:=31; s:={i}; t:={1,3,31}; r.flags:=s+t;
+ ASSERT(i IN r.flags); ASSERT(~(2 IN r.flags)); ASSERT(s*t=s);
+ ASSERT(t-s={1,3}); ASSERT(s/t={1,3}); ASSERT((-s)*s={});
+ j:=28; t:={j..i}; ASSERT(t={28..31});
+ INCL(t,1); EXCL(t,j); ASSERT(t={1,29..31});
+ ASSERT(ORD(s)=MIN(INTEGER)); ASSERT(BITS(ORD(s))=s);
+ i:=-17; j:=i DIV 4; ASSERT(j=-5); ASSERT(i MOD 4=3); ASSERT(i*4=-68);
+ i:=5; j:=2; ASSERT(ASH(i,j)=20); j:=-2; ASSERT(ASH(i,j)=1);
+ i:=MIN(INTEGER); j:=-1; ASSERT(SYSTEM.LSH(i,j)=40000000H);
+ j:=1; ASSERT(SYSTEM.ROT(i,j)=1);
+ i:=3F800000H; f:=SYSTEM.VAL(SHORTREAL,i); ASSERT(f=1.0);
+ ASSERT(SYSTEM.VAL(INTEGER,f)=3F800000H);
+ x:=1.0; ASSERT(SYSTEM.VAL(LONGINT,x)=3FF0000000000000L);
+ a[0]:=1; a[1]:=2; a[2]:=3; a[3]:=4; a[4]:=5;
+ k:=4; SYSTEM.MOVE(SYSTEM.ADR(a[0]),SYSTEM.ADR(a[1]),k);
+ ASSERT(a[1]=1); ASSERT(a[4]=4);
+ SYSTEM.MOVE(SYSTEM.ADR(a[1]),SYSTEM.ADR(a[0]),k);
+ ASSERT(a[0]=1); ASSERT(a[3]=4);
+ SYSTEM.MOVE(0,0,0);
+ RETURN 37
+END Main;
+PROCEDURE NewSmall*(): INTEGER;
+BEGIN
+ NEW(b); NEW(s,2); NEW(c); NEW(w,2); NEW(flags); NEW(callbacks);
+ IF (b=NIL) OR (s=NIL) OR (c=NIL) OR (w=NIL) OR (flags=NIL) OR (callbacks=NIL) THEN RETURN 0 END;
+ b[1]:=-7; s[1]:=-300; c[1]:=0FFX; w[1]:=0F123X; flags[1]:={31}; callbacks[1]:=Main;
+ ASSERT(b[1]=-7); ASSERT(s[1]=-300); ASSERT(ORD(c[1])=255); ASSERT(ORD(w[1])=0F123H);
+ ASSERT(flags[1]={31}); RETURN callbacks[1]()
+END NewSmall;
+PROCEDURE Narrow*(): SHORTINT;
+VAR i: INTEGER;
+BEGIN i:=32768; RETURN SHORT(i) END Narrow;
+PROCEDURE BadSet*(): BOOLEAN;
+VAR i: INTEGER; s: SET;
+BEGIN i:=32; s:={}; RETURN i IN s END BadSet;
+PROCEDURE BadShift*(): INTEGER;
+VAR i,j: INTEGER;
+BEGIN i:=1; j:=32; RETURN ASH(i,j) END BadShift;
+PROCEDURE Overflow*(): INTEGER;
+VAR i: INTEGER;
+BEGIN i:=MAX(INTEGER); RETURN i*2 END Overflow;
+END NativePrimitives.

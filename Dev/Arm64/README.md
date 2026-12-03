@@ -774,8 +774,8 @@ foreign callbacks or change module unloading/lifetime policy.
 SYSTEM.ADR lowers addressable objects, supported non-nested procedures and
 tagged type descriptors; SYSTEM.GET/PUT lower currently supported scalar
 types using their exact byte widths. These are explicit unsafe SYSTEM
-operations, not an alternative heap API. VAL, MOVE, register access and
-additional primitive representations remain to be implemented.
+operations, not an alternative heap API. The subsequent scalar stage adds
+VAL/MOVE (see below); register access remains unsupported.
 
 NativeCallbacks/NativeIndirect test imported and local procedure codes,
 procedure parameters, arrays and returned values, target snapshot semantics,
@@ -783,3 +783,38 @@ NIL calls, WITH pointer/record alternatives, empty ELSE and trap 129.
 NativeSystem tests addresses of fields, globals, procedure and descriptor
 references, and scalar GET/PUT under original OCF relocation. The independent
 reader verifies that procedure code addresses are not emitted as GC roots.
+
+### Narrow scalars, SET, shifts and SYSTEM bit/memory operations
+
+The direct backend now uses the canonical LP64 widths: BYTE/Int8/SHORTCHAR
+one byte, Int16/CHAR two bytes, SET four bytes. Signed integer loads sign
+extend and character loads zero extend; incoming register/stack arguments
+and returns preserve the declared representation. Checked narrowing and
+small integer arithmetic emit range checks rather than silently truncating.
+The original frontend handles the language's type checking.
+
+SET supports constants (including bit 31), union/difference/intersection/
+symmetric difference, complement, IN, dynamic singleton/range, INCL/EXCL
+and the original ORD/BITS conversions. Index checks reject values outside
+0..31. ASH supports signed counts within the word range, including the
+frontend's power-of-two arithmetic optimizations; left shift overflow is
+checked by reversing the shift. LSH/ROT support 32/64-bit operands;
+narrow logical shifts still reject explicitly. SYSTEM.VAL expression nodes
+of equal-size supported scalars preserve the bit pattern (including integer/
+float reinterpretation); representation-changing designators follow the
+frontend's retyping. General unequal-size VAL expression nodes reject.
+SYSTEM.MOVE copies dynamic byte counts, including overlapping ranges, and
+zero counts access neither address. Negative dynamic lengths trap.
+
+NEW for scalar arrays now uses additional original Kernel.NewArr codes:
+1 SHORTCHAR, 2 Int16, 3 BYTE/Int8, 6 SET, 9 CHAR, 11 procedure address.
+The array headers and tag/heap layouts have not changed.
+NativePrimitives executes all of these paths and BRK 134/138 negative
+tests. Its allocation tests verify entry registers and data layout using
+fixed ABI fixture addresses, not a replacement heap.
+
+An attempted native OCF translation of the prepared original Kernel source
+still rejects unsupported global declarations; machine-specific x86 inline
+procedures (e.g. FINIT, ALLOC, ADDREF, CALLREL, Next) remain present. CASE,
+foreign calls, remaining SYSTEM operations and multidimensional/record
+arrays are outstanding before the original Kernel can execute natively.

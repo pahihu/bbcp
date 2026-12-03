@@ -233,7 +233,7 @@ def probe(uc, addr, size, data):
         calls.append(args)
         ptr = 0x320010 if args[2] else 0x330010
     uc.reg_write(UC_ARM64_REG_X0, 0 if return_nil else ptr)
-uc.hook_add(UC_HOOK_CODE, probe, begin=NEWREC, end=NEWARR)
+allocation_hook = uc.hook_add(UC_HOOK_CODE, probe, begin=NEWREC, end=NEWARR)
 types.call()
 assert types.call("Main") == 0
 assert calls == ["rec", (4, 3, 1), (4, 3, 0)], calls
@@ -289,6 +289,7 @@ calls.clear()
 assert types.call("Root") == 37
 assert calls == ["rec", "rec"]
 assert get(0x310010+16,"<I") == 31
+uc.hook_del(allocation_hook)
 print("NativeTypes: tagged VAR forwarding, IS, NEW call ABI, NIL returns, array layout and exact root retention OK (ABI probes only)")
 
 methods = module("Native", "Methods", 0x72000000)
@@ -350,6 +351,27 @@ system = module("Native", "System", 0x7a000000)
 system.call()
 assert system.call("Main") == 37
 print("NativeSystem: ADR of globals, fields, procedures and descriptors; scalar GET/PUT OK")
+
+primitives = module("Native", "Primitives", 0x7c000000)
+primitives.call()
+assert primitives.call("Main") == 37
+small_calls = []
+def small_probe(uc, addr, size, data):
+    args = tuple(uc.reg_read(r) for r in (UC_ARM64_REG_X0,UC_ARM64_REG_X1,UC_ARM64_REG_X2))
+    small_calls.append(args)
+    ptr = 0x370010+0x1000*(len(small_calls)-1)
+    uc.reg_write(UC_ARM64_REG_X0,ptr)
+hook = uc.hook_add(UC_HOOK_CODE,small_probe,begin=NEWARR,end=NEWARR)
+try:
+    assert primitives.call("NewSmall") == 37
+finally:
+    uc.hook_del(hook)
+assert small_calls == [(3,2,0),(2,2,1),(1,2,0),(9,2,1),(6,2,0),(11,2,0)]
+expect_trap("Narrow", 134, primitives)
+expect_trap("BadSet", 134, primitives)
+expect_trap("BadShift", 134, primitives)
+expect_trap("Overflow", 138, primitives)
+print("NativePrimitives: narrow scalars, signed/unsigned calls, sets, shifts and range/overflow traps OK")
 
 # Negative checks of this independent reader, not of a running native StdLoader.
 from tempfile import TemporaryDirectory

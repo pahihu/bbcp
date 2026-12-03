@@ -9,13 +9,13 @@ MODULE DevCPVarm64;
 	CONST
 		var = 1; varPar = 2; con = 3; typ = 5; localProc = 6; exportedProc = 7; importedModule = 11; method = 13;
 		field = 4; arr = 2; openArr = 3; rec = 4;
-		nVar = 0; nVarPar = 1; nField = 2; nDeref = 3; nIndex = 4; nGuard = 5; nEguard = 6; nConst = 7; nType = 8; nProc = 9; nMon = 11; nDy = 12; nCall = 13;
+		nVar = 0; nVarPar = 1; nField = 2; nDeref = 3; nIndex = 4; nGuard = 5; nEguard = 6; nConst = 7; nType = 8; nProc = 9; nRange = 10; nMon = 11; nDy = 12; nCall = 13;
 		nInitType = 14; nEnter = 18; nAssign = 19; nIf = 20; nWhile = 22;
 		nRepeat = 23; nLoop = 24; nExit = 25; nReturn = 26; nWith = 27; nTrap = 28; nComp = 30;
 		times = 1; slash = 2; div = 3; mod = 4; and = 5; plus = 6; minus = 7; or = 8;
 		eql = 9; neq = 10; lss = 11; leq = 12; gtr = 13; geq = 14; conv = 20;
-		is = 16; len = 19; odd = 23; adr = 24; not = 33;
-		getfn = 24; putfn = 25;
+		member = 15; is = 16; ash = 17; msk = 18; len = 19; odd = 23; adr = 24; bit = 26; lsh = 27; rot = 28; val = 29; not = 33;
+		getfn = 24; putfn = 25; movefn = 31;
 		processor* = 13;
 		maxArgs = 32; maxValues = 64; maxRoots = 4096;
 		union = 7; interface = 10;
@@ -27,7 +27,7 @@ MODULE DevCPVarm64;
 		CodeRef = POINTER TO RECORD
 			obj: T.Object; site, offset: INTEGER; next: CodeRef
 		END;
-		Arguments = ARRAY maxArgs OF RECORD id: INTEGER; loc: C.ArgLocation; floating: BOOLEAN END;
+		Arguments = ARRAY maxArgs OF RECORD id: INTEGER; loc: C.ArgLocation; floating,signed: BOOLEAN END;
 
 	VAR code: C.Code; alloc: C.Allocator; procs: Proc;
 		failed, objectMode: BOOLEAN; locals, globals, returnLabel, level, closeOffset: INTEGER; refs: CodeRef;
@@ -41,7 +41,7 @@ MODULE DevCPVarm64;
 	END Error;
 
 	PROCEDURE Scalar (t: T.Struct): BOOLEAN;
-	BEGIN RETURN (t # NIL) & (t.form IN {T.Int32, T.Int64, T.Real32, T.Real64, T.Bool, T.Pointer, T.NilTyp, T.ProcTyp}) &
+	BEGIN RETURN (t # NIL) & (t.form IN {T.Int32, T.Int64, T.Real32, T.Real64, T.Bool,T.Byte,T.Int8,T.Int16,T.Char8,T.Char16,T.Set, T.Pointer, T.NilTyp, T.ProcTyp}) &
 		~((t.form = T.Pointer) & (t.sysflag = interface)) &
 		((t.form # T.ProcTyp) OR (objectMode & (t.sysflag = 0)))
 	END Scalar;
@@ -52,8 +52,9 @@ MODULE DevCPVarm64;
 
 	PROCEDURE Bytes (t: T.Struct): INTEGER;
 	BEGIN
-		IF t.form = T.Bool THEN RETURN 1
-		ELSIF t.form IN {T.Int32, T.Real32} THEN RETURN 4
+		IF t.form IN {T.Bool,T.Byte,T.Int8,T.Char8} THEN RETURN 1
+		ELSIF t.form IN {T.Int16,T.Char16} THEN RETURN 2
+		ELSIF t.form IN {T.Int32, T.Real32,T.Set} THEN RETURN 4
 		ELSE RETURN 8
 		END
 	END Bytes;
@@ -61,6 +62,37 @@ MODULE DevCPVarm64;
 	PROCEDURE Width (t: T.Struct): INTEGER;
 	BEGIN RETURN MAX(32, Bytes(t)*8)
 	END Width;
+
+	PROCEDURE Signed(t: T.Struct): BOOLEAN;
+	BEGIN RETURN t.form IN {T.Byte,T.Int8,T.Int16,T.Int32,T.Int64}
+	END Signed;
+
+	PROCEDURE Integral(t: T.Struct): BOOLEAN;
+	BEGIN RETURN Signed(t) OR (t.form IN {T.Char8,T.Char16})
+	END Integral;
+
+	PROCEDURE Fit(t: T.Struct; width, r: INTEGER);
+	BEGIN
+		IF Integral(t) & (Bytes(t)*8 < width) THEN
+			C.CheckNarrow(code,width,Bytes(t)*8,r,16,Signed(t));
+			IF Signed(t) THEN C.Emit(code,L.SignExtend(32,Bytes(t)*8,r,r))
+			ELSE C.Emit(code,L.ZeroExtend(32,Bytes(t)*8,r,r))
+			END
+		END
+	END Fit;
+
+	PROCEDURE ConvertInteger(src,dst: T.Struct; r: INTEGER);
+	BEGIN
+		IF Integral(src) & Integral(dst) THEN
+			IF Width(src) < Width(dst) THEN
+				IF Signed(src) THEN C.Emit(code,L.SignExtend(64,32,r,r))
+				ELSE C.Move(code,32,r,r)
+				END
+			ELSIF (Bytes(dst) < Bytes(src)) OR (Signed(src) # Signed(dst)) THEN
+				Fit(dst,Width(src),r)
+			END
+		END
+	END ConvertInteger;
 
 	PROCEDURE Make (t: T.Struct): INTEGER;
 	BEGIN RETURN C.NewValue(alloc, Bytes(t), Floating(t), (t.form = T.Pointer) & ~t.untagged)
@@ -72,6 +104,7 @@ MODULE DevCPVarm64;
 		IF n.typ.form = T.NilTyp THEN RETURN 0 END;
 		IF n.obj = NIL THEN c := n.conval ELSE c := n.obj.conval END;
 		CASE n.typ.form OF
+		| T.Set: RETURN LONG(ORD(c.setval)) MOD 100000000L
 		| T.Int64: DevCPE.GetLongWords(c, hi, lo); RETURN LONG(hi)*100000000L + LONG(lo) MOD 100000000L
 		| T.Real64: DevCPE.GetRealWords(c, hi, lo); RETURN LONG(hi)*100000000L + LONG(lo) MOD 100000000L
 		| T.Real32: DevCPE.GetRealWord(c, lo); RETURN LONG(lo) MOD 100000000L
@@ -234,7 +267,7 @@ MODULE DevCPVarm64;
 	BEGIN
 		a := Address(n); IF failed THEN RETURN -1 END;
 		ra := C.ReadValue(alloc,a); id := Make(n.typ); r := C.WriteValue(alloc,id);
-		L.MemoryItem(ra,0,Bytes(n.typ),Floating(n.typ),TRUE,item);
+		L.MemoryItem(ra,0,Bytes(n.typ),Floating(n.typ),Signed(n.typ),item);
 		C.LoadItem(code,item,r,16); C.Unpin(alloc,id);
 		C.Unpin(alloc,a); C.FreeValue(alloc,a); RETURN id
 	END ReadDesignator;
@@ -349,9 +382,10 @@ MODULE DevCPVarm64;
 		WHILE (arg # NIL) & ~failed DO
 			IF (i >= maxArgs) OR (formal = NIL) OR ~(formal.mode IN {var,varPar}) OR
 				~(Storage(formal.typ) OR OpenView(formal.typ)) OR ((formal.typ.form # arg.typ.form) & ~((formal.typ.form IN {T.Pointer,T.ProcTyp}) & (arg.typ.form = T.NilTyp)) &
-					~((formal.typ.form = T.ProcTyp) & (arg.class = nProc))) THEN
+					~((formal.typ.form = T.ProcTyp) & (arg.class = nProc)) & ~(Integral(formal.typ) & Integral(arg.typ))) THEN
 				Error("unsupported parameter"); RETURN -1
 			END;
+			list[i].signed := FALSE;
 			IF OpenView(formal.typ) THEN
 				IF (i >= maxArgs-1) OR
 					((arg.typ.comp # arr) & ~OpenView(arg.typ)) OR
@@ -377,7 +411,11 @@ MODULE DevCPVarm64;
 				C.PlaceScalar(a,FALSE,8,list[i].loc)
 			ELSE
 				IF Scalar(formal.typ) THEN
-					id := Expr(arg); list[i].floating := Floating(formal.typ);
+					id := Expr(arg); IF failed THEN RETURN -1 END;
+					IF Integral(arg.typ) & Integral(formal.typ) THEN
+						r := C.ReadValue(alloc,id); ConvertInteger(arg.typ,formal.typ,r); C.Unpin(alloc,id)
+					END;
+					list[i].floating := Floating(formal.typ);
 					C.PlaceScalar(a,list[i].floating,Bytes(formal.typ),list[i].loc)
 				ELSE
 					IF formal.typ # arg.typ THEN Error("unsupported aggregate conversion"); RETURN -1 END;
@@ -396,7 +434,7 @@ MODULE DevCPVarm64;
 				END
 			END;
 			IF failed THEN RETURN -1 END;
-			list[i].id := id;
+			list[i].id := id; list[i].signed := Signed(formal.typ);
 			IF (p # NIL) & (p.mode = method) & (formal = p.link) THEN
 				rt := RecordType(formal.typ); IF failed THEN RETURN -1 END;
 				IF n.left.subcl = 1 THEN
@@ -427,7 +465,7 @@ MODULE DevCPVarm64;
 		C.FlushValues(alloc); bytes := C.StackArgBytes(a); C.AdjustSP(code,TRUE,bytes);
 		FOR j := 0 TO i-1 DO
 			id := list[j].id; r := C.ReadValue(alloc,id);
-			C.PassScalar(code,list[j].loc,list[j].floating,TRUE,r,16);
+			C.PassScalar(code,list[j].loc,list[j].floating,list[j].signed,r,16);
 			C.Unpin(alloc,id)
 		END;
 		IF callee >= 0 THEN
@@ -448,7 +486,12 @@ MODULE DevCPVarm64;
 		IF ~Scalar(n.typ) THEN Error("unsupported result"); RETURN -1 END;
 		id := Make(n.typ); r := C.WriteValue(alloc,id);
 		IF Floating(n.typ) THEN C.Emit(code,L.FloatMove(Width(n.typ),r,0))
-		ELSE C.Move(code,Width(n.typ),r,0)
+		ELSE C.Move(code,Width(n.typ),r,0);
+			IF Bytes(n.typ) < 4 THEN
+				IF Signed(n.typ) THEN C.Emit(code,L.SignExtend(32,Bytes(n.typ)*8,r,r))
+				ELSE C.Emit(code,L.ZeroExtend(32,Bytes(n.typ)*8,r,r))
+				END
+			END
 		END;
 		C.Unpin(alloc,id); RETURN id
 	END Call;
@@ -463,6 +506,38 @@ MODULE DevCPVarm64;
 		ELSE Error("unsupported comparison"); RETURN L.eq
 		END
 	END Condition;
+
+	PROCEDURE CheckSetIndex(index,width: INTEGER);
+	BEGIN C.LoadConstant(code,width,16,32); C.Compare(code,width,index,16); C.TrapUnless(code,L.lo,134)
+	END CheckSetIndex;
+
+	PROCEDURE SetBit(index, width, dest: INTEGER);
+	BEGIN
+		CheckSetIndex(index,width);
+		C.LoadConstant(code,32,16,1); C.Emit(code,L.ShiftReg(32,L.lsl,dest,16,index))
+	END SetBit;
+
+	PROCEDURE Shift(op,w,cw,rd,a,b: INTEGER);
+		VAR right,done,kind: INTEGER;
+	BEGIN
+		C.LoadConstant(code,cw,16,w-1); C.Compare(code,cw,b,16); C.TrapUnless(code,L.le,134);
+		C.LoadConstant(code,cw,16,1-w); C.Compare(code,cw,b,16); C.TrapUnless(code,L.ge,134);
+		C.LoadConstant(code,cw,16,0); C.Compare(code,cw,b,16);
+		right := C.NewLabel(code); done := C.NewLabel(code); C.JumpCond(code,L.lt,right);
+		IF op = rot THEN
+			C.Emit(code,L.AddSubReg(cw,TRUE,FALSE,16,L.zr,b,L.lsl,0));
+			C.Emit(code,L.ShiftReg(w,L.ror,rd,a,16))
+		ELSE
+			C.Emit(code,L.ShiftReg(w,L.lsl,rd,a,b));
+			IF op = ash THEN
+				C.Emit(code,L.ShiftReg(w,L.asr,17,rd,b)); C.Compare(code,w,17,a); C.TrapUnless(code,L.eq,138)
+			END
+		END;
+		C.Jump(code,done); C.Bind(code,right);
+		C.Emit(code,L.AddSubReg(cw,TRUE,FALSE,16,L.zr,b,L.lsl,0));
+		IF op = ash THEN kind := L.asr ELSIF op = lsh THEN kind := L.lsr ELSE kind := L.ror END;
+		C.Emit(code,L.ShiftReg(w,kind,rd,a,16)); C.Bind(code,done)
+	END Shift;
 
 	PROCEDURE Dyadic (n: T.Node): INTEGER;
 		VAR a,b,d,r1,r2,rd,extra,re,w,cond,done: INTEGER; fp: BOOLEAN;
@@ -480,7 +555,7 @@ MODULE DevCPVarm64;
 			C.FlushValues(alloc); C.Bind(code,done); RETURN a
 		END;
 		b := Expr(n.right); IF failed THEN RETURN -1 END;
-		IF (n.left.typ.form # n.right.typ.form) &
+		IF (n.left.typ.form # n.right.typ.form) & ~(n.subcl IN {member,ash,lsh,rot}) &
 			~((n.left.typ.form IN {T.Pointer,T.NilTyp,T.ProcTyp}) & (n.right.typ.form IN {T.Pointer,T.NilTyp,T.ProcTyp})) THEN
 			Error("mixed operand types"); RETURN -1
 		END;
@@ -490,7 +565,22 @@ MODULE DevCPVarm64;
 		fp := Floating(n.left.typ); w := Width(n.left.typ);
 		r1 := C.ReadValue(alloc,a); r2 := C.ReadValue(alloc,b);
 		d := Make(n.typ); rd := C.WriteValue(alloc,d);
-		IF n.subcl IN {eql,neq,lss,leq,gtr,geq} THEN
+		IF n.subcl = member THEN
+			SetBit(r1,w,rd); C.Emit(code,L.LogicalReg(32,L.and,FALSE,rd,rd,r2,L.lsl,0));
+			C.LoadConstant(code,32,16,0); C.Compare(code,32,rd,16); C.LoadConstant(code,32,16,1);
+			C.Emit(code,L.Select(32,rd,16,L.zr,L.ne))
+		ELSIF (n.typ.form = T.Set) & (n.subcl IN {plus,minus,times,slash}) THEN
+			CASE n.subcl OF
+			| plus: cond := L.orr
+			| minus,times: cond := L.and
+			| slash: cond := L.eor
+			END;
+			C.Emit(code,L.LogicalReg(32,cond,n.subcl = minus,rd,r1,r2,L.lsl,0))
+		ELSIF n.subcl IN {ash,lsh,rot} THEN
+			IF (Bytes(n.left.typ) < 4) & (n.subcl # ash) THEN Error("unsupported narrow logical shift")
+			ELSE Shift(n.subcl,w,Width(n.right.typ),rd,r1,r2)
+			END
+		ELSIF n.subcl IN {eql,neq,lss,leq,gtr,geq} THEN
 			cond := Condition(n.subcl,fp);
 			IF fp THEN C.Emit(code,L.FloatCompare(w,r1,r2)) ELSE C.Compare(code,w,r1,r2) END;
 			C.LoadConstant(code,32,16,1); C.Emit(code,L.Select(32,rd,16,L.zr,cond))
@@ -506,6 +596,7 @@ MODULE DevCPVarm64;
 			CASE n.subcl OF
 			| plus,minus: C.CheckedAddSub(code,w,n.subcl = minus,rd,r1,r2)
 			| times: C.CheckedMul(code,w,rd,r1,r2,16,17)
+			| msk: C.Emit(code,L.LogicalReg(w,L.and,TRUE,rd,r1,r2,L.lsl,0))
 			| div,mod:
 				extra := Make(n.typ); re := C.WriteValue(alloc,extra);
 				IF n.subcl = div THEN C.DivideFloor(code,w,rd,re,r1,r2,16)
@@ -515,6 +606,7 @@ MODULE DevCPVarm64;
 			ELSE Error("unsupported integer operator")
 			END
 		END;
+		IF ~Floating(n.typ) THEN Fit(n.typ,w,rd) END;
 		C.Unpin(alloc,a); C.Unpin(alloc,b); C.Unpin(alloc,d);
 		C.FreeValue(alloc,a); C.FreeValue(alloc,b); RETURN d
 	END Dyadic;
@@ -535,7 +627,7 @@ MODULE DevCPVarm64;
 		CASE n.class OF
 		| nConst:
 			id := Make(t); r := C.WriteValue(alloc,id);
-			L.Constant(Constant(n),Bytes(t),Floating(t),TRUE,item);
+			L.Constant(Constant(n),Bytes(t),Floating(t),Signed(t),item);
 			C.LoadItem(code,item,r,16); C.Unpin(alloc,id); RETURN id
 		| nVar,nVarPar,nField,nDeref,nIndex: RETURN ReadDesignator(n)
 		| nDy:
@@ -553,6 +645,17 @@ MODULE DevCPVarm64;
 			tmp := PointerDescriptor(id,n.left.typ); IF failed THEN RETURN -1 END;
 			CheckTag(tmp,n.typ,n.class = nEguard); RETURN id
 		| nCall: RETURN Call(n,FALSE)
+		| nRange:
+			a := Expr(n.left); IF failed THEN RETURN -1 END;
+			tmp := Expr(n.right); IF failed THEN RETURN -1 END;
+			ra := C.ReadValue(alloc,a); rt := C.ReadValue(alloc,tmp);
+			id := Make(t); r := C.WriteValue(alloc,id);
+			CheckSetIndex(ra,Width(n.left.typ)); CheckSetIndex(rt,Width(n.right.typ));
+			C.LoadConstant(code,32,16,-1); C.Emit(code,L.ShiftReg(32,L.lsl,r,16,ra));
+			C.LoadConstant(code,32,16,-2); C.Emit(code,L.ShiftReg(32,L.lsl,16,16,rt));
+			C.Emit(code,L.LogicalReg(32,L.and,TRUE,r,r,16,L.lsl,0));
+			C.Unpin(alloc,a); C.FreeValue(alloc,a); C.Unpin(alloc,tmp); C.FreeValue(alloc,tmp);
+			C.Unpin(alloc,id); RETURN id
 		| nMon:
 			IF n.subcl = adr THEN
 				IF n.left.class = nProc THEN RETURN Expr(n.left)
@@ -586,13 +689,27 @@ MODULE DevCPVarm64;
 			ra := C.ReadValue(alloc,a); id := Make(t); r := C.WriteValue(alloc,id);
 			CASE n.subcl OF
 			| minus:
-				IF Floating(t) THEN Error("floating negation not yet lowered")
+				IF t.form = T.Set THEN C.Emit(code,L.LogicalReg(32,L.orr,TRUE,r,L.zr,ra,L.lsl,0))
+				ELSIF Floating(t) THEN Error("floating negation not yet lowered")
 				ELSE C.LoadConstant(code,w,16,0); C.CheckedAddSub(code,w,TRUE,r,16,ra)
 				END
+			| bit: SetBit(ra,Width(n.left.typ),r)
 			| not,odd:
 				C.LoadConstant(code,32,16,1);
 				IF n.subcl = not THEN C.Emit(code,L.LogicalReg(32,L.eor,FALSE,r,ra,16,L.lsl,0))
 				ELSE C.Emit(code,L.LogicalReg(32,L.and,FALSE,r,ra,16,L.lsl,0))
+				END
+			| val:
+				IF Bytes(t) # Bytes(n.left.typ) THEN Error("unsupported SYSTEM.VAL size change")
+				ELSIF Floating(t) # Floating(n.left.typ) THEN C.Emit(code,L.FloatBits(Floating(t),w,r,ra))
+				ELSIF Floating(t) THEN C.Emit(code,L.FloatMove(w,r,ra))
+				ELSE
+					C.Move(code,w,r,ra);
+					IF Bytes(t) < 4 THEN
+						IF Signed(t) THEN C.Emit(code,L.SignExtend(32,Bytes(t)*8,r,r))
+						ELSE C.Emit(code,L.ZeroExtend(32,Bytes(t)*8,r,r))
+						END
+					END
 				END
 			| conv:
 				IF Floating(t) & ~Floating(n.left.typ) THEN
@@ -609,8 +726,10 @@ MODULE DevCPVarm64;
 					tmp := Make(n.left.typ); bound := Make(n.left.typ);
 					rt := C.WriteValue(alloc,tmp); rb := C.WriteValue(alloc,bound);
 					C.CheckedFloatToInt(code,Width(n.left.typ),w,r,ra,rt,rb,16,TRUE);
-					C.Unpin(alloc,tmp); C.Unpin(alloc,bound);
+					Fit(t,w,r); C.Unpin(alloc,tmp); C.Unpin(alloc,bound);
 					C.FreeValue(alloc,tmp); C.FreeValue(alloc,bound)
+				ELSIF Integral(n.left.typ) & Integral(t) THEN
+					C.Move(code,Width(n.left.typ),r,ra); ConvertInteger(n.left.typ,t,r)
 				ELSIF (w = 64) & (Width(n.left.typ) = 32) THEN C.Emit(code,L.SignExtend(64,32,r,ra))
 				ELSIF (w = 32) & (Width(n.left.typ) = 64) THEN
 					C.CheckNarrow(code,64,32,ra,16,TRUE); C.Move(code,32,r,ra)
@@ -618,6 +737,7 @@ MODULE DevCPVarm64;
 				END
 			ELSE Error("unsupported unary operator")
 			END;
+			IF ~Floating(t) & ~(n.subcl IN {conv,val}) THEN Fit(t,w,r) END;
 			C.Unpin(alloc,a); C.Unpin(alloc,id); C.FreeValue(alloc,a); RETURN id
 		ELSE Error("unsupported expression node"); RETURN -1
 		END
@@ -641,13 +761,12 @@ MODULE DevCPVarm64;
 		IF withtrap THEN C.Emit(code,L.Trap(129)) ELSE Statements(other,exit) END
 	END IfParts;
 
-	PROCEDURE Copy (source, dest, bytes: INTEGER);
+	PROCEDURE CopyBytes (source, dest: INTEGER);
 	(* Consume both address registers. No safepoints during the copy. *)
 		VAR forward, loop, done: INTEGER;
 	BEGIN
-		IF bytes = 0 THEN RETURN END;
 		forward := C.NewLabel(code); loop := C.NewLabel(code); done := C.NewLabel(code);
-		C.LoadConstant(code,64,16,bytes);
+		C.JumpZero(code,64,16,done,FALSE);
 		C.Compare(code,64,dest,source); C.JumpCond(code,L.eq,done); C.JumpCond(code,L.lo,forward);
 		C.Emit(code,L.AddExtended(FALSE,FALSE,source,source,16));
 		C.Emit(code,L.AddExtended(FALSE,FALSE,dest,dest,16));
@@ -665,7 +784,26 @@ MODULE DevCPVarm64;
 		C.Emit(code,L.AddSubImm(64,FALSE,FALSE,dest,dest,1,0));
 		C.Emit(code,L.AddSubImm(64,TRUE,FALSE,16,16,1,0));
 		C.JumpZero(code,64,16,loop,TRUE); C.Bind(code,done)
+	END CopyBytes;
+
+	PROCEDURE Copy (source,dest,bytes: INTEGER);
+	BEGIN C.LoadConstant(code,64,16,bytes); CopyBytes(source,dest)
 	END Copy;
+
+	PROCEDURE SystemMove(n: T.Node);
+		VAR a,d,cnt,ra,rd,r: INTEGER;
+	BEGIN
+		a := Expr(n.right); IF failed THEN RETURN END;
+		d := Expr(n.left); IF failed THEN RETURN END;
+		cnt := Expr(n.right.link); IF failed THEN RETURN END;
+		ra := C.ReadValue(alloc,a); rd := C.ReadValue(alloc,d); r := C.ReadValue(alloc,cnt);
+		C.LoadConstant(code,Width(n.right.link.typ),16,0);
+		C.Compare(code,Width(n.right.link.typ),r,16); C.TrapUnless(code,L.ge,134);
+		IF Width(n.right.link.typ) = 64 THEN C.Move(code,64,16,r) ELSE C.Move(code,32,16,r) END;
+		CopyBytes(ra,rd);
+		C.Unpin(alloc,cnt); C.FreeValue(alloc,cnt); C.Unpin(alloc,a); C.FreeValue(alloc,a);
+		C.Unpin(alloc,d); C.FreeValue(alloc,d)
+	END SystemMove;
 
 	PROCEDURE AllocateObject(n: T.Node);
 		VAR t,el: T.Struct; value,dst,r,rd,length,tag,dim,done: INTEGER;
@@ -685,6 +823,12 @@ MODULE DevCPVarm64;
 			IF ~Scalar(el) OR (el.form = T.NilTyp) OR (el.sysflag = interface) THEN Error("unsupported NEW array element"); RETURN END;
 			CASE el.form OF
 			| T.Pointer: IF el.untagged THEN tag := 12 ELSE tag := 0 END
+			| T.Char8: tag := 1
+			| T.Int16: tag := 2
+			| T.Byte,T.Int8: tag := 3
+			| T.Set: tag := 6
+			| T.Char16: tag := 9
+			| T.ProcTyp: tag := 11
 			| T.Int32: tag := 4
 			| T.Int64: tag := 10
 			| T.Bool: tag := 5
@@ -736,7 +880,7 @@ MODULE DevCPVarm64;
 			d := Address(n.left); IF failed THEN RETURN END;
 			ra := C.ReadValue(alloc,a); rd := C.ReadValue(alloc,d);
 			v := Make(t); r := C.WriteValue(alloc,v);
-			L.MemoryItem(ra,0,Bytes(t),Floating(t),TRUE,item); C.LoadItem(code,item,r,16);
+			L.MemoryItem(ra,0,Bytes(t),Floating(t),Signed(t),item); C.LoadItem(code,item,r,16);
 			C.Memory(code,FALSE,Floating(t),Bytes(t),r,rd,0,16)
 		ELSE
 			t := n.right.typ;
@@ -761,6 +905,19 @@ MODULE DevCPVarm64;
 			| nAssign:
 				IF n.subcl = T.newfn THEN AllocateObject(n)
 				ELSIF n.subcl IN {getfn,putfn} THEN SystemMemory(n)
+				ELSIF n.subcl = movefn THEN SystemMove(n)
+				ELSIF n.subcl IN {T.inclfn,T.exclfn} THEN
+					d := Address(n.left); IF failed THEN RETURN END;
+					a := Expr(n.right); IF failed THEN RETURN END;
+					r := C.ReadValue(alloc,a); rd := C.ReadValue(alloc,d);
+					old := Make(n.left.typ); q := C.WriteValue(alloc,old); SetBit(r,Width(n.right.typ),q);
+					C.Memory(code,TRUE,FALSE,4,17,rd,0,16);
+					IF n.subcl = T.inclfn THEN C.Emit(code,L.LogicalReg(32,L.orr,FALSE,17,17,q,L.lsl,0))
+					ELSE C.Emit(code,L.LogicalReg(32,L.and,TRUE,17,17,q,L.lsl,0))
+					END;
+					C.Memory(code,FALSE,FALSE,4,17,rd,0,16);
+					C.Unpin(alloc,old); C.FreeValue(alloc,old); C.Unpin(alloc,a); C.FreeValue(alloc,a);
+					C.Unpin(alloc,d); C.FreeValue(alloc,d)
 				ELSE
 				IF ~(n.subcl IN {T.assign,T.incfn,T.decfn}) THEN Error("unsupported assignment"); RETURN END;
 				d := Address(n.left); IF failed THEN RETURN END;
@@ -774,14 +931,14 @@ MODULE DevCPVarm64;
 				ELSE
 					a := Expr(n.right); IF failed THEN RETURN END;
 					r := C.ReadValue(alloc,a); rd := C.ReadValue(alloc,d);
-					L.MemoryItem(rd,0,Bytes(n.left.typ),Floating(n.left.typ),TRUE,item);
+					L.MemoryItem(rd,0,Bytes(n.left.typ),Floating(n.left.typ),Signed(n.left.typ),item);
 					IF n.subcl # T.assign THEN
 						IF Floating(n.left.typ) THEN Error("unsupported FP increment"); RETURN END;
 						old := Make(n.left.typ); q := C.WriteValue(alloc,old);
 						C.LoadItem(code,item,q,16);
 						C.CheckedAddSub(code,Width(n.left.typ),n.subcl = T.decfn,q,q,r);
-						C.StoreItem(code,item,q,16); C.Unpin(alloc,old); C.FreeValue(alloc,old)
-					ELSE C.StoreItem(code,item,r,16)
+						Fit(n.left.typ,Width(n.left.typ),q); C.StoreItem(code,item,q,16); C.Unpin(alloc,old); C.FreeValue(alloc,old)
+					ELSE ConvertInteger(n.right.typ,n.left.typ,r); C.StoreItem(code,item,r,16)
 					END;
 					C.Unpin(alloc,d); C.FreeValue(alloc,d);
 					C.Unpin(alloc,a); C.FreeValue(alloc,a)
@@ -804,8 +961,9 @@ MODULE DevCPVarm64;
 				IF n.left # NIL THEN
 					a := Expr(n.left); IF failed THEN RETURN END;
 					r := C.ReadValue(alloc,a);
+					ConvertInteger(n.left.typ,n.obj.typ,r);
 					IF Floating(n.left.typ) THEN C.Emit(code,L.FloatMove(Width(n.left.typ),0,r))
-					ELSE C.Move(code,Width(n.left.typ),0,r)
+					ELSE C.Move(code,Width(n.obj.typ),0,r)
 					END;
 					C.Unpin(alloc,a); C.FreeValue(alloc,a)
 				END;
