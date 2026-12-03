@@ -1,0 +1,13 @@
+#!/bin/sh
+# Real host dynamic library resolution (Darwin arm64 or Linux).
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+dl=
+if [ "$(uname -s)" = Linux ]; then dl=-ldl; fi
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -O2 -I"$repo/Darwin/arm64" \
+    "$repo/Darwin/arm64/foreign.c" "$tests/foreign-resolver.c" $dl -o "$work/resolver"
+"$work/resolver"
+

@@ -1,0 +1,76 @@
+/* Darwin native foreign import service. Libraries are pinned for process
+ * lifetime because the original Kernel permits procedure values to escape
+ * the importing module. The single-threaded CP loader owns this registry. */
+#include "kernel.h"
+#include <dlfcn.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct Library {
+    struct Library *next;
+    void *handle;
+    char name[256];
+} Library;
+static Library *libraries;
+
+/* CP CHAR is a 16-bit code unit. For now accept only bounded ASCII names;
+ * reject unsupported names rather than silently substituting characters. */
+static int name8(char out[256], long long address, int count)
+{
+    if (!address || count <= 0) return 0;
+    const uint16_t *name = (const uint16_t *)(uintptr_t)address;
+    for (int i = 0; i < count && i < 256; ++i) {
+        uint16_t c = name[i];
+        if (c > 127) return 0;
+        out[i] = (char)c;
+        if (!c) return i != 0;
+    }
+    return 0;
+}
+static Library *find(const char *name)
+{
+    for (Library *p = libraries; p; p = p->next)
+        if (strcmp(p->name, name) == 0) return p;
+    return NULL;
+}
+
+int bbcp_kernel_load_library(long long address, int count)
+{
+    char name[256];
+    if (!name8(name, address, count)) return 0;
+    if (find(name)) return 1;
+    const char *path = name;
+#ifdef __APPLE__
+    /* Darwin's libm entry points are exported by libSystem. */
+    if (!strcmp(name, "libSystem") || !strcmp(name, "libm"))
+        path = "/usr/lib/libSystem.B.dylib";
+    else if (!strcmp(name, "bbcp-kernel"))
+        path = "libbbcp-kernel.dylib";
+#elif defined(__linux__)
+    if (!strcmp(name, "libm")) path = "libm.so.6";
+    else if (!strcmp(name, "bbcp-kernel")) path = "libbbcp-kernel.so";
+#endif
+    Library *p = calloc(1, sizeof *p);
+    if (!p) return 0;
+    p->handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!p->handle) { free(p); return 0; }
+    memcpy(p->name, name, strlen(name) + 1);
+    p->next = libraries;
+    libraries = p;
+    return 1;
+}
+
+long long bbcp_kernel_library_symbol(long long library, int library_count,
+                                    long long symbol, int symbol_count)
+{
+    char lib[256], name[256];
+    if (!name8(lib, library, library_count) ||
+        !name8(name, symbol, symbol_count)) return 0;
+    Library *p = find(lib);
+    if (!p) return 0;
+    dlerror();
+    void *address = dlsym(p->handle, name);
+    if (dlerror() != NULL) return 0;
+    return (long long)(uintptr_t)address;
+}
