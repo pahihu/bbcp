@@ -460,8 +460,8 @@ objects are allocated; descriptor-dependent operations remain unsupported.
 The layout uses the existing AMD64 frontend type-size procedure, rather
 than defining a new record layout.
 
-Remaining frontend work includes smaller scalar forms, dynamic/open arrays,
-record VAR parameters with tags, aggregate value parameters and results,
+Remaining frontend work includes smaller scalar forms, multidimensional and heap open arrays,
+record VAR parameters with tags, aggregate results,
 NEW through the original Kernel, type guards/dispatch, imports, native
 calls and variadics. DevCPE and the native loader/linker are not connected
 yet; the raw image is not a loadable OCF. The activation's global offsets
@@ -553,3 +553,49 @@ hardware traps, full reflective metadata and rich document GUI remain
 work items.
 
 [Apple arm64 calling conventions](https://developer.apple.com/documentation/xcode/writing-arm64-code-for-apple-platforms)
+
+### Standalone aggregate and open-array lowering
+
+The direct CP backend now supports fixed-array and record value parameters
+of the same frontend type, and one-dimensional open arrays with supported
+fixed-size elements (value, VAR and IN). Fixed and open-array values are
+snapshotted when each actual argument is evaluated, before evaluating the
+next actual. Fixed aggregates are copied again into the callee's local
+storage; an open-array value uses its caller-owned snapshot in place. No
+pointer to the temporary storage escapes a call. The original stack pointer
+is restored after the call, including nested calls and stack arguments.
+
+This is an **internal CP calling convention**, not the Apple foreign
+aggregate ABI. Fixed aggregates pass an address; an open array passes a
+data address followed by a 32-bit element count. An open-array parameter
+home has the address at offset 0 and the count at offset 8. Each value
+snapshot is 16-byte stack aligned; the standalone implementation checks
+a 30,000-byte per-open-copy limit (BRK 135). Open views do not use
+Kernel's heap array header. Indexing and LEN use the runtime element count;
+multidimensional open arrays, heap-array designators, whole-open-array
+assignment and dynamically tagged record parameters remain unsupported.
+The current DevCPP.FormalParameters rejects Comp result types (error 54);
+aggregate result lowering requires an explicit frontend language extension,
+not merely a backend change.
+
+Optional diagnostic pointer maps:
+```sh
+sh Dev/Arm64/emit-direct input.cp output.bin roots.txt
+```
+The text contains the global area size, managed pointer count and that many
+byte offsets, then interface pointer count and that many offsets. The walker
+uses the canonical DevCPE.FindPtrs rules and the existing LP64 record/array
+layout, including inherited fields and hidden pointer markers. The offsets
+are relative to the standalone global area; they are **not** OCF module
+offsets and are not registered with Kernel. DevCPE must apply its module data
+bias, emit the original module/type descriptors and link them before the
+original GC handles any allocations. The diagnostic map is not a new heap
+ABI or a substitute for the original descriptor writer.
+
+DirectParams checks argument evaluation order, value independence, nested
+and forwarded open arrays, LEN, and stack arguments. DirectRoots verifies
+a global pointer, inherited record fields and nested fixed arrays of
+pointers. OpenBounds checks the upper bound trap. The existing raw image
+still rejects imports, dynamically tagged records and NEW. No changes to
+Kernel.NewRec, Kernel.NewArr, Kernel.Type, the collector, or heap blocks
+have been made in this stage.

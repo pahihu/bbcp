@@ -9,9 +9,12 @@ from unicorn.arm64_const import (UC_ARM64_REG_SP, UC_ARM64_REG_LR,
                                  UC_ARM64_REG_X28)
 
 root = pathlib.Path(sys.argv[1])
+roots = list(map(int, (root / "DirectRoots.roots").read_text().split()))
+assert roots == [88, 9, 0, 8, 24, 32, 40, 48, 56, 64, 72, 0], roots
+print("DirectRoots: global storage 88 bytes; 9 managed roots; no interface roots")
 for name, expected, trap in [
-    ("DirectSmoke", 37, None), ("DirectCompound", 37, None),
-    ("Bounds", None, 135), ("NilRecord", None, 203),
+    ("DirectSmoke", 37, None), ("DirectCompound", 37, None), ("DirectParams", 37, None), ("DirectRoots", 37, None),
+    ("Bounds", None, 135), ("OpenBounds", None, 135), ("NilRecord", None, 203),
 ]:
     code = (root / (name + ".bin")).read_bytes()
     uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)

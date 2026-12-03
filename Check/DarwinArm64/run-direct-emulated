@@ -5,9 +5,10 @@ tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-for fixture in DirectSmoke DirectCompound; do
+for fixture in DirectSmoke DirectCompound DirectParams; do
     sh "$repo/Dev/Arm64/emit-direct" "$tests/$fixture.cp" "$work/$fixture.bin"
 done
+sh "$repo/Dev/Arm64/emit-direct" "$tests/DirectRoots.cp" "$work/DirectRoots.bin" "$work/DirectRoots.roots"
 cat > "$work/Bounds.cp" <<'CP'
 MODULE Bounds;
 VAR a: ARRAY 3 OF INTEGER; i: INTEGER;
@@ -24,7 +25,16 @@ PROCEDURE Main* (): INTEGER;
 BEGIN RETURN p.x END Main;
 END NilRecord.
 CP
-for fixture in Bounds NilRecord; do
+cat > "$work/OpenBounds.cp" <<'CP'
+MODULE OpenBounds;
+VAR a: ARRAY 3 OF INTEGER;
+PROCEDURE Read(VAR v: ARRAY OF INTEGER; i: INTEGER): INTEGER;
+BEGIN RETURN v[i] END Read;
+PROCEDURE Main* (): INTEGER;
+BEGIN RETURN Read(a,3) END Main;
+END OpenBounds.
+CP
+for fixture in Bounds NilRecord OpenBounds; do
     sh "$repo/Dev/Arm64/emit-direct" "$work/$fixture.cp" "$work/$fixture.bin"
 done
 python3 "$tests/check-direct-emulated.py" "$work"

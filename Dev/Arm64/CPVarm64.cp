@@ -8,14 +8,15 @@ MODULE DevCPVarm64;
 
 	CONST
 		var = 1; varPar = 2; con = 3; typ = 5; localProc = 6; exportedProc = 7;
-		field = 4; arr = 2; rec = 4;
+		field = 4; arr = 2; openArr = 3; rec = 4;
 		nVar = 0; nVarPar = 1; nField = 2; nDeref = 3; nIndex = 4; nConst = 7; nProc = 9; nMon = 11; nDy = 12; nCall = 13;
 		nInitType = 14; nEnter = 18; nAssign = 19; nIf = 20; nWhile = 22;
 		nRepeat = 23; nLoop = 24; nExit = 25; nReturn = 26; nTrap = 28;
 		times = 1; slash = 2; div = 3; mod = 4; and = 5; plus = 6; minus = 7; or = 8;
 		eql = 9; neq = 10; lss = 11; leq = 12; gtr = 13; geq = 14; conv = 20;
-		odd = 23; not = 33;
-		maxArgs = 32; maxValues = 64;
+		len = 19; odd = 23; not = 33;
+		maxArgs = 32; maxValues = 64; maxRoots = 4096;
+		union = 7; interface = 10;
 
 	TYPE
 		Proc = POINTER TO RECORD
@@ -25,6 +26,8 @@ MODULE DevCPVarm64;
 
 	VAR code: C.Code; alloc: C.Allocator; procs: Proc;
 		failed: BOOLEAN; locals, globals, returnLabel, level: INTEGER;
+		rootCount, interfaceCount: INTEGER;
+		rootOffsets, interfaceOffsets: ARRAY maxRoots OF INTEGER;
 
 	PROCEDURE Error (IN text: ARRAY OF CHAR);
 	BEGIN
@@ -98,6 +101,27 @@ MODULE DevCPVarm64;
 	END AddressValue;
 
 	PROCEDURE ^ Expr (n: T.Node): INTEGER;
+	PROCEDURE ^ Address (n: T.Node): INTEGER;
+	PROCEDURE ^ FrameBase (target, r: INTEGER);
+
+	PROCEDURE OpenView (t: T.Struct): BOOLEAN;
+	BEGIN RETURN (t # NIL) & (t.comp = openArr) & (t.n = 0) & (t.sysflag = 0) & Storage(t.BaseTyp)
+	END OpenView;
+
+	PROCEDURE ArrayLength (n: T.Node): INTEGER;
+		VAR id,r: INTEGER;
+	BEGIN
+		IF (n.typ.comp # arr) & ~OpenView(n.typ) THEN Error("unsupported array length"); RETURN -1 END;
+		id := C.NewValue(alloc,4,FALSE,FALSE); r := C.WriteValue(alloc,id);
+		IF n.typ.comp = arr THEN C.LoadConstant(code,32,r,n.typ.n)
+		ELSIF (n.class IN {nVar,nVarPar}) & (n.obj # NIL) & (n.obj.mode IN {var,varPar}) & (n.obj.mnolev > 0) THEN
+			FrameBase(n.obj.mnolev,r);
+			C.Memory(code,TRUE,FALSE,4,r,r,n.obj.adr+8,16)
+		ELSE Error("unsupported open array view")
+		END;
+		C.Unpin(alloc,id); RETURN id
+	END ArrayLength;
+
 
 	PROCEDURE FrameBase (target, r: INTEGER);
 		VAR i: INTEGER;
@@ -109,10 +133,10 @@ MODULE DevCPVarm64;
 	END FrameBase;
 
 	PROCEDURE Address (n: T.Node): INTEGER;
-		VAR id, r, base, index, i, offset: INTEGER;
+		VAR id, r, base, index, i, offset, length, rl: INTEGER;
 	BEGIN
 		IF failed THEN RETURN -1 END;
-		IF (n = NIL) OR ~Storage(n.typ) THEN Error("unsupported designator type"); RETURN -1 END;
+		IF (n = NIL) OR ~(Storage(n.typ) OR OpenView(n.typ)) THEN Error("unsupported designator type"); RETURN -1 END;
 		CASE n.class OF
 		| nVar,nVarPar:
 			IF (n.obj = NIL) OR ~(n.obj.mode IN {var,varPar}) OR
@@ -124,7 +148,7 @@ MODULE DevCPVarm64;
 			END;
 			C.LoadConstant(code,64,16,offset);
 			C.Emit(code,L.AddExtended(FALSE,FALSE,r,base,16));
-			IF n.obj.mode = varPar THEN C.Memory(code,TRUE,FALSE,8,r,r,0,16) END;
+			IF (n.obj.mode = varPar) OR OpenView(n.typ) THEN C.Memory(code,TRUE,FALSE,8,r,r,0,16) END;
 			C.Unpin(alloc,id); RETURN id
 		| nField:
 			id := Address(n.left); IF failed THEN RETURN -1 END;
@@ -137,11 +161,13 @@ MODULE DevCPVarm64;
 			id := Expr(n.left); IF failed THEN RETURN -1 END;
 			r := C.ReadValue(alloc,id); C.CheckNotNil(code,r,203); C.Unpin(alloc,id); RETURN id
 		| nIndex:
-			IF n.left.typ.comp # arr THEN Error("only fixed array indexing is supported"); RETURN -1 END;
+			IF (n.left.typ.comp # arr) & ~OpenView(n.left.typ) THEN Error("unsupported array indexing"); RETURN -1 END;
 			id := Address(n.left); index := Expr(n.right); IF failed THEN RETURN -1 END;
+			length := ArrayLength(n.left); IF failed THEN RETURN -1 END;
 			r := C.ReadValue(alloc,id); i := C.ReadValue(alloc,index);
-			C.LoadConstant(code,Width(n.right.typ),16,n.left.typ.n);
-			C.BoundsCheck(code,Width(n.right.typ),i,16);
+			rl := C.ReadValue(alloc,length);
+			C.BoundsCheck(code,Width(n.right.typ),i,rl);
+			C.Unpin(alloc,length); C.FreeValue(alloc,length);
 			C.LoadConstant(code,64,16,Layout(n.typ));
 			C.Emit(code,L.MulAdd(64,FALSE,r,i,16,r));
 			C.Unpin(alloc,index); C.FreeValue(alloc,index); C.Unpin(alloc,id); RETURN id
@@ -159,29 +185,92 @@ MODULE DevCPVarm64;
 		C.Unpin(alloc,a); C.FreeValue(alloc,a); RETURN id
 	END ReadDesignator;
 
+	PROCEDURE SnapshotOpen (source, length, stride: INTEGER): INTEGER;
+	(* Standalone internal CP ABI: the caller owns a private stack copy.
+	   The view is not a heap-array header and never reaches Kernel.NewArr. *)
+		VAR dest,rs,rl,rd,count,rc,loop,done: INTEGER;
+	BEGIN
+		IF (stride <= 0) OR (stride > 30000) THEN Error("unsupported open array element size"); RETURN -1 END;
+		rs := C.ReadValue(alloc,source); rl := C.ReadValue(alloc,length);
+		(* The raw standalone ABI has a bounded temporary stack area. *)
+		C.LoadConstant(code,32,16,30000 DIV stride);
+		C.Compare(code,32,rl,16); C.TrapUnless(code,L.ls,135);
+		count := C.NewValue(alloc,8,FALSE,FALSE); rc := C.WriteValue(alloc,count);
+		C.LoadConstant(code,64,16,stride);
+		C.Emit(code,L.MulAdd(64,FALSE,rc,rl,16,L.zr));
+		C.Unpin(alloc,length);
+		C.Emit(code,L.AddSubImm(64,FALSE,FALSE,16,rc,15,0));
+		C.LoadConstant(code,64,17,-16);
+		C.Emit(code,L.LogicalReg(64,L.and,FALSE,16,16,17,L.lsl,0));
+		C.Emit(code,L.AddExtended(TRUE,FALSE,L.sp,L.sp,16));
+		dest := AddressValue(); rd := C.WriteValue(alloc,dest);
+		C.Emit(code,L.AddSubImm(64,FALSE,FALSE,rd,L.sp,0,0));
+		C.Move(code,64,16,rd);
+		loop := C.NewLabel(code); done := C.NewLabel(code);
+		C.JumpZero(code,64,rc,done,FALSE); C.Bind(code,loop);
+		C.Memory(code,TRUE,FALSE,1,17,rs,0,16);
+		C.Emit(code,L.LoadStore(FALSE,FALSE,1,17,16,0));
+		C.Emit(code,L.AddSubImm(64,FALSE,FALSE,rs,rs,1,0));
+		C.Emit(code,L.AddSubImm(64,FALSE,FALSE,16,16,1,0));
+		C.Emit(code,L.AddSubImm(64,TRUE,FALSE,rc,rc,1,0));
+		C.JumpZero(code,64,rc,loop,TRUE); C.Bind(code,done);
+		C.Unpin(alloc,count); C.FreeValue(alloc,count);
+		C.Unpin(alloc,source); C.FreeValue(alloc,source);
+		C.Unpin(alloc,dest); RETURN dest
+	END SnapshotOpen;
+
 	PROCEDURE Call (n: T.Node; discard: BOOLEAN): INTEGER;
 		VAR p, formal: T.Object; arg: T.Node; a: C.ArgState; list: Arguments;
-			i,j,id,r,bytes: INTEGER;
+			i,j,id,r,bytes, copies, size, dest, length, savedSP: INTEGER;
 	BEGIN
 		IF (n.left = NIL) OR (n.left.class # nProc) THEN Error("direct named calls only"); RETURN -1 END;
 		p := n.left.obj;
 		IF (p = NIL) OR ((p.mnolev < 0) OR (p.mnolev > level)) OR ~(p.mode IN {localProc,exportedProc}) OR (p.sysflag # 0) THEN
 			Error("unsupported call"); RETURN -1
 		END;
-		C.InitArgs(a,TRUE); i := 0; arg := n.right; formal := p.link;
+		savedSP := C.NewValue(alloc,8,FALSE,FALSE); r := C.WriteValue(alloc,savedSP);
+		C.Emit(code,L.AddSubImm(64,FALSE,FALSE,r,L.sp,0,0)); C.Unpin(alloc,savedSP);
+		C.InitArgs(a,TRUE); i := 0; copies := 0; arg := n.right; formal := p.link;
 		WHILE (arg # NIL) & ~failed DO
 			IF (i >= maxArgs) OR (formal = NIL) OR ~(formal.mode IN {var,varPar}) OR
-				~Storage(formal.typ) OR ((formal.typ.form # arg.typ.form) & ~((formal.typ.form = T.Pointer) & (arg.typ.form = T.NilTyp))) THEN
+				~(Storage(formal.typ) OR OpenView(formal.typ)) OR ((formal.typ.form # arg.typ.form) & ~((formal.typ.form = T.Pointer) & (arg.typ.form = T.NilTyp))) THEN
 				Error("unsupported parameter"); RETURN -1
 			END;
-			IF formal.mode = varPar THEN
+			IF OpenView(formal.typ) THEN
+				IF (i >= maxArgs-1) OR
+					((arg.typ.comp # arr) & ~OpenView(arg.typ)) OR
+					(formal.typ.BaseTyp # arg.typ.BaseTyp) THEN Error("unsupported open array parameter"); RETURN -1 END;
+				id := Address(arg); IF failed THEN RETURN -1 END;
+				length := ArrayLength(arg); IF failed THEN RETURN -1 END;
+				IF formal.mode = var THEN
+					size := Layout(formal.typ.BaseTyp); IF failed THEN RETURN -1 END;
+					id := SnapshotOpen(id,length,size); IF failed THEN RETURN -1 END
+				END;
+				list[i].id := id; list[i].floating := FALSE; C.PlaceScalar(a,FALSE,8,list[i].loc);
+				INC(i); id := length; list[i].floating := FALSE; C.PlaceScalar(a,FALSE,4,list[i].loc)
+			ELSIF formal.mode = varPar THEN
 				IF (formal.typ # arg.typ) OR (formal.typ.comp = rec) THEN Error("unsupported VAR parameter type"); RETURN -1 END;
 				id := Address(arg); list[i].floating := FALSE;
 				C.PlaceScalar(a,FALSE,8,list[i].loc)
 			ELSE
-				IF ~Scalar(formal.typ) THEN Error("unsupported value aggregate parameter"); RETURN -1 END;
-				id := Expr(arg); list[i].floating := Floating(formal.typ);
-				C.PlaceScalar(a,list[i].floating,Bytes(formal.typ),list[i].loc)
+				IF Scalar(formal.typ) THEN
+					id := Expr(arg); list[i].floating := Floating(formal.typ);
+					C.PlaceScalar(a,list[i].floating,Bytes(formal.typ),list[i].loc)
+				ELSE
+					IF formal.typ # arg.typ THEN Error("unsupported aggregate conversion"); RETURN -1 END;
+					size := Layout(formal.typ); IF failed THEN RETURN -1 END;
+					IF (size < 0) OR (size > 30000) THEN Error("oversized aggregate argument"); RETURN -1 END;
+					id := Address(arg); IF failed THEN RETURN -1 END;
+					bytes := (MAX(1,size)+15) DIV 16*16;
+					IF copies > 30000-bytes THEN Error("oversized aggregate argument area"); RETURN -1 END;
+					C.AdjustSP(code,TRUE,bytes); INC(copies,bytes);
+					dest := AddressValue(); r := C.WriteValue(alloc,dest);
+					C.Emit(code,L.AddSubImm(64,FALSE,FALSE,r,L.sp,0,0));
+					j := C.ReadValue(alloc,id); C.CopyAggregate(code,j,r,size,17);
+					C.Unpin(alloc,id); C.FreeValue(alloc,id);
+					C.Unpin(alloc,dest); id := dest; list[i].floating := FALSE;
+					C.PlaceScalar(a,FALSE,8,list[i].loc)
+				END
 			END;
 			IF failed THEN RETURN -1 END;
 			list[i].id := id;
@@ -195,7 +284,10 @@ MODULE DevCPVarm64;
 			C.Unpin(alloc,id)
 		END;
 		IF p.mnolev > 0 THEN FrameBase(p.mnolev,8) END;
-		C.CallLabel(code,p.adr); C.AdjustSP(code,FALSE,bytes);
+		C.CallLabel(code,p.adr);
+		C.Memory(code,TRUE,FALSE,8,16,L.fp,C.ValueHome(alloc,savedSP),17);
+		C.Emit(code,L.AddSubImm(64,FALSE,FALSE,L.sp,16,0,0));
+		C.FreeValue(alloc,savedSP);
 		(* Homes of pointer arguments stay live throughout the call. *)
 		FOR j := 0 TO i-1 DO C.FreeValue(alloc,list[j].id) END;
 		IF discard THEN RETURN -1 END;
@@ -285,7 +377,14 @@ MODULE DevCPVarm64;
 			L.Constant(Constant(n),Bytes(t),Floating(t),TRUE,item);
 			C.LoadItem(code,item,r,16); C.Unpin(alloc,id); RETURN id
 		| nVar,nVarPar,nField,nDeref,nIndex: RETURN ReadDesignator(n)
-		| nDy: RETURN Dyadic(n)
+		| nDy:
+			IF n.subcl = len THEN
+				IF (n.right.class # nConst) OR (n.right.conval.intval # 0) THEN
+					Error("unsupported array dimension"); RETURN -1
+				END;
+				RETURN ArrayLength(n.left)
+			END;
+			RETURN Dyadic(n)
 		| nCall: RETURN Call(n,FALSE)
 		| nMon:
 			a := Expr(n.left); IF failed THEN RETURN -1 END;
@@ -385,7 +484,7 @@ MODULE DevCPVarm64;
 				IF ~(n.subcl IN {T.assign,T.incfn,T.decfn}) THEN Error("unsupported assignment"); RETURN END;
 				d := Address(n.left); IF failed THEN RETURN END;
 				IF ~Scalar(n.left.typ) THEN
-					IF (n.subcl # T.assign) OR (n.left.typ # n.right.typ) THEN Error("unsupported aggregate assignment"); RETURN END;
+					IF ~Storage(n.left.typ) OR (n.subcl # T.assign) OR (n.left.typ # n.right.typ) THEN Error("unsupported aggregate assignment"); RETURN END;
 					a := Address(n.right); IF failed THEN RETURN END;
 					r := C.ReadValue(alloc,a); rd := C.ReadValue(alloc,d);
 					Copy(r,rd,Layout(n.left.typ));
@@ -442,10 +541,11 @@ MODULE DevCPVarm64;
 		IF (o = NIL) OR failed THEN RETURN END;
 		Scope(o.left);
 		IF o.mode IN {var,varPar} THEN
-			size := Layout(o.typ);
-			IF ~Storage(o.typ) OR (size < 0) OR (size > 30000-locals) THEN Error("unsupported or oversized local type")
+			IF OpenView(o.typ) THEN size := 16 ELSE size := Layout(o.typ) END;
+			IF ~(Storage(o.typ) OR OpenView(o.typ)) OR (size < 0) OR (size > 30000-locals) THEN Error("unsupported or oversized local type")
 			ELSE o.adr := locals;
-				IF o.mode = varPar THEN INC(locals,8)
+				IF OpenView(o.typ) THEN INC(locals,16)
+				ELSIF o.mode = varPar THEN INC(locals,8)
 				ELSE INC(locals,MAX(8,(size+7) DIV 8*8))
 				END
 			END
@@ -487,6 +587,58 @@ MODULE DevCPVarm64;
 		GlobalScope(o.right)
 	END GlobalScope;
 
+	PROCEDURE AddRoot (offset: INTEGER; ip: BOOLEAN);
+	BEGIN
+		IF (offset < 0) OR (offset > globals-8) THEN Error("invalid global pointer offset"); RETURN END;
+		IF ip THEN
+			IF interfaceCount >= maxRoots THEN Error("too many interface roots"); RETURN END;
+			interfaceOffsets[interfaceCount] := offset; INC(interfaceCount)
+		ELSE
+			IF rootCount >= maxRoots THEN Error("too many global roots"); RETURN END;
+			rootOffsets[rootCount] := offset; INC(rootCount)
+		END
+	END AddRoot;
+
+	PROCEDURE FindRoots (t: T.Struct; offset: INTEGER; ip: BOOLEAN);
+	(* Same traversal as DevCPE.FindPtrs, including imported private
+	   pointer markers. Offsets here are relative to the raw global
+	   area, not to Kernel.Module; the OCF writer must add its dsize bias. *)
+		VAR f: T.Object; i, before: INTEGER;
+	BEGIN
+		IF (t = NIL) OR failed THEN RETURN END;
+		IF t.form = T.Pointer THEN
+			IF ip & (t.sysflag = interface) OR ~ip & ~t.untagged THEN AddRoot(offset,ip) END
+		ELSIF (t.comp = rec) & (t.sysflag # union) THEN
+			FindRoots(t.BaseTyp,offset,ip); f := t.link;
+			WHILE (f # NIL) & (f.mode = field) & ~failed DO
+				IF ip & (f.name^ = DevCPM.HdUtPtrName) & (f.sysflag = interface)
+					OR ~ip & (f.name^ = DevCPM.HdPtrName) THEN AddRoot(offset+f.adr,ip)
+				ELSE FindRoots(f.typ,offset+f.adr,ip)
+				END;
+				f := f.link
+			END
+		ELSIF t.comp = arr THEN
+			IF t.n > 0 THEN
+				before := rootCount + interfaceCount;
+				FindRoots(t.BaseTyp,offset,ip);
+				IF before # rootCount + interfaceCount THEN
+					i := 1;
+					WHILE (i < t.n) & ~failed DO
+						FindRoots(t.BaseTyp,offset+i*t.BaseTyp.size,ip); INC(i)
+					END
+				END
+			END
+		END
+	END FindRoots;
+
+	PROCEDURE GlobalRoots (o: T.Object);
+	BEGIN
+		IF (o = NIL) OR failed THEN RETURN END;
+		GlobalRoots(o.left);
+		IF o.mode = var THEN FindRoots(o.typ,o.adr,FALSE); FindRoots(o.typ,o.adr,TRUE) END;
+		GlobalRoots(o.right)
+	END GlobalRoots;
+
 	PROCEDURE Generate (program: T.Node);
 		VAR main,p,f: T.Object; info: Proc; a: C.ArgState; loc: C.ArgLocation; i,r,bytes: INTEGER; fp: BOOLEAN;
 	BEGIN
@@ -494,6 +646,8 @@ MODULE DevCPVarm64;
 			Error("imports not yet lowered"); RETURN
 		END;
 		globals := 0; GlobalScope(T.topScope.right); IF failed THEN RETURN END;
+		rootCount := 0; interfaceCount := 0;
+		GlobalRoots(T.topScope.right); IF failed THEN RETURN END;
 		code := C.New(65536,4096,4096,128); procs := NIL; main := NIL;
 		Register(program.left,main); IF failed THEN RETURN END;
 		IF (main = NIL) OR (main.mode # exportedProc) OR (main.link # NIL) OR (main.typ.form # T.Int32) THEN
@@ -535,9 +689,10 @@ MODULE DevCPVarm64;
 			C.InitArgs(a,TRUE); f := p.link;
 			WHILE f # NIL DO
 				IF f.mode = varPar THEN
-					IF ~Storage(f.typ) OR (f.typ.comp = rec) THEN Error("unsupported VAR parameter"); RETURN END;
+					IF ~(Storage(f.typ) OR OpenView(f.typ)) OR (f.typ.comp = rec) THEN Error("unsupported VAR parameter"); RETURN END;
 					fp := FALSE; bytes := 8
 				ELSIF (f.mode = var) & Scalar(f.typ) THEN fp := Floating(f.typ); bytes := Bytes(f.typ)
+				ELSIF (f.mode = var) & (Storage(f.typ) OR OpenView(f.typ)) THEN fp := FALSE; bytes := 8
 				ELSE Error("unsupported parameter"); RETURN
 				END;
 				C.PlaceScalar(a,fp,bytes,loc);
@@ -547,6 +702,24 @@ MODULE DevCPVarm64;
 				ELSE r := loc.reg
 				END;
 				C.Memory(code,FALSE,fp,bytes,r,L.fp,C.LocalOffset(alloc,f.adr),16);
+				IF OpenView(f.typ) THEN
+					C.PlaceScalar(a,FALSE,4,loc);
+					IF loc.kind = C.argStack THEN
+						r := 9; C.Memory(code,TRUE,FALSE,4,r,L.fp,16+loc.offset,16)
+					ELSE r := loc.reg END;
+					C.Memory(code,FALSE,FALSE,4,r,L.fp,C.LocalOffset(alloc,f.adr+8),16)
+				END;
+				f := f.link
+			END;
+			(* All incoming registers have been homed before copying values. *)
+			f := p.link;
+			WHILE f # NIL DO
+				IF (f.mode = var) & Storage(f.typ) & ~Scalar(f.typ) THEN
+					C.Memory(code,TRUE,FALSE,8,9,L.fp,C.LocalOffset(alloc,f.adr),16);
+					C.LoadConstant(code,64,16,C.LocalOffset(alloc,f.adr));
+					C.Emit(code,L.AddExtended(FALSE,FALSE,10,L.fp,16));
+					C.CopyAggregate(code,9,10,Layout(f.typ),17)
+				END;
 				f := f.link
 			END;
 			returnLabel := C.NewLabel(code); Statements(info.node.right,-1);
@@ -584,6 +757,17 @@ MODULE DevCPVarm64;
 		IF ~(store IS TextViews.View) THEN Error("source is not text"); RETURN END;
 		Translate(store(TextViews.View).ThisModel());
 		IF ~failed THEN
+			target := TextModels.dir.New(); out.ConnectTo(target);
+			out.WriteInt(globals); out.WriteLn;
+			out.WriteInt(rootCount); out.WriteLn;
+			FOR i := 0 TO rootCount-1 DO out.WriteInt(rootOffsets[i]); out.WriteLn END;
+			out.WriteInt(interfaceCount); out.WriteLn;
+			FOR i := 0 TO interfaceCount-1 DO out.WriteInt(interfaceOffsets[i]); out.WriteLn END;
+			out.ConnectTo(NIL); f := Files.dir.New(loc,Files.dontAsk);
+			IF f = NIL THEN Error("cannot create pointer map"); RETURN END;
+			StdTextConv.ExportUtf8(TextViews.dir.New(target),f);
+			f.Register("Output","roots",Files.dontAsk,res); f.Close;
+			IF res # 0 THEN Error("cannot register pointer map"); RETURN END;
 			target := TextModels.dir.New(); out.ConnectTo(target);
 			FOR i := 0 TO C.Count(code)-1 DO out.WriteInt(C.WordAt(code,i)); out.WriteLn END;
 			out.ConnectTo(NIL);
