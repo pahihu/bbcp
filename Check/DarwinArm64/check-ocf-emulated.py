@@ -422,6 +422,19 @@ assert cases.call("Main") == 37
 expect_trap("Bad",130,cases)
 print("NativeCase: ranges, alternatives, selector evaluation, EXIT, ELSE and trap 130 OK")
 
+memory = module("Native", "KernelMemory", 0x82000000)
+memory.call()
+assert memory.call("Main") == 37
+assert get(memory.desc+60,"<i") == 0  # raw pointers are not managed roots
+high_block, high_desc = 0x100001000, 0x100002000
+uc.mem_map(0x100000000,0x10000)
+put(high_desc,25,"<i")
+uc.reg_write(UC_ARM64_REG_X0,high_block)
+uc.reg_write(UC_ARM64_REG_X1,high_desc)
+assert memory.call("High") == high_block+48
+expect_trap("NilRaw",203,memory)
+print("NativeKernelMemory: original portable Next, raw records/arrays, untagged VAR and >4 GB addresses OK")
+
 # Negative checks of this independent reader, not of a running native StdLoader.
 from tempfile import TemporaryDirectory
 with TemporaryDirectory() as temp:

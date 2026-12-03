@@ -1,0 +1,63 @@
+#!/bin/sh
+# User-local host and AArch64 Linux test tools, Debian 13 (trixie).
+# Uses signed Debian APT indexes; does not modify system package state.
+set -eu
+host="$HOME/bbcp-deps"
+cross="$HOME/bbcp-cross"
+prepare() {
+    prefix=$1; arches=$2
+    mkdir -p "$prefix/apt/lists/partial" "$prefix/apt/archives/partial" "$prefix/root" "$prefix/bin"
+    touch "$prefix/apt/status"
+    printf 'deb [arch=%s] https://deb.debian.org/debian trixie main\n' "$arches" > "$prefix/apt/sources.list"
+    cat > "$prefix/apt.conf" <<APT
+Dir::Etc::sourcelist "$prefix/apt/sources.list";
+Dir::Etc::sourceparts "-";
+Dir::State::lists "$prefix/apt/lists";
+Dir::State::status "$prefix/apt/status";
+Dir::Cache::archives "$prefix/apt/archives";
+APT::Sandbox::User "$(id -un)";
+APT::Architectures { "amd64"; "arm64"; };
+Acquire::Languages "none";
+APT
+    apt-get -c "$prefix/apt.conf" update
+}
+extract() (
+    prefix=$1; shift
+    cd "$prefix/apt/archives"
+    apt-get -c "$prefix/apt.conf" download "$@"
+    for f in ./*.deb; do dpkg-deb -x "$f" "$prefix/root"; done
+)
+prepare "$host" amd64
+extract "$host" clang-19 libclang-cpp19 libclang-common-19-dev libclang1-19 \
+    libllvm19 llvm-19-linker-tools llvm-19 lld-19 libffi-dev libffi8 qemu-user
+ln -sf "$host/root/usr/bin/clang-19" "$host/bin/clang"
+ln -sf "$host/root/usr/bin/ld.lld-19" "$host/bin/ld.lld"
+ln -sf "$host/root/usr/bin/llvm-objcopy-19" "$host/bin/llvm-objcopy"
+ln -sf "$host/root/usr/bin/qemu-aarch64" "$host/bin/qemu-aarch64"
+cat > "$host/env.sh" <<'ENV'
+export PATH="$HOME/bbcp-deps/bin:$PATH"
+export LD_LIBRARY_PATH="$HOME/bbcp-deps/root/usr/lib/x86_64-linux-gnu:$HOME/bbcp-deps/root/usr/lib/llvm-19/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export CPATH="$HOME/bbcp-deps/root/usr/include/x86_64-linux-gnu${CPATH:+:$CPATH}"
+export LIBRARY_PATH="$HOME/bbcp-deps/root/usr/lib/x86_64-linux-gnu${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export PKG_CONFIG_PATH="$HOME/bbcp-deps/root/usr/lib/x86_64-linux-gnu/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+export AARCH64_CC="$HOME/bbcp-cross/cc"
+ENV
+prepare "$cross" amd64,arm64
+extract "$cross" libc6-arm64-cross libc6-dev-arm64-cross linux-libc-dev-arm64-cross \
+    libgcc-14-dev-arm64-cross libgcc-s1-arm64-cross libffi-dev:arm64 libffi8:arm64
+cat > "$cross/cc" <<'CC'
+#!/bin/sh
+set -eu
+r="$HOME/bbcp-cross/root"
+g="$r/usr/lib/gcc-cross/aarch64-linux-gnu/14"
+unset CPATH LIBRARY_PATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH
+exec clang --target=aarch64-linux-gnu --sysroot="$r" -fuse-ld=lld -static \
+  -isystem "$r/usr/aarch64-linux-gnu/include" -isystem "$r/usr/include/aarch64-linux-gnu" \
+  -B"$r/usr/aarch64-linux-gnu/lib" -B"$g" -L"$g" -L"$r/usr/aarch64-linux-gnu/lib" \
+  -L"$r/usr/lib/aarch64-linux-gnu" "$@"
+CC
+chmod +x "$cross/cc"
+. "$host/env.sh"
+clang --version
+pkg-config --modversion libffi
+qemu-aarch64 --version

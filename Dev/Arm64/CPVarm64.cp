@@ -127,7 +127,7 @@ MODULE DevCPVarm64;
 			ignored := Layout(t.BaseTyp);
 			IF ~failed THEN DevCPVamd64.TypeSize(t) END
 		ELSIF t.comp = rec THEN
-			IF t.sysflag # 0 THEN Error("unsupported record layout"); RETURN 0 END;
+			IF ~(t.sysflag IN {0,1,3,4,6,8}) THEN Error("unsupported record layout"); RETURN 0 END;
 			IF (t.BaseTyp # NIL) & (t.BaseTyp.comp = rec) THEN ignored := Layout(t.BaseTyp) END;
 			f := t.link;
 			WHILE (f # NIL) & (f.mode = field) & ~failed DO
@@ -162,6 +162,12 @@ MODULE DevCPVarm64;
 	PROCEDURE ^ FrameBase (target, r: INTEGER);
 	PROCEDURE ^ RecordDescriptor(n: T.Node; address: INTEGER): INTEGER;
 	PROCEDURE ^ CheckTag(id: INTEGER; target: T.Struct; equal: BOOLEAN);
+
+	PROCEDURE RawView(t: T.Struct): BOOLEAN;
+	(* Explicitly untagged, single dynamic dimension: the pointer is the data
+	   address and carries no length or managed heap header. *)
+	BEGIN RETURN (t # NIL) & (t.comp = openArr) & t.untagged & (t.n = 0) & Storage(t.BaseTyp)
+	END RawView;
 
 	PROCEDURE HeapView(t: T.Struct): BOOLEAN;
 		VAR rank: INTEGER;
@@ -242,7 +248,7 @@ MODULE DevCPVarm64;
 		VAR id, r, base, index, i, offset, length, rl, stride, rs, dim: INTEGER; t: T.Struct;
 	BEGIN
 		IF failed THEN RETURN -1 END;
-		IF (n = NIL) OR ~(Storage(n.typ) OR OpenView(n.typ)) THEN Error("unsupported designator type"); RETURN -1 END;
+		IF (n = NIL) OR ~(Storage(n.typ) OR OpenView(n.typ) OR RawView(n.typ)) THEN Error("unsupported designator type"); RETURN -1 END;
 		CASE n.class OF
 		| nVar,nVarPar:
 			IF (n.obj = NIL) OR ~(n.obj.mode IN {var,varPar}) OR
@@ -268,26 +274,38 @@ MODULE DevCPVarm64;
 			C.Emit(code,L.AddExtended(FALSE,FALSE,r,r,16));
 			C.Unpin(alloc,id); RETURN id
 		| nDeref:
-			IF (n.subcl # 0) OR ((n.typ.comp # rec) & ~(objectMode & ((n.typ.comp = arr) OR OpenView(n.typ)))) THEN
+			IF (n.subcl # 0) OR ((n.typ.comp # rec) & ~(objectMode & ((n.typ.comp = arr) OR OpenView(n.typ) OR RawView(n.typ)))) THEN
 				Error("unsupported dereference"); RETURN -1
 			END;
-			IF n.left.typ.untagged THEN Error("unsupported untagged dereference"); RETURN -1 END;
 			index := Expr(n.left); IF failed THEN RETURN -1 END;
 			i := C.ReadValue(alloc,index); C.CheckNotNil(code,i,203);
-			id := AddressValue(); r := C.WriteValue(alloc,id);
-			offset := 0;
-			IF n.typ.comp = arr THEN offset := 24 ELSIF OpenView(n.typ) THEN offset := 24+4*(n.typ.n+1) END;
+			IF n.left.typ.untagged THEN id := C.NewValue(alloc,8,FALSE,FALSE)
+			ELSE id := AddressValue()
+			END;
+			r := C.WriteValue(alloc,id); offset := 0;
+			IF ~n.left.typ.untagged THEN
+				IF n.typ.comp = arr THEN offset := 24 ELSIF OpenView(n.typ) THEN offset := 24+4*(n.typ.n+1) END
+			END;
 			C.Emit(code,L.AddSubImm(64,FALSE,FALSE,r,i,offset,0));
 			C.Unpin(alloc,index); C.Unpin(alloc,id);
-			C.KeepOwner(alloc,id,index); RETURN id
+			IF n.left.typ.untagged THEN C.FreeValue(alloc,index)
+			ELSE C.KeepOwner(alloc,id,index)
+			END; RETURN id
 		| nGuard,nEguard:
 			IF ~objectMode OR (n.typ.comp # rec) THEN Error("unsupported record guard"); RETURN -1 END;
 			id := Address(n.left); IF failed THEN RETURN -1 END;
 			index := RecordDescriptor(n.left,id); IF failed THEN RETURN -1 END;
 			CheckTag(index,n.typ,n.class = nEguard); RETURN id
 		| nIndex:
-			IF (n.left.typ.comp # arr) & ~OpenView(n.left.typ) THEN Error("unsupported array indexing"); RETURN -1 END;
+			IF (n.left.typ.comp # arr) & ~OpenView(n.left.typ) & ~RawView(n.left.typ) THEN Error("unsupported array indexing"); RETURN -1 END;
 			id := Address(n.left); index := Expr(n.right); IF failed THEN RETURN -1 END;
+			IF RawView(n.left.typ) THEN
+				r := C.ReadValue(alloc,id); i := C.ReadValue(alloc,index);
+				IF Width(n.right.typ) = 32 THEN C.Emit(code,L.SignExtend(64,32,i,i)) END;
+				C.LoadConstant(code,64,16,Layout(n.typ)); IF failed THEN RETURN -1 END;
+				C.Emit(code,L.MulAdd(64,FALSE,r,i,16,r));
+				C.Unpin(alloc,index); C.FreeValue(alloc,index); C.Unpin(alloc,id); RETURN id
+			END;
 			length := ArrayLengthAt(n.left,id,0); IF failed THEN RETURN -1 END;
 			r := C.ReadValue(alloc,id); i := C.ReadValue(alloc,index);
 			rl := C.ReadValue(alloc,length);
@@ -475,7 +493,7 @@ MODULE DevCPVarm64;
 				list[i].id := id; list[i].floating := FALSE; C.PlaceScalar(a,FALSE,8,list[i].loc);
 				INC(i); id := RecordDescriptor(arg,id); list[i].floating := FALSE; C.PlaceScalar(a,FALSE,8,list[i].loc)
 			ELSIF formal.mode = varPar THEN
-				IF (formal.typ # arg.typ) OR (formal.typ.comp = rec) THEN Error("unsupported VAR parameter type"); RETURN -1 END;
+				IF (formal.typ # arg.typ) OR ((formal.typ.comp = rec) & ~formal.typ.untagged) THEN Error("unsupported VAR parameter type"); RETURN -1 END;
 				id := Address(arg); list[i].floating := FALSE;
 				C.PlaceScalar(a,FALSE,8,list[i].loc)
 			ELSE
@@ -1175,7 +1193,10 @@ MODULE DevCPVarm64;
 			IF ~Storage(o.typ) OR (size < 0) OR (size > 30000-globals) THEN Error("unsupported or oversized global type")
 			ELSE o.adr := globals; INC(globals,MAX(8,(size+7) DIV 8*8))
 			END
-		ELSIF ~(o.mode IN {con,typ,localProc,exportedProc}) & ~((o.mode = importedModule) & objectMode) THEN Error("unsupported global declaration") END;
+		ELSIF ~(o.mode IN {con,typ,localProc,exportedProc}) & ~((o.mode = importedModule) & objectMode) THEN
+			StdLog.String("declaration: "); StdLog.String(LONG(o.name^)); StdLog.String(" mode "); StdLog.Int(o.mode); StdLog.Ln;
+			Error("unsupported global declaration")
+		END;
 		GlobalScope(o.right)
 	END GlobalScope;
 
@@ -1309,7 +1330,7 @@ MODULE DevCPVarm64;
 			C.InitArgs(a,TRUE); f := p.link;
 			WHILE f # NIL DO
 				IF f.mode = varPar THEN
-					IF ~(Storage(f.typ) OR OpenView(f.typ)) OR ((f.typ.comp = rec) & ~RecordParameter(f)) THEN Error("unsupported VAR parameter"); RETURN END;
+					IF ~(Storage(f.typ) OR OpenView(f.typ)) OR ((f.typ.comp = rec) & ~f.typ.untagged & ~RecordParameter(f)) THEN Error("unsupported VAR parameter"); RETURN END;
 					fp := FALSE; bytes := 8
 				ELSIF (f.mode = var) & Scalar(f.typ) THEN fp := Floating(f.typ); bytes := Bytes(f.typ)
 				ELSIF (f.mode = var) & (Storage(f.typ) OR OpenView(f.typ)) THEN fp := FALSE; bytes := 8

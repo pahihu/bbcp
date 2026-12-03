@@ -1,0 +1,46 @@
+MODULE NativeKernelMemory;
+IMPORT S := SYSTEM;
+TYPE Type = POINTER TO RECORD [untagged] size: INTEGER END;
+ Block = POINTER TO RECORD [untagged]
+  tag: Type; last,actual,first: S.ADDRESS
+ END;
+ FreeDesc = RECORD [untagged] tag: Type; size: INTEGER; next: Block END;
+ Raw = POINTER TO ARRAY [untagged] OF INTEGER;
+ Fixed = POINTER TO ARRAY [untagged] 16 OF INTEGER;
+ VARIANT = RECORD [align8] a: INTEGER; b: LONGINT END;
+VAR desc: Type; blk: Block;
+(* NEXT_FROM_KERNEL *)
+(* ERASE_FROM_KERNEL *)
+PROCEDURE Set(VAR x: FreeDesc; n: INTEGER);
+BEGIN x.size:=n END Set;
+PROCEDURE Main*(): INTEGER;
+VAR data: ARRAY 16 OF INTEGER; addr: S.ADDRESS; p: Raw; fixed: Fixed; idx: INTEGER; f: FreeDesc; v: VARIANT;
+BEGIN
+ addr:=S.ADR(data[0]); blk:=S.VAL(Block,addr);
+ desc:=S.VAL(Type,S.ADR(data[12])); desc.size:=24;
+ blk.tag:=desc;
+ ASSERT(S.VAL(LONGINT,Next(blk))-addr=32);
+ desc.size:=25; ASSERT(S.VAL(LONGINT,Next(blk))-addr=48);
+ blk.tag:=S.VAL(Type,S.VAL(LONGINT,desc)+1);
+ ASSERT(S.VAL(LONGINT,Next(blk))-addr=48); blk.tag:=desc;
+ desc.size:=0; ASSERT(S.VAL(LONGINT,Next(blk))-addr=32);
+ desc.size:=4; blk.tag:=S.VAL(Type,S.VAL(LONGINT,desc)+3);
+ blk.last:=addr+8+24+5*4;
+ ASSERT(S.VAL(LONGINT,Next(blk))-addr=64);
+ f.tag:=S.VAL(Type,S.ADR(f.size)); Set(f,40);
+ ASSERT(S.VAL(LONGINT,Next(S.VAL(Block,S.ADR(f))))-S.ADR(f)=48);
+ p:=S.VAL(Raw,S.ADR(data[8])); idx:=-1; p[idx]:=37; ASSERT(data[7]=37);
+ fixed:=S.VAL(Fixed,S.ADR(data[0])); fixed[7]:=37; ASSERT(fixed[7]=37);
+ v.a:=5; v.b:=32; ASSERT(S.ADR(v.b)-S.ADR(v.a)=8);
+ data[1]:=37; data[2]:=99; Erase(S.ADR(data[1]),2); ASSERT(data[1]=0); ASSERT(data[2]=0);
+ RETURN data[7]
+END Main;
+PROCEDURE High* (address, descriptor: S.ADDRESS): S.ADDRESS;
+BEGIN
+ blk:=S.VAL(Block,address); blk.tag:=S.VAL(Type,descriptor);
+ RETURN S.VAL(S.ADDRESS,Next(blk))
+END High;
+PROCEDURE NilRaw*(): INTEGER;
+VAR p: Raw;
+BEGIN p:=NIL; RETURN p[0] END NilRaw;
+END NativeKernelMemory.

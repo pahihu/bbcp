@@ -854,3 +854,33 @@ byte. Integer ABS is checked, integer MIN/MAX and floating sign
 negation/ABS are implemented. Floating MIN/MAX, narrow logical shifts,
 machine-specific register operations, native foreign calls and the
 original Kernel's inline x86 primitives remain outstanding.
+
+### Untagged memory and original heap traversal
+
+The direct backend accepts the original frontend's untagged/explicitly
+aligned record layouts (not COM or unions), accesses raw record and
+fixed-array pointers without a managed heap prefix, and supports raw
+one-dimensional untagged array indexing without manufacturing a length
+or a GC owner. Untagged record VAR parameters carry only an address.
+Raw pointers are not managed roots. NIL checks remain; raw dynamic
+arrays have no length contract and LEN/managed NEW remain unsupported.
+
+prepare-native-loader replaces the original x86 Next routine with the
+portable Component Pascal implementation of its original stride
+calculation. Descriptor tag bits are masked, record/array/free block
+sizes rounded with (size + 23) DIV 16 * 16 and a 32-byte minimum, using
+wide address arithmetic. No change to Kernel.Type, heap layout or
+collector algorithm. The OCF tests extract this actual prepared Next
+and the original Erase into NativeKernelMemory, then verify record,
+marked record, array, free-block strides, raw memory access, untagged
+VAR, NIL traps, no managed raw global roots and addresses above 4 GB.
+The actual Kernel remains blocked by x86 code declarations (ADDREF,
+ALLOC, CALL, CALLREL, FINIT, FLDCW, FSTCW, PUSH, RELEASE, RETI, RETR).
+These are diagnosed explicitly; no placeholder native implementations
+or weakened collector contracts are emitted.
+
+On a fresh non-root Debian 13 amd64 workspace, run
+`sh Check/DarwinArm64/install-debian-deps` and source
+`$HOME/bbcp-deps/env.sh`. This restores Clang/LLVM/LLD, host libffi,
+QEMU and a separate target libc/libffi sysroot with a static Linux
+AArch64 compiler wrapper for run-native-trap.

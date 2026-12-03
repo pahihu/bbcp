@@ -60,6 +60,12 @@ temporary C structs) when changing metadata. For the currently selected
   links the freestanding Linux test and llvm-objcopy extracts code bytes.
   The native trap test additionally requires an AArch64 Linux compiler,
   target libc/sysroot and matching target libffi headers/libraries.
+- For fresh non-root Debian 13 amd64 workspaces, run
+  `sh Check/DarwinArm64/install-debian-deps` to restore the host tools
+  and AArch64 Linux target sysroot. The script uses signed Debian APT
+  package indexes without modifying system packages. Source the generated
+  environment before all tests; it sets AARCH64_CC to a Clang/LLD wrapper
+  that links the target libc and libffi statically, not host libraries.
 - In the non-root Debian workspace, the packages were downloaded using
   a user-local APT state and extracted under `$HOME/bbcp-deps/root`.
   Source `$HOME/bbcp-deps/env.sh` before tests to activate PATH,

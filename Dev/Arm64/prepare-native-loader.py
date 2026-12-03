@@ -33,6 +33,25 @@ assert n == 14, n
 kernel = change(kernel, "CASE eltyp OF", "IF (eltyp >= -1) & (eltyp <= 12) THEN CASE SHORT(eltyp) OF")
 kernel = change(kernel, "ELSE\t(* eltyp is desc *)", "END ELSE\t(* eltyp is desc *)")
 
+# Replace only the AMD64 instruction body of the original block walker.
+# The same rounded stride is used for records, arrays and free blocks.
+# Keep all address arithmetic wide, including descriptor addresses >4 GB.
+start = kernel.index("\tPROCEDURE [code] Next (b: Block): Block")
+end = kernel.index("\n\tPROCEDURE CheckCandidates;", start)
+kernel = kernel[:start] + """\tPROCEDURE Next (b: Block): Block;
+		VAR tag, stride: LONGINT; size: INTEGER;
+	BEGIN
+		tag := S.VAL(LONGINT, b.tag);
+		S.GET(tag DIV 4 * 4, size);
+		ASSERT(size >= 0); stride := LONG(size);
+		IF ODD(tag DIV 2) THEN INC(stride, b.last - S.ADR(b.last)) END;
+		ASSERT(stride >= 0);
+		stride := (stride + 23) DIV 16 * 16;
+		IF stride < 32 THEN stride := 32 END;
+		RETURN S.VAL(Block, S.VAL(LONGINT, b) + stride)
+	END Next;
+""" + kernel[end:]
+
 
 loader = change(loader, "i, x, fp, ofp, opt, a, di, mi, ci, vi: INTEGER;", "i, x, fp, ofp, opt, a: INTEGER; di, mi, ci, vi: S.ADDRESS;")
 loader = change(loader, "SHORT(mod.mad), SHORT(mod.cad)", "mod.mad, mod.cad", 2)
