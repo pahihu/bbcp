@@ -651,7 +651,14 @@ maps), export/import fingerprints, signatures and module pointer maps.
 Tagged VAR/IN record parameters carry address plus descriptor; a heap
 record obtains the tag from object-8, and a forwarded parameter preserves
 its incoming tag. Record IS uses the canonical base descriptor table.
-Full pointer type guards, method calls, finalizers and COM remain
+Pointer and record guards now compare the original descriptor base-table
+entry (or the descriptor itself for an exact-type guard); failed checks
+emit BRK 132 or 133 respectively. Pointer IS reads the dynamic descriptor
+at object-8, masking the two GC tag bits, with the existing nil trap 203
+for a null dynamic pointer. A guarded VAR record retains its original
+dynamic descriptor when forwarded. Layout validation skips imported
+hidden-pointer marker pseudo-fields, while pointer-map emission still
+includes their offsets. Method calls, finalizers and COM remain
 unimplemented in the direct syntax-tree backend.
 
 NEW is now lowered in OCF mode for supported tagged records and fixed
@@ -724,10 +731,11 @@ stack across a nested allocation after clearing the global pointer.
 The allocation hooks return fixed test-fixture addresses only; they are
 ABI probes, not a runtime heap or tests of the original GC. The reader
 also rejects a wrong machine ID and an incompatible fingerprint.
+NativeGuards additionally checks cross-module record and pointer guards, true/false IS, GC mark-bit masking, failed guards (BRK 132), and imported private pointer roots.
 The third test compiles the prepared sources with the existing AMD64
 compiler only, without executing them.
 
 Remaining: integrate the generated CPE changes into the actual compiler,
 native Darwin Platform/Kernel and StdLoader build, reflection/unwind,
-full dynamic type/method lowering, collection/finalization and unload
+method dispatch and WITH lowering, collection/finalization and unload
 tests on Apple Silicon, executable linking, and native self-hosting.

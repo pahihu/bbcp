@@ -9,7 +9,7 @@ MODULE DevCPVarm64;
 	CONST
 		var = 1; varPar = 2; con = 3; typ = 5; localProc = 6; exportedProc = 7; importedModule = 11;
 		field = 4; arr = 2; openArr = 3; rec = 4;
-		nVar = 0; nVarPar = 1; nField = 2; nDeref = 3; nIndex = 4; nConst = 7; nProc = 9; nMon = 11; nDy = 12; nCall = 13;
+		nVar = 0; nVarPar = 1; nField = 2; nDeref = 3; nIndex = 4; nGuard = 5; nEguard = 6; nConst = 7; nProc = 9; nMon = 11; nDy = 12; nCall = 13;
 		nInitType = 14; nEnter = 18; nAssign = 19; nIf = 20; nWhile = 22;
 		nRepeat = 23; nLoop = 24; nExit = 25; nReturn = 26; nTrap = 28; nComp = 30;
 		times = 1; slash = 2; div = 3; mod = 4; and = 5; plus = 6; minus = 7; or = 8;
@@ -93,7 +93,10 @@ MODULE DevCPVarm64;
 			IF (t.BaseTyp # NIL) & (t.BaseTyp.comp = rec) THEN ignored := Layout(t.BaseTyp) END;
 			f := t.link;
 			WHILE (f # NIL) & (f.mode = field) & ~failed DO
-				ignored := Layout(f.typ); f := f.link
+				IF (f.name^ # DevCPM.HdPtrName) & (f.name^ # DevCPM.HdUtPtrName) THEN
+					ignored := Layout(f.typ)
+				END;
+				f := f.link
 			END;
 			IF ~failed THEN DevCPVamd64.TypeSize(t) END
 		ELSE Error("unsupported storage type"); RETURN 0
@@ -119,6 +122,8 @@ MODULE DevCPVarm64;
 	PROCEDURE ^ Expr (n: T.Node): INTEGER;
 	PROCEDURE ^ Address (n: T.Node): INTEGER;
 	PROCEDURE ^ FrameBase (target, r: INTEGER);
+	PROCEDURE ^ RecordDescriptor(n: T.Node; address: INTEGER): INTEGER;
+	PROCEDURE ^ CheckTag(id: INTEGER; target: T.Struct; equal: BOOLEAN);
 
 	PROCEDURE OpenView (t: T.Struct): BOOLEAN;
 	BEGIN RETURN (t # NIL) & (t.comp = openArr) & (t.n = 0) & (t.sysflag = 0) & Storage(t.BaseTyp)
@@ -202,6 +207,11 @@ MODULE DevCPVarm64;
 			C.Emit(code,L.AddSubImm(64,FALSE,FALSE,r,i,offset,0));
 			C.Unpin(alloc,index); C.Unpin(alloc,id);
 			C.KeepOwner(alloc,id,index); RETURN id
+		| nGuard,nEguard:
+			IF ~objectMode OR (n.typ.comp # rec) THEN Error("unsupported record guard"); RETURN -1 END;
+			id := Address(n.left); IF failed THEN RETURN -1 END;
+			index := RecordDescriptor(n.left,id); IF failed THEN RETURN -1 END;
+			CheckTag(index,n.typ,n.class = nEguard); RETURN id
 		| nIndex:
 			IF (n.left.typ.comp # arr) & ~OpenView(n.left.typ) THEN Error("unsupported array indexing"); RETURN -1 END;
 			id := Address(n.left); index := Expr(n.right); IF failed THEN RETURN -1 END;
@@ -268,6 +278,7 @@ MODULE DevCPVarm64;
 			Error("unsupported record tag"); RETURN -1
 		END;
 		id := C.NewValue(alloc,8,FALSE,FALSE); r := C.WriteValue(alloc,id);
+		WHILE n.class IN {nGuard,nEguard} DO n := n.left END;
 		IF n.class = nDeref THEN
 			a := C.ReadValue(alloc,address); C.RecordTag(code,a,r); C.Unpin(alloc,address)
 		ELSIF (n.class IN {nVar,nVarPar}) & (n.obj # NIL) & (n.obj.mode = varPar) THEN
@@ -276,6 +287,34 @@ MODULE DevCPVarm64;
 		END;
 		C.Unpin(alloc,id); RETURN id
 	END RecordDescriptor;
+
+	PROCEDURE RecordType(t: T.Struct): T.Struct;
+	BEGIN
+		IF t.form = T.Pointer THEN t := t.BaseTyp END;
+		IF (t = NIL) OR (t.comp # rec) OR t.untagged THEN Error("unsupported tagged record type"); RETURN NIL END;
+		RETURN t
+	END RecordType;
+
+	PROCEDURE CheckTag(id: INTEGER; target: T.Struct; equal: BOOLEAN);
+		VAR r: INTEGER;
+	BEGIN
+		target := RecordType(target); IF failed THEN RETURN END;
+		r := C.ReadValue(alloc,id);
+		IF ~equal THEN C.Memory(code,TRUE,FALSE,8,r,r,24+8*target.extlev,16) END;
+		LiteralAddress(E.TypeObj(target),0,16); C.Compare(code,64,r,16);
+		IF equal THEN C.TrapUnless(code,L.eq,133) ELSE C.TrapUnless(code,L.eq,132) END;
+		C.Unpin(alloc,id); C.FreeValue(alloc,id)
+	END CheckTag;
+
+	PROCEDURE PointerDescriptor(id: INTEGER; typ: T.Struct): INTEGER;
+		VAR tag,r,a: INTEGER; t: T.Struct;
+	BEGIN
+		t := RecordType(typ); IF failed THEN RETURN -1 END;
+		a := C.ReadValue(alloc,id); tag := C.NewValue(alloc,8,FALSE,FALSE); r := C.WriteValue(alloc,tag);
+		C.RecordTag(code,a,r);
+		C.Unpin(alloc,id); C.Unpin(alloc,tag); RETURN tag
+	END PointerDescriptor;
+
 
 	PROCEDURE RecordParameter(o: T.Object): BOOLEAN;
 	BEGIN RETURN objectMode & (o.mode = varPar) & (o.typ.comp = rec) & ~o.typ.untagged
@@ -457,18 +496,28 @@ MODULE DevCPVarm64;
 			END;
 			RETURN Dyadic(n)
 		| nComp: Statements(n.left,-1); IF failed THEN RETURN -1 END; RETURN Expr(n.right)
+		| nGuard,nEguard:
+			IF ~objectMode OR (n.typ.form # T.Pointer) THEN Error("unsupported pointer guard"); RETURN -1 END;
+			id := Expr(n.left); IF failed THEN RETURN -1 END;
+			tmp := PointerDescriptor(id,n.left.typ); IF failed THEN RETURN -1 END;
+			CheckTag(tmp,n.typ,n.class = nEguard); RETURN id
 		| nCall: RETURN Call(n,FALSE)
 		| nMon:
 			IF n.subcl = is THEN
-				IF ~objectMode OR (n.left.typ.comp # rec) OR (n.obj.typ.comp # rec) THEN
-					Error("unsupported type test"); RETURN -1
+				IF ~objectMode THEN Error("unsupported type test"); RETURN -1 END;
+				t := RecordType(n.obj.typ); IF failed THEN RETURN -1 END;
+				IF n.left.typ.form = T.Pointer THEN
+					a := Expr(n.left); IF failed THEN RETURN -1 END;
+					tmp := PointerDescriptor(a,n.left.typ)
+				ELSE
+					a := Address(n.left); IF failed THEN RETURN -1 END;
+					tmp := RecordDescriptor(n.left,a)
 				END;
-				a := Address(n.left); IF failed THEN RETURN -1 END;
-				tmp := RecordDescriptor(n.left,a); IF failed THEN RETURN -1 END;
+				IF failed THEN RETURN -1 END;
 				C.FreeValue(alloc,a);
-				ra := C.ReadValue(alloc,tmp); id := Make(t); r := C.WriteValue(alloc,id);
-				C.Memory(code,TRUE,FALSE,8,ra,ra,24+8*n.obj.typ.extlev,16);
-				LiteralAddress(E.TypeObj(n.obj.typ),0,16);
+				ra := C.ReadValue(alloc,tmp); id := Make(n.typ); r := C.WriteValue(alloc,id);
+				C.Memory(code,TRUE,FALSE,8,ra,ra,24+8*t.extlev,16);
+				LiteralAddress(E.TypeObj(t),0,16);
 				C.Compare(code,64,ra,16); C.LoadConstant(code,32,16,1);
 				C.Emit(code,L.Select(32,r,16,L.zr,L.eq));
 				C.Unpin(alloc,tmp); C.FreeValue(alloc,tmp); C.Unpin(alloc,id); RETURN id

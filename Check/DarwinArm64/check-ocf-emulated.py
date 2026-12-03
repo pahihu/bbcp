@@ -244,6 +244,47 @@ assert get(0x320010+24, "<I") == 3
 assert get(0x320010+28+4, "<I") == 4
 assert get(0x330010+24+8, "<I") == 3
 assert calls == ["rec", (4, 3, 1), (4, 3, 0)]
+guards = module("Native", "Guards", 0x60000000)
+guards.call()
+# base and derived each contain one imported private pointer, plus p.
+assert get(guards.desc+60, "<i") == 3
+guard_map = get(guards.desc+128)
+assert len({get(guard_map+i*4, "<i") for i in range(3)}) == 3
+assert guards.call("Good") == 37
+assert guards.call("PointerGood") == 37
+assert guards.call("PointerIs") == 1
+# GC mark bits are not part of the descriptor address.
+put(0x310010-8, d | 1)
+assert guards.call("PointerIs") == 1
+put(0x310010-8, d)
+
+# A failing guard must execute the canonical type-check BRK, not a load
+# from an invalid address, a fall-through, or an assertion in the fixture.
+def expect_trap(name, number):
+    observed = []
+    def trap(uc, addr, size, data):
+        word = get(addr, "<I")
+        if word & 0xffe0001f == 0xd4200000:
+            observed.append((word >> 5) & 0xffff)
+            uc.emu_stop()
+    hook = uc.hook_add(UC_HOOK_CODE, trap)
+    try:
+        try:
+            guards.call(name)
+        except AssertionError:
+            pass
+        assert observed == [number], (name, observed)
+    finally:
+        uc.hook_del(hook)
+
+expect_trap("Bad", 132)
+# Replace the heap fixture's descriptor with the base descriptor, not a
+# different heap representation. This makes the pointer guard fail.
+put(0x310010-8, b)
+assert guards.call("PointerIs") == 0
+expect_trap("PointerBad", 132)
+put(0x310010-8, d)
+print("NativeGuards: imported private pointer fields, dynamic pointer/record guards, IS and trap 132 OK")
 calls.clear()
 assert types.call("Root") == 37
 assert calls == ["rec", "rec"]
