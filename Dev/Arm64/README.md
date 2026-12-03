@@ -744,7 +744,7 @@ compiler only, without executing them.
 
 Remaining: integrate the generated CPE changes into the actual compiler,
 native Darwin Platform/Kernel and StdLoader build, reflection/unwind,
-WITH lowering, collection/finalization and unload
+additional primitive and SYSTEM operations, collection/finalization and unload
 tests on Apple Silicon, executable linking, and native self-hosting.
 
 NativeMethods/NativeOverrides additionally verify virtual pointer and
@@ -753,3 +753,33 @@ explicit superclass calls, inherited FINALIZE slot invocation, NIL receiver
 traps, and a receiver root spilled across nested argument evaluation.
 These execute native AArch64 words in the independent OCF test reader,
 not the production StdLoader or garbage collector.
+
+### WITH, procedure values and SYSTEM operations
+
+Direct OCF generation supports guarded WITH alternatives (including explicit
+empty ELSE and unmatched WITH trap 129). It consumes the frontend's typed
+branches rather than rewriting the frontend. Pointer and record tests use
+the descriptor comparison already used by IS.
+
+Ordinary Component Pascal procedure values with sysflag=0 occupy one
+64-bit code address, never a managed heap pointer. Module-level local and
+imported procedures use original absolute code fixups; nested procedure
+addresses, foreign calling conventions and interface callbacks are not
+supported. Procedure variables, array elements, value/VAR arguments and
+procedure-valued results use the existing scalar transport. Indirect calls
+evaluate the target once, check NIL (BRK 203), keep the target in its spill
+home across argument evaluation and use BLR. This does not implement
+foreign callbacks or change module unloading/lifetime policy.
+
+SYSTEM.ADR lowers addressable objects, supported non-nested procedures and
+tagged type descriptors; SYSTEM.GET/PUT lower currently supported scalar
+types using their exact byte widths. These are explicit unsafe SYSTEM
+operations, not an alternative heap API. VAL, MOVE, register access and
+additional primitive representations remain to be implemented.
+
+NativeCallbacks/NativeIndirect test imported and local procedure codes,
+procedure parameters, arrays and returned values, target snapshot semantics,
+NIL calls, WITH pointer/record alternatives, empty ELSE and trap 129.
+NativeSystem tests addresses of fields, globals, procedure and descriptor
+references, and scalar GET/PUT under original OCF relocation. The independent
+reader verifies that procedure code addresses are not emitted as GC roots.

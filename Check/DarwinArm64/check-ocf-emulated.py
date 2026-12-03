@@ -325,6 +325,32 @@ assert get(overrides.vars+overrides.symbols["p"][1]) == 0
 expect_trap("NilCall", 203, overrides)
 print("NativeMethods/Overrides: canonical method slots, imported inherited methods, dynamic VAR/pointer and superclass dispatch OK")
 
+callbacks = module("Native", "Callbacks", 0x76000000)
+indirect = module("Native", "Indirect", 0x78000000)
+callbacks.call()
+indirect.call()
+assert get(callbacks.vars+callbacks.symbols["callback"][1]) == callbacks.code+callbacks.symbols["Add"][1]
+assert get(callbacks.desc+60, "<i") == 0  # procedure code addresses are not heap roots
+assert indirect.call("Main") == 37
+expect_trap("BadCall", 203, indirect)
+assert indirect.call("WithMain") == 37
+put(indirect.vars+indirect.symbols["p"][1], 0x360010)
+put(0x360010-8, d)
+put(0x360010+16, 37, "<i")
+assert indirect.call("WithPointer") == 37
+assert indirect.call("Choice") == 37
+put(0x360010-8, b)
+assert indirect.call("WithPointer") == 0
+assert indirect.call("Choice") == 0
+indirect.call("EmptyElse")
+expect_trap("BadWith", 129, indirect)
+print("NativeCallbacks/Indirect: procedure relocation, callbacks, indirect calls, WITH/default and traps OK")
+
+system = module("Native", "System", 0x7a000000)
+system.call()
+assert system.call("Main") == 37
+print("NativeSystem: ADR of globals, fields, procedures and descriptors; scalar GET/PUT OK")
+
 # Negative checks of this independent reader, not of a running native StdLoader.
 from tempfile import TemporaryDirectory
 with TemporaryDirectory() as temp:

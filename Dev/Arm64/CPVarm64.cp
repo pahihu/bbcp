@@ -9,12 +9,13 @@ MODULE DevCPVarm64;
 	CONST
 		var = 1; varPar = 2; con = 3; typ = 5; localProc = 6; exportedProc = 7; importedModule = 11; method = 13;
 		field = 4; arr = 2; openArr = 3; rec = 4;
-		nVar = 0; nVarPar = 1; nField = 2; nDeref = 3; nIndex = 4; nGuard = 5; nEguard = 6; nConst = 7; nProc = 9; nMon = 11; nDy = 12; nCall = 13;
+		nVar = 0; nVarPar = 1; nField = 2; nDeref = 3; nIndex = 4; nGuard = 5; nEguard = 6; nConst = 7; nType = 8; nProc = 9; nMon = 11; nDy = 12; nCall = 13;
 		nInitType = 14; nEnter = 18; nAssign = 19; nIf = 20; nWhile = 22;
-		nRepeat = 23; nLoop = 24; nExit = 25; nReturn = 26; nTrap = 28; nComp = 30;
+		nRepeat = 23; nLoop = 24; nExit = 25; nReturn = 26; nWith = 27; nTrap = 28; nComp = 30;
 		times = 1; slash = 2; div = 3; mod = 4; and = 5; plus = 6; minus = 7; or = 8;
 		eql = 9; neq = 10; lss = 11; leq = 12; gtr = 13; geq = 14; conv = 20;
-		is = 16; len = 19; odd = 23; not = 33;
+		is = 16; len = 19; odd = 23; adr = 24; not = 33;
+		getfn = 24; putfn = 25;
 		processor* = 13;
 		maxArgs = 32; maxValues = 64; maxRoots = 4096;
 		union = 7; interface = 10;
@@ -40,8 +41,9 @@ MODULE DevCPVarm64;
 	END Error;
 
 	PROCEDURE Scalar (t: T.Struct): BOOLEAN;
-	BEGIN RETURN (t # NIL) & (t.form IN {T.Int32, T.Int64, T.Real32, T.Real64, T.Bool, T.Pointer, T.NilTyp}) &
-		~((t.form = T.Pointer) & (t.sysflag = interface))
+	BEGIN RETURN (t # NIL) & (t.form IN {T.Int32, T.Int64, T.Real32, T.Real64, T.Bool, T.Pointer, T.NilTyp, T.ProcTyp}) &
+		~((t.form = T.Pointer) & (t.sysflag = interface)) &
+		((t.form # T.ProcTyp) OR (objectMode & (t.sysflag = 0)))
 	END Scalar;
 
 	PROCEDURE Floating (t: T.Struct): BOOLEAN;
@@ -324,20 +326,30 @@ MODULE DevCPVarm64;
 		VAR p, formal: T.Object; arg: T.Node; a: C.ArgState; list: Arguments;
 			i,j,id,r,bytes, copies, size, dest, length, savedSP, callee, tag: INTEGER; rt: T.Struct;
 	BEGIN
-		IF (n.left = NIL) OR (n.left.class # nProc) THEN Error("direct named calls only"); RETURN -1 END;
-		p := n.left.obj;
-		IF (p = NIL) OR (((p.mnolev < 0) & ~objectMode) OR (p.mnolev > level)) OR ~((p.mode IN {localProc,exportedProc}) OR (objectMode & (p.mode = method))) OR (p.sysflag # 0) THEN
-			Error("unsupported call"); RETURN -1
+		IF n.left = NIL THEN Error("missing call designator"); RETURN -1 END;
+		p := NIL; callee := -1;
+		IF n.left.class = nProc THEN
+			p := n.left.obj;
+			IF (p = NIL) OR (((p.mnolev < 0) & ~objectMode) OR (p.mnolev > level)) OR
+				~((p.mode IN {localProc,exportedProc}) OR (objectMode & (p.mode = method))) OR (p.sysflag # 0) THEN
+				Error("unsupported call"); RETURN -1
+			END;
+			formal := p.link
+		ELSIF objectMode & (n.left.typ.form = T.ProcTyp) & (n.left.typ.sysflag = 0) THEN
+			formal := n.left.typ.link; callee := Expr(n.left); IF failed THEN RETURN -1 END;
+			r := C.ReadValue(alloc,callee); C.CheckNotNil(code,r,203); C.Unpin(alloc,callee)
+		ELSE Error("unsupported call designator"); RETURN -1
 		END;
 		savedSP := C.NewValue(alloc,8,FALSE,FALSE); r := C.WriteValue(alloc,savedSP);
 		C.Emit(code,L.AddSubImm(64,FALSE,FALSE,r,L.sp,0,0)); C.Unpin(alloc,savedSP);
-		C.InitArgs(a,TRUE); i := 0; copies := 0; arg := n.right; formal := p.link; callee := -1;
-		IF (p.mode = method) & ((formal = NIL) OR (arg = NIL) OR (n.left.subcl > 2)) THEN
+		C.InitArgs(a,TRUE); i := 0; copies := 0; arg := n.right;
+		IF (p # NIL) & (p.mode = method) & ((formal = NIL) OR (arg = NIL) OR (n.left.subcl > 2)) THEN
 			Error("unsupported method receiver"); RETURN -1
 		END;
 		WHILE (arg # NIL) & ~failed DO
 			IF (i >= maxArgs) OR (formal = NIL) OR ~(formal.mode IN {var,varPar}) OR
-				~(Storage(formal.typ) OR OpenView(formal.typ)) OR ((formal.typ.form # arg.typ.form) & ~((formal.typ.form = T.Pointer) & (arg.typ.form = T.NilTyp))) THEN
+				~(Storage(formal.typ) OR OpenView(formal.typ)) OR ((formal.typ.form # arg.typ.form) & ~((formal.typ.form IN {T.Pointer,T.ProcTyp}) & (arg.typ.form = T.NilTyp)) &
+					~((formal.typ.form = T.ProcTyp) & (arg.class = nProc))) THEN
 				Error("unsupported parameter"); RETURN -1
 			END;
 			IF OpenView(formal.typ) THEN
@@ -385,7 +397,7 @@ MODULE DevCPVarm64;
 			END;
 			IF failed THEN RETURN -1 END;
 			list[i].id := id;
-			IF (p.mode = method) & (formal = p.link) THEN
+			IF (p # NIL) & (p.mode = method) & (formal = p.link) THEN
 				rt := RecordType(formal.typ); IF failed THEN RETURN -1 END;
 				IF n.left.subcl = 1 THEN
 					rt := RecordType(arg.typ); IF failed THEN RETURN -1 END;
@@ -469,10 +481,10 @@ MODULE DevCPVarm64;
 		END;
 		b := Expr(n.right); IF failed THEN RETURN -1 END;
 		IF (n.left.typ.form # n.right.typ.form) &
-			~((n.left.typ.form IN {T.Pointer,T.NilTyp}) & (n.right.typ.form IN {T.Pointer,T.NilTyp})) THEN
+			~((n.left.typ.form IN {T.Pointer,T.NilTyp,T.ProcTyp}) & (n.right.typ.form IN {T.Pointer,T.NilTyp,T.ProcTyp})) THEN
 			Error("mixed operand types"); RETURN -1
 		END;
-		IF (n.left.typ.form IN {T.Pointer,T.NilTyp}) & ~(n.subcl IN {eql,neq}) THEN
+		IF (n.left.typ.form IN {T.Pointer,T.NilTyp,T.ProcTyp}) & ~(n.subcl IN {eql,neq}) THEN
 			Error("unsupported pointer operator"); RETURN -1
 		END;
 		fp := Floating(n.left.typ); w := Width(n.left.typ);
@@ -511,7 +523,14 @@ MODULE DevCPVarm64;
 		VAR id,r,a,ra,w,tmp,bound,rt,rb: INTEGER; item: L.Item; t: T.Struct;
 	BEGIN
 		IF failed THEN RETURN -1 END;
-		IF (n = NIL) OR ~Scalar(n.typ) THEN Error("unsupported expression type"); RETURN -1 END;
+		IF n = NIL THEN Error("missing expression"); RETURN -1 END;
+		IF n.class = nProc THEN
+			IF ~objectMode OR (n.obj = NIL) OR ~(n.obj.mode IN {localProc,exportedProc}) OR
+				(n.obj.mnolev > 0) OR (n.obj.sysflag # 0) THEN Error("unsupported procedure value"); RETURN -1 END;
+			id := C.NewValue(alloc,8,FALSE,FALSE); r := C.WriteValue(alloc,id);
+			LiteralAddress(n.obj,0,r); C.Unpin(alloc,id); RETURN id
+		END;
+		IF ~Scalar(n.typ) THEN Error("unsupported expression type"); RETURN -1 END;
 		t := n.typ; w := Width(t);
 		CASE n.class OF
 		| nConst:
@@ -535,6 +554,15 @@ MODULE DevCPVarm64;
 			CheckTag(tmp,n.typ,n.class = nEguard); RETURN id
 		| nCall: RETURN Call(n,FALSE)
 		| nMon:
+			IF n.subcl = adr THEN
+				IF n.left.class = nProc THEN RETURN Expr(n.left)
+				ELSIF n.left.class = nType THEN
+					IF ~objectMode OR n.left.obj.typ.untagged THEN Error("unsupported descriptor address"); RETURN -1 END;
+					id := Make(n.typ); r := C.WriteValue(alloc,id);
+					LiteralAddress(E.TypeObj(n.left.obj.typ),0,r); C.Unpin(alloc,id); RETURN id
+				ELSE RETURN Address(n.left)
+				END
+			END;
 			IF n.subcl = is THEN
 				IF ~objectMode THEN Error("unsupported type test"); RETURN -1 END;
 				t := RecordType(n.obj.typ); IF failed THEN RETURN -1 END;
@@ -603,14 +631,14 @@ MODULE DevCPVarm64;
 		C.Unpin(alloc,a); C.FreeValue(alloc,a)
 	END BranchFalse;
 
-	PROCEDURE IfParts (b,other: T.Node; exit,done: INTEGER);
+	PROCEDURE IfParts (b,other: T.Node; exit,done: INTEGER; withtrap: BOOLEAN);
 		VAR next: INTEGER;
 	BEGIN
 		WHILE (b # NIL) & ~failed DO
 			next := C.NewLabel(code); BranchFalse(b.left,next);
 			Statements(b.right,exit); C.Jump(code,done); C.Bind(code,next); b := b.link
 		END;
-		Statements(other,exit)
+		IF withtrap THEN C.Emit(code,L.Trap(129)) ELSE Statements(other,exit) END
 	END IfParts;
 
 	PROCEDURE Copy (source, dest, bytes: INTEGER);
@@ -698,6 +726,32 @@ MODULE DevCPVarm64;
 		C.Unpin(alloc,value); C.FreeValue(alloc,value)
 	END AllocateObject;
 
+	PROCEDURE SystemMemory(n: T.Node);
+		VAR a,d,ra,rd,v,r: INTEGER; t: T.Struct; item: L.Item;
+	BEGIN
+		IF n.subcl = getfn THEN
+			t := n.left.typ;
+			IF ~Scalar(t) THEN Error("unsupported SYSTEM.GET type"); RETURN END;
+			a := Expr(n.right); IF failed THEN RETURN END;
+			d := Address(n.left); IF failed THEN RETURN END;
+			ra := C.ReadValue(alloc,a); rd := C.ReadValue(alloc,d);
+			v := Make(t); r := C.WriteValue(alloc,v);
+			L.MemoryItem(ra,0,Bytes(t),Floating(t),TRUE,item); C.LoadItem(code,item,r,16);
+			C.Memory(code,FALSE,Floating(t),Bytes(t),r,rd,0,16)
+		ELSE
+			t := n.right.typ;
+			IF ~Scalar(t) THEN Error("unsupported SYSTEM.PUT type"); RETURN END;
+			a := Expr(n.left); IF failed THEN RETURN END;
+			v := Expr(n.right); IF failed THEN RETURN END;
+			ra := C.ReadValue(alloc,a); r := C.ReadValue(alloc,v);
+			C.Memory(code,FALSE,Floating(t),Bytes(t),r,ra,0,16)
+		END;
+		C.Unpin(alloc,a); C.FreeValue(alloc,a);
+		C.Unpin(alloc,v); C.FreeValue(alloc,v);
+		IF n.subcl = getfn THEN C.Unpin(alloc,d); C.FreeValue(alloc,d) END
+	END SystemMemory;
+
+
 	PROCEDURE Statements (n: T.Node; exit: INTEGER);
 		VAR a,r,start,done,old,q,d,rd: INTEGER; item: L.Item;
 	BEGIN
@@ -706,6 +760,7 @@ MODULE DevCPVarm64;
 			| nInitType: (* Static storage only; no descriptor-dependent operation is enabled. *)
 			| nAssign:
 				IF n.subcl = T.newfn THEN AllocateObject(n)
+				ELSIF n.subcl IN {getfn,putfn} THEN SystemMemory(n)
 				ELSE
 				IF ~(n.subcl IN {T.assign,T.incfn,T.decfn}) THEN Error("unsupported assignment"); RETURN END;
 				d := Address(n.left); IF failed THEN RETURN END;
@@ -733,8 +788,8 @@ MODULE DevCPVarm64;
 				END END
 			| nComp: Statements(n.left,exit); Statements(n.right,exit)
 			| nCall: a := Call(n,TRUE)
-			| nIf:
-				done := C.NewLabel(code); IfParts(n.left,n.right,exit,done); C.Bind(code,done)
+			| nIf,nWith:
+				done := C.NewLabel(code); IfParts(n.left,n.right,exit,done,(n.class = nWith) & (n.subcl = 0)); C.Bind(code,done)
 			| nWhile:
 				start := C.NewLabel(code); done := C.NewLabel(code); C.Bind(code,start);
 				BranchFalse(n.left,done); Statements(n.right,exit); C.Jump(code,start); C.Bind(code,done)
