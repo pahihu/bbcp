@@ -1,10 +1,13 @@
 MODULE Math;
 	(* Darwin implementation of the BlackBox Math interface. *)
-	IMPORT C := DarwinMathLib;
+	IMPORT SYSTEM, C := DarwinMathLib, K := DarwinKernelLib;
 
 	PROCEDURE IsNaN* (x: REAL): BOOLEAN;
+		VAR hi: SET; lo: INTEGER;
 	BEGIN
-		RETURN x # x
+		SYSTEM.GET(SYSTEM.ADR(x) + 4, hi);
+		SYSTEM.GET(SYSTEM.ADR(x), lo);
+		RETURN (hi * {20..30} = {20..30}) & ((hi * {0..19} # {}) OR (lo # 0))
 	END IsNaN;
 
 	PROCEDURE Pi* (): REAL;
@@ -19,7 +22,7 @@ MODULE Math;
 
 	PROCEDURE Sqrt* (x: REAL): REAL;
 	BEGIN
-		ASSERT((x >= 0.0) OR IsNaN(x), 20);
+		IF ~((x >= 0.0) OR IsNaN(x)) THEN K.Raise(143, 0) END;
 		RETURN C.Sqrt(x)
 	END Sqrt;
 
@@ -30,13 +33,13 @@ MODULE Math;
 
 	PROCEDURE Ln* (x: REAL): REAL;
 	BEGIN
-		ASSERT((x >= 0.0) OR IsNaN(x), 20);
+		IF ~((x >= 0.0) OR IsNaN(x)) THEN K.Raise(143, 0) END;
 		RETURN C.Ln(x)
 	END Ln;
 
 	PROCEDURE Log* (x: REAL): REAL;
 	BEGIN
-		ASSERT((x >= 0.0) OR IsNaN(x), 20);
+		IF ~((x >= 0.0) OR IsNaN(x)) THEN K.Raise(143, 0) END;
 		RETURN C.Log(x)
 	END Log;
 
@@ -46,39 +49,42 @@ MODULE Math;
 		ASSERT((x # 0.0) OR (y # 0.0), 21);
 		ASSERT((x # INF) OR (y # 0.0), 22);
 		ASSERT((x # 1.0) OR (ABS(y) # INF), 23);
+		IF IsNaN(y) THEN RETURN y END;
+		(* The original logarithmic definition treats both zeros alike. *)
+		IF x = 0.0 THEN x := 0.0 END;
 		RETURN C.Power(x, y)
 	END Power;
 
 	PROCEDURE Sin* (x: REAL): REAL;
 	BEGIN
-		ASSERT(ABS(x) # INF, 20);
+		IF ABS(x) = INF THEN K.Raise(143, 0) END;
 		IF ABS(x) >= 9223372036854775808.0 THEN RETURN 0.0 END;
 		RETURN C.Sin(x)
 	END Sin;
 
 	PROCEDURE Cos* (x: REAL): REAL;
 	BEGIN
-		ASSERT(ABS(x) # INF, 20);
+		IF ABS(x) = INF THEN K.Raise(143, 0) END;
 		IF ABS(x) >= 9223372036854775808.0 THEN RETURN 1.0 END;
 		RETURN C.Cos(x)
 	END Cos;
 
 	PROCEDURE Tan* (x: REAL): REAL;
 	BEGIN
-		ASSERT(ABS(x) # INF, 20);
+		IF ABS(x) = INF THEN K.Raise(143, 0) END;
 		IF ABS(x) >= 9223372036854775808.0 THEN RETURN 0.0 END;
 		RETURN C.Tan(x)
 	END Tan;
 
 	PROCEDURE ArcSin* (x: REAL): REAL;
 	BEGIN
-		ASSERT((ABS(x) <= 1.0) OR IsNaN(x), 20);
+		IF ~((ABS(x) <= 1.0) OR IsNaN(x)) THEN K.Raise(143, 0) END;
 		RETURN C.ArcSin(x)
 	END ArcSin;
 
 	PROCEDURE ArcCos* (x: REAL): REAL;
 	BEGIN
-		ASSERT((ABS(x) <= 1.0) OR IsNaN(x), 20);
+		IF ~((ABS(x) <= 1.0) OR IsNaN(x)) THEN K.Raise(143, 0) END;
 		RETURN C.ArcCos(x)
 	END ArcCos;
 
@@ -114,13 +120,13 @@ MODULE Math;
 
 	PROCEDURE ArcCosh* (x: REAL): REAL;
 	BEGIN
-		ASSERT((x >= 1.0) OR IsNaN(x), 20);
+		IF ~((x >= 1.0) OR IsNaN(x)) THEN K.Raise(143, 0) END;
 		RETURN C.ArcCosh(x)
 	END ArcCosh;
 
 	PROCEDURE ArcTanh* (x: REAL): REAL;
 	BEGIN
-		ASSERT((ABS(x) <= 1.0) OR IsNaN(x), 20);
+		IF ~((ABS(x) <= 1.0) OR IsNaN(x)) THEN K.Raise(143, 0) END;
 		RETURN C.ArcTanh(x)
 	END ArcTanh;
 
@@ -175,12 +181,12 @@ MODULE Math;
 
 	PROCEDURE Frac* (x: REAL): REAL;
 	BEGIN
-		ASSERT(ABS(x) # INF, 20); RETURN x - Trunc(x)
+		IF ABS(x) = INF THEN K.Raise(143, 0) END; RETURN x - Trunc(x)
 	END Frac;
 
 	PROCEDURE Mod1* (x: REAL): REAL;
 	BEGIN
-		ASSERT(ABS(x) # INF, 20); RETURN x - Floor(x)
+		IF ABS(x) = INF THEN K.Raise(143, 0) END; RETURN x - Floor(x)
 	END Mod1;
 
 	PROCEDURE Sign* (x: REAL): REAL;
@@ -211,10 +217,15 @@ MODULE Math;
 	END Exponent;
 
 	PROCEDURE Real* (m: REAL; e: INTEGER): REAL;
+		VAR s: SET;
 	BEGIN
 		IF m = 0.0 THEN RETURN m END;
 		ASSERT(~IsNaN(m) & (ABS(m) >= 1.0) & (ABS(m) < 2.0), 20);
-		IF e = MAX(INTEGER) THEN RETURN CopySign(INF, m) END;
+		IF e = MAX(INTEGER) THEN
+			SYSTEM.GET(SYSTEM.ADR(m) + 4, s);
+			SYSTEM.PUT(SYSTEM.ADR(m) + 4, s + {20..30});
+			RETURN m
+		END;
 		RETURN C.Scale(m, e)
 	END Real;
 

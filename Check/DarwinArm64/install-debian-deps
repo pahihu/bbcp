@@ -58,6 +58,17 @@ exec clang --target=aarch64-linux-gnu --sysroot="$r" -fuse-ld=lld -static \
   -L"$r/usr/lib/aarch64-linux-gnu" "$@"
 CC
 chmod +x "$cross/cc"
+# The document foundation resolves real libm via dlopen. Use an ELF dynamic
+# runner, not the otherwise convenient static cross-test launcher.
+sed 's/-static / /' "$cross/cc" > "$cross/cc-dynamic"
+mkdir -p "$cross/qemu-root/lib"
+ln -sf "$cross/root/usr/aarch64-linux-gnu/lib/ld-linux-aarch64.so.1" "$cross/qemu-root/lib/ld-linux-aarch64.so.1"
+cat > "$cross/qemu-dynamic" <<'QEMU'
+#!/bin/sh
+r="$HOME/bbcp-cross"
+exec qemu-aarch64 -L "$r/qemu-root" -E LD_LIBRARY_PATH="$r/root/usr/aarch64-linux-gnu/lib:$r/root/usr/lib/aarch64-linux-gnu" "$@"
+QEMU
+chmod +x "$cross/cc-dynamic" "$cross/qemu-dynamic"
 . "$host/env.sh"
 clang --version
 pkg-config --modversion libffi

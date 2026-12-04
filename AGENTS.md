@@ -227,3 +227,18 @@ temporary C structs) when changing metadata. For the currently selected
   from unrelated foreign or revoked code must remain unhandled. Statically
   linked modules outside the original protected entry range are not yet
   registered. Keep this limitation explicit.
+
+- Run `Check/DarwinArm64/run-native-document-foundation /path/to/foundation-image`
+  to compile the complete Darwin Math, original Strings and prepared Dialog
+  sources with the direct native command compiler. On Linux this test must
+  use the dynamically linked AArch64 mapper and real target libm, not
+  substitute mathematical fixtures. The Debian dependency installer creates
+  cc-dynamic and qemu-dynamic for this purpose; alternatively set
+  AARCH64_DYNAMIC_CC and QEMU_AARCH64 for a suitable cross sysroot.
+  Preserve Math's binary64 exceptional encodings and original domain trap
+  143, plus the numbered Power and Real preconditions. Dialog's source
+  export adapts runtime concatenation to a GC-owned exact-length array and
+  explicitly bounds untagged string views; keep the original ODC untouched.
+  Test real resource files, GC, lists/trees and both Mach-O mappings.
+  General aggregate SYSTEM.VAL lowering remains a blocker for Stores.WriteReal;
+  do not change the persistent file representation to work around it.

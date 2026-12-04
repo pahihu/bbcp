@@ -1722,3 +1722,40 @@ The supplied image contains the relinked native compiler and original
 foundation OCFs and OSFs. No physical macOS execution is claimed.
 Stores, Models, Views and the actual GTK2 platform remain to be ported;
 Math's x87 dependencies, Strings and Dialog are next prerequisites.
+
+## Native document foundation
+
+Starting with the native foundation image, run:
+
+```sh
+tar xzf Check/bbcp-arm64-native-foundation-image.tar.gz
+Check/DarwinArm64/run-native-document-foundation foundation-image
+```
+
+On non-root Debian, first run the dependency installer and source
+`$HOME/bbcp-deps/env.sh`. The document witness uses the dynamic cross
+mapper so that the native OCF loader resolves real AArch64 libm symbols.
+The Linux test exercises the already signed Mach-O command compiler at
+two separate mappings; it does not execute the Mach-O through real dyld.
+
+The native compiler compiles DarwinMathLib, Math, the original Strings
+source, the original Dialog source with a small checked export adapter,
+and NativeDocumentFoundation. The original x87 Math is replaced by CP
+wrappers around libm with explicit Kernel trap 143 for invalid domains.
+The original Power/Real numbered assertions, signed zeros, infinity,
+subnormal decomposition and explicit NaN encoding are retained. libm
+does not promise bit-for-bit x87 rounding on every transcendental input.
+Compiler-wide floating-point exception support is separate work.
+
+Dialog's concatenation adapter produces a GC-owned exact-length character
+array, and explicitly scans untagged string pointers to their terminator.
+The regression exercises original ODC resource files, module-specific
+resource names, resource lookup after collection, list and tree operations,
+integer/real conversions and a caught Math domain trap. It does not yet
+exercise all Dialog hooks, localization merges or rendering.
+
+The next original module probe is Stores (then Sequencers and Models).
+The native backend currently reports `unsupported designator` in
+`Stores.WriteReal`, which uses `SYSTEM.VAL` to reinterpret a scalar REAL
+as an eight-byte array. General aggregate reinterpretation and the reverse
+read-side operation must preserve the original serialized representation.

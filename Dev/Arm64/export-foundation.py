@@ -120,7 +120,7 @@ def read(path):
 def main():
     repo = pathlib.Path(__file__).resolve().parents[2]
     out = pathlib.Path(sys.argv[1])
-    for name in ("Dates", "Fonts", "Log", "Ports", "Services"):
+    for name in ("Dates", "Fonts", "Log", "Ports", "Services", "Strings", "Dialog"):
         source = read(repo / "System" / "Mod" / (name+".odc"))
         if name == "Services":
             # The shared LP64 frontend types SYSTEM.TYP as INTEGER.
@@ -130,6 +130,46 @@ def main():
                 if source.count(old) != count:
                     raise ValueError("Services source changed: "+old)
                 source = source.replace(old, f"SYSTEM.VAL(SYSTEM.ADDRESS, {old})")
+        if name == "Dialog":
+            # The native backend has not yet implemented general string
+            # concatenation expressions. Preserve the complete strings using
+            # a GC-owned, exactly sized temporary rather than clipping logs.
+            helper = """	PROCEDURE Join (IN a, b, c, d, e: ARRAY OF CHAR): JoinString;
+		VAR p: JoinString; n, i: INTEGER;
+		PROCEDURE Append (IN s: ARRAY OF CHAR);
+			VAR j: INTEGER;
+		BEGIN
+			j := 0; WHILE s[j] # 0X DO p[i] := s[j]; INC(i); INC(j) END
+		END Append;
+	BEGIN
+		n := LEN(a$) + LEN(b$) + LEN(c$) + LEN(d$) + LEN(e$) + 1;
+		NEW(p, n); i := 0;
+		Append(a); Append(b); Append(c); Append(d); Append(e);
+		p[i] := 0X; RETURN p
+	END Join;
+
+"""
+            anchor = "\tPROCEDURE ReadStringFile"
+            # TYPE declarations must precede the procedure declarations.
+            source = source.replace("\tTYPE", "\tTYPE JoinString = POINTER TO ARRAY OF CHAR;\n", 1)
+            source = source.replace(anchor, helper + anchor, 1)
+            replacements = (
+                ("'key not unique: \"#' + subsys + \":\" + tab.key[i] + '\"'", "Join('key not unique: \"#', subsys, \":\", tab.key[i]^$, '\"')^", 1),
+                ("'resource file not found: \"#' + mod + \":\" + in + '\"'", "Join('resource file not found: \"#', mod, \":\", in, '\"')^", 1),
+                ("'key not found: \"#' + mod + \":\" + in + '\"'", "Join('key not found: \"#', mod, \":\", in, '\"')^", 2),
+                ('key + "[" + s + "]"', 'Join(key, "[", s, "]", "")^$', 1),
+                ('Files.dir.GetFileName(mod + stringSuffix,', 'name := Join(mod, stringSuffix, "", "", "")^$; Files.dir.GetFileName(name,', 1),
+            )
+            # Explicit $ views give untagged interior pointers a NUL bound.
+            replacements += (
+                ('tab.key[i]^ = tab.key[i + 1]^', 'tab.key[i]^$ = tab.key[i + 1]^$', 1),
+                ('tab.key[k]^ < in', 'tab.key[k]^$ < in', 1),
+                ('tab.key[j]^ = in', 'tab.key[j]^$ = in', 1),
+            )
+            for old, new, count in replacements:
+                if source.count(old) != count:
+                    raise ValueError("Dialog source changed: " + old)
+                source = source.replace(old, new)
         (out / (name+".cp")).write_text(source, encoding="utf-8")
 
 if __name__ == "__main__":
