@@ -1,0 +1,101 @@
+#!/bin/sh
+# Start with the supplied native image; no AMD64 compiler is invoked.
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+[ "$#" -le 1 ] || { echo "Usage: $0 [native-macho-image.tar.gz]" >&2; exit 2; }
+archive=${1:-$repo/Check/bbcp-arm64-native-macho-image.tar.gz}
+work=$(mktemp -d)
+trap 'if [ "${BBCP_LINK_KEEP:-0}" = 1 ]; then echo "Static linker work: $work"; else rm -rf "$work"; fi' EXIT
+tar -xzf "$archive" -C "$work"
+image="$work/macho-image"
+[ -f "$image/image.h" ] && [ -f "$image/Native/Code/MachORecompile.ocf" ]
+# Use the archive's existing native source compile command as an install
+# slot. Restore its original source before packaging the resulting image.
+cp "$image/CPMachO.cp" "$work/CPMachO.original"
+compile() {
+    cp "$1" "$image/CPMachO.cp"
+    log="$work/$(basename "$1").log"
+    "$tests/run-native-image" "$image" NativeMachORecompile > "$log" 2>&1 || {
+        cat "$log" >&2; exit 1;
+    }
+    cat "$log"
+    test "$(grep -c 'arm64 OCF translation complete' "$log" || :)" -eq 1
+}
+compile "$repo/Dev/Arm64/CPLinkArm64.cp"
+compile "$tests/NativeStaticLink.cp"
+compile "$tests/NativeLinkSystem.cp"
+compile "$tests/NativeLinkReject.cp"
+compile "$tests/NativeLinkRecompile.cp"
+cp "$work/CPMachO.original" "$image/CPMachO.cp"
+cp "$repo/Dev/Arm64/CPLinkArm64.cp" "$image/"
+"$tests/run-native-image" "$image" NativeStaticLink > "$work/link.log" 2>&1 || {
+    cat "$work/link.log" >&2; exit 1;
+}
+cat "$work/link.log"
+paths() { sed -n 's/.*L.Add(im,"\([^"]*\)");/\1/p' "$1"; }
+# The Python implementation is only an independent oracle, not a producer
+# of the image actually used for the restart.
+# The paths are repository-controlled ASCII paths without whitespace.
+set -- $(paths "$tests/NativeStaticLink.cp")
+python3 "$repo/Dev/Arm64/link-bootstrap.py" "$image" "$repo/Darwin/arm64/bootstrap.c" "$work/runtime-oracle.h" "$@"
+cmp "$work/runtime-oracle.h" "$image/native-image.h"
+python3 - "$image/native-image.h" "$work/link.log" <<'PY'
+import pathlib, re, sys
+text = pathlib.Path(sys.argv[1]).read_text()
+log = pathlib.Path(sys.argv[2]).read_text()
+rebase = text.split("static const uintptr_t internal_fixes[] = {\n")[1].split("};")[0].count("ULL,")
+foreign = text.split("static const struct foreign_fix foreign_fixes[] = {\n")[1].split("};")[0].count("ULL,")
+assert f"rebase sites: {rebase}" in log and f"foreign sites: {foreign}" in log
+print(f"Native runtime image: {rebase} internal fixups, {foreign} foreign bindings; byte-identical oracle")
+PY
+
+python3 "$tests/make-link-rejections.py" "$image" "$work/bad"
+ulimit -c 0
+for bad in "$work/bad/"*.ocf; do
+    cp "$bad" "$image/Reject.ocf"
+    if "$tests/run-native-image" "$image" NativeLinkReject > "$work/reject.log" 2>&1; then
+        cat "$work/reject.log" >&2; echo "Accepted malformed $(basename "$bad")" >&2; exit 1
+    fi
+    # An unrelated build failure does not count as a rejection. The
+    # launcher must have executed and trapped on an assertion.
+    grep -Eq 'Trace/breakpoint trap|SIGTRAP|trace trap' "$work/reject.log"
+    test ! -e "$image/rejected-image.h"
+    echo "Rejected $(basename "$bad")"
+done
+rm "$image/Reject.ocf"
+
+"$tests/run-native-image" "$image" NativeLinkSystem
+set -- $(paths "$tests/NativeLinkSystem.cp")
+test "$#" -eq 24
+python3 "$repo/Dev/Arm64/link-bootstrap.py" "$image" "$repo/Darwin/arm64/bootstrap.c" "$work/system-oracle.h" "$@"
+cmp "$work/system-oracle.h" "$image/system-image.h"
+echo "Complete 24-module native static image is byte-identical to oracle"
+# Restart with the CP-linked image. Delete all 24 corresponding OCFs
+# from the execution copy so that the dynamic loader cannot mask a
+# missing or incorrectly initialized static compiler component.
+static="$work/linked-image"
+mkdir "$static"
+cp -R "$image/." "$static/"
+mv "$static/system-image.h" "$static/image.h"
+rm "$static/native-image.h"
+for m do rm "$static/$m"; done
+for m in Parsed Dep Dyn; do
+    rm "$static/Native/Sym/$m.osf" "$static/Native/Code/$m.ocf"
+done
+"$tests/run-native-image" "$static" NativeCompiler
+for m in Parsed Dep Dyn; do
+    cmp "$image/Native/Sym/$m.osf" "$static/Native/Sym/$m.osf"
+done
+for m in DirectSmoke DirectCompound DirectStrings; do rm "$static/$m.macho"; done
+"$tests/run-native-image" "$static" NativeMachO
+python3 "$tests/check-native-macho.py" "$static"
+# Restore the OCFs for distribution/relinking, after the proof that
+# the compiler and writer really executed from the linked image.
+for m do cp "$image/$m" "$static/$m"; done
+# The static linker itself can recreate the entire embedded image.
+"$tests/run-native-image" "$static" NativeLinkSystem
+cmp "$static/system-image.h" "$static/image.h"
+rm "$static/system-image.h"
+echo "Embedded linker reproduced its own complete image"
+echo "Native static compiler, Kernel and Mach-O writer executed successfully"

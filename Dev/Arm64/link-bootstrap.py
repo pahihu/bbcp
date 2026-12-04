@@ -184,6 +184,10 @@ if len(sys.argv) >= 4:
     # Encode internal relocations explicitly. Foreign pointers are resolved at runtime.
     external = {site for site, _ in foreign_sites}
     internal = sorted(site for site in pointer_sites - external if read(site))
+    # Runtime resolves foreign slots by name. Leave deterministic zero
+    # placeholders rather than synthetic resolver tokens in the image.
+    for site in external:
+        write(site, 0)
     origin = 0x100000000
     def offset(addr):
         assert any(base <= addr <= base + len(data) for base, data in segments.items()), hex(addr)

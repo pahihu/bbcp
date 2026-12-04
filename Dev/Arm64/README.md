@@ -1485,3 +1485,51 @@ does not expose POSIX file mode. Linux verification checks generated
 bytes and code, not the Apple kernel/dyld acceptance path. Multi-module
 OCF linking, Darwin runtime import binding and a direct Mach-O compiler
 executable remain future work.
+
+### Native multi-module OCF static linker
+
+`DevCPLinkArm64.cp` resolves processor-13 OCF modules, using the original
+Kernel descriptor/export layout and dependency-ordered modules. It
+decodes signed-number fixup chains, resolves allocation sites,
+private/anonymous and exported type references, procedure and global
+variable references and fingerprint-checked imports. All absolute
+internal pointers become image-relative offsets; foreign references
+remain named zero-valued slots to bind at startup. It generates the
+existing relocatable `image.h` format through Files, without Python.
+
+The sealed image API is independent of C header serialization:
+
+- `New`, `Add` (dependency-ordered OCF paths), `Seal`
+- `SegmentCount`, `SegmentInfo`, `ReadSegment`
+- `ExportOffset`, `NextFixup` (internal rebases and foreign bindings)
+- `WriteHeader` (compatibility with the existing host launcher)
+
+The linker is currently a bounded, little-endian LP64 bootstrap linker
+(up to 64 modules, one MiB per section); malformed objects assert
+before an output header is registered. Only the existing
+`$bbcp-kernel` foreign interface is accepted; symbol names are
+resolved by the launcher. It does not yet write Mach-O segments or
+dyld binding records.
+
+```sh
+BBCP_LINK_KEEP=1 Check/DarwinArm64/run-native-static-link
+```
+
+The test uses `Check/bbcp-arm64-native-macho-image.tar.gz` by default,
+or accepts a path to that archive. It compiles the linker and its
+drivers using the native compiler, compares six-module runtime and
+24-module full-system images byte-for-byte against the independent
+Python oracle, rejects seven malformed OCF variants, and reboots the
+full image with all 24 linked OCFs absent. The embedded compiler
+compiles fresh application OCFs and the embedded Mach-O writer emits
+three signed standalone executables, independently audited and
+executed at two slides. The restored OCFs in the retained
+`linked-image/` allow later native relinking. The embedded linker then reproduces
+its entire 24-module image byte-for-byte.
+
+`run-native-self-host --system` also now regenerates the CP linker and
+uses the CP-linked image to reboot the native-regenerated runtime.
+Python remains the seed linker and verification oracle. The
+OS/ABI C bridge and C launcher still build/load the statically linked
+image; native dyld rebases/binds and direct Mach-O packaging of all
+OCF modules are the next stage.

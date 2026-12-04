@@ -168,3 +168,17 @@ temporary C structs) when changing metadata. For the currently selected
   assignments, actual value parameters and return expressions (including
   integer to REAL/SHORTREAL and SHORTREAL to REAL). Do not fix compiler
   constant folding by weakening language arithmetic or assertion checks.
+
+- Run `Check/DarwinArm64/run-native-static-link` with the supplied
+  native Mach-O image archive. It compiles DevCPLinkArm64 and the link
+  commands entirely within the native compiler, compares six- and
+  24-module image headers against the Python oracle, rejects malformed
+  OCFs, and boots the statically linked compiler without the 24 OCF
+  files. The `run-native-self-host --system` path also regenerates the
+  CP linker and uses its output to restart the regenerated runtime.
+  Keep original LP64 symbol fingerprints, relocation chains, import
+  counts, metadata and foreign-bind names; never bake host addresses
+  into the serialized image. The sealed image API exposes segments,
+  offsets and fixups for a future direct Mach-O backend. The initial
+  cross-bootstrap and test oracle still use Python; the C launcher
+  still maps the image and supplies the platform/foreign bindings.

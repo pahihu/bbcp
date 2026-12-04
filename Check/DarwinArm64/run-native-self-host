@@ -16,7 +16,8 @@ a="$repo/Dev/Arm64"
 set --
 if [ "$mode" = --system ]; then
     set -- "$tests/NativeSystemRecompile.cp" "$tests/NativeFiles.cp" "$tests/NativeHeap.cp" \
-        "$a/CPMachO.cp" "$tests/NativeMachORecompile.cp" "$tests/NativeMachO.cp"
+        "$a/CPMachO.cp" "$tests/NativeMachORecompile.cp" "$tests/NativeMachO.cp" \
+        "$a/CPLinkArm64.cp" "$tests/NativeLinkRecompile.cp" "$tests/NativeStaticLink.cp"
 fi
 "$a/build-native-image" "$work/image" "$repo/System/Mod/Utf.odc" \
     "$s/Librarian.cp" "$a/CompilerLog.cp" "$s/CPM.cp" "$s/CPT.cp" \
@@ -126,9 +127,24 @@ if [ "$mode" = --system ]; then
     cmp "$work/runtime-oracle/Darwin/KernelLib.osf" "$image/Darwin/Sym/KernelLib.osf"
     # Replace the embedded bootstrap too: otherwise testing only OCF
     # replacement would silently keep the cross-generated Kernel in use.
-    python3 "$a/link-bootstrap.py" "$image" "$repo/Darwin/arm64/bootstrap.c" "$image/image.h" \
+    # Regenerate the CP linker with the self-hosted compiler, then execute
+    # it to link the regenerated runtime. Python is now only the oracle.
+    cp "$a/CPLinkArm64.cp" "$image/"
+    cp "$image/Dev/Sym/CPLinkArm64.osf" "$work/linker-oracle.osf"
+    touch -t 199901010000 "$image/Dev/Code/CPLinkArm64.ocf"
+    "$tests/run-native-image" "$image" NativeLinkRecompile > "$work/linker.log" 2>&1 || {
+        cat "$work/linker.log" >&2; exit 1;
+    }
+    cat "$work/linker.log"
+    test "$(grep -c 'arm64 OCF translation complete' "$work/linker.log" || :)" -eq 1
+    test "$image/Dev/Code/CPLinkArm64.ocf" -nt "$work/old"
+    cmp "$work/linker-oracle.osf" "$image/Dev/Sym/CPLinkArm64.osf"
+    "$tests/run-native-image" "$image" NativeStaticLink
+    python3 "$a/link-bootstrap.py" "$image" "$repo/Darwin/arm64/bootstrap.c" "$work/runtime-oracle.h" \
         System/Code/Kernel.ocf Darwin/Code/PlatformHooks.ocf Darwin/Code/Platform.ocf \
         System/Code/Files.ocf Darwin/Code/BootFiles.ocf Std/Code/Loader.ocf
+    cmp "$work/runtime-oracle.h" "$image/native-image.h"
+    mv "$image/native-image.h" "$image/image.h"
     "$tests/run-native-image" "$image" NativeFiles
     test -d "$image/files-test/child"
     test -z "$(find "$image/files-test" -type f -print)"
