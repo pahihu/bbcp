@@ -193,3 +193,12 @@ temporary C structs) when changing metadata. For the currently selected
   the audited streams and executes LC_MAIN at two independent mappings;
   on Darwin, use codesign and the real dyld loader. Keep RX and RW
   distinct; do not introduce dyld text fixups or change Kernel metadata.
+
+- Run `Check/DarwinArm64/run-native-command-macho` for the direct
+  command-line compiler, complete runtime/compiler regeneration from
+  LC_MAIN, second-generation direct Mach-O restart, reflective command
+  dispatch, nonzero error statuses and original Kernel.Quit/CLOSE.
+  Preserve the C argc/argv calling convention across all initialization
+  calls; do not mistake C argv for the CP BootInfo string array. The
+  Linux mapper must only decode and apply signed Mach-O fixups, not
+  substitute code or the original C launcher after the bootstrap.

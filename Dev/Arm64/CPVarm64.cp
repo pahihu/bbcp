@@ -1774,6 +1774,7 @@ MODULE DevCPVarm64;
 			END
 		ELSE Error("parse or type error")
 		END;
+		IF ~DevCPM.noerr THEN failed := TRUE END;
 		T.Close; IF p # lp64Symbols THEN T.processor := p; T.InitDefault END;
 		DevCPB.typSize := typeSize; DevCPM.Close
 	END Translate;
@@ -1825,4 +1826,7 @@ MODULE DevCPVarm64;
 	PROCEDURE CompileOCF* (sourceName: Files.Name);
 	BEGIN CompileMode(sourceName,TRUE)
 	END CompileOCF;
+	PROCEDURE CompileOCFChecked* (sourceName: Files.Name): BOOLEAN;
+	BEGIN CompileMode(sourceName,TRUE); RETURN ~failed
+	END CompileOCFChecked;
 END DevCPVarm64.

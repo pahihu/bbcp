@@ -1582,3 +1582,56 @@ codesign --verify --strict --verbose bbcp-linked.macho
 The executable runs the NativeCompiler witness and returns zero if the
 three translations and application assertions pass. Physical Apple
 Silicon execution remains to be verified.
+
+### Command-line compiler and second-generation direct Mach-O
+
+The new `DevCPCommand` module supplies the typed entry
+`Run*(argc: INTEGER; argv: LONGINT): INTEGER` for
+`DevCPMachO.WriteCommandImage(im, fileName, "DevCPCommand")`.
+The entry stub preserves the native C argument registers across all
+statically linked module initializers and calls this CP procedure.
+The old `WriteImage` witness entry remains unchanged. The raw C vector
+is not installed into the incompatible CP `Kernel.BootInfo.argv` field.
+
+The headless executable accepts:
+
+```sh
+./bbcp-generation2.macho compile Parsed.cp NativeDep.cp NativeDyn.cp
+./bbcp-generation2.macho NativeCompiler
+./bbcp-generation2.macho NativeCommandWitness Test
+./bbcp-generation2.macho NativeLinkCommand Link
+```
+
+The working directory is the image/OCF root. Module names and exported
+command names must be CP identifiers. Arguments are bounded ASCII
+strings (up to 255 characters); Unicode paths and application argument
+forwarding are not implemented. The compiler's checked entry returns
+failure on parse, type, code generation or object/symbol publication
+errors. The dispatcher uses the original Kernel loader and command
+signature check; every normal invocation exits through Kernel.Quit,
+which runs the original module terminators and finalizers. Usage errors
+return 2, missing modules/commands and failed compilations return 1.
+
+`Check/DarwinArm64/run-native-command-macho` bootstraps the new CLI
+using the preceding direct-static Mach-O image archive and the old
+native launcher (once). All subsequent compilation/relinking is done by
+the actual directly linked executable code. It deletes the 25 linked
+OCF files, regenerates the 25 runtime/compiler modules, the foreign
+interface and the link command, compares all 25 regenerated OSFs to
+their prior bytes, and then generates a second-generation Mach-O.
+It removes the 25 OCFs again before testing that executable's compiler,
+dynamic module loading, command dispatch, error statuses and CLOSE.
+The regenerated OCFs are restored after successful testing for future
+relinking.
+
+```sh
+BBCP_LINK_KEEP=1 Check/DarwinArm64/run-native-command-macho
+```
+
+On Linux this runs the actual entry code at independent mappings after
+applying the audited dyld streams, with real argc and argv. On macOS
+it calls the real executable directly, using the separately built
+`libbbcp-kernel.dylib`. Physical Darwin/dyld verification is still
+required. The initial CP command driver links the fixed headless
+system module set; general user-defined link manifests remain future
+work.

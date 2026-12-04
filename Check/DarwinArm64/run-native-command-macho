@@ -1,0 +1,131 @@
+#!/bin/sh
+# Bootstrap once with the prior image's native launcher, then regenerate and
+# relink the entire system from the actual directly linked Mach-O entry.
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+[ "$#" -le 1 ] || { echo "Usage: $0 [direct-static-macho-image.tar.gz]" >&2; exit 2; }
+archive=${1:-$repo/Check/bbcp-arm64-direct-static-macho-image.tar.gz}
+work=$(mktemp -d)
+trap 'if [ "${BBCP_LINK_KEEP:-0}" = 1 ]; then echo "Command Mach-O work: $work"; else rm -rf "$work"; fi' EXIT
+tar -xzf "$archive" -C "$work"
+image="$work/macho-image"
+# The prior archive contains the prepared native frontend source, not the
+# editor-dependent source. Apply exactly the two changes now also present
+# in the repository's source/preparation script.
+python3 - "$image/CPVarm64.cp" <<'PY'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1])
+s=p.read_text()
+a="    PROCEDURE CompileStandalone*"
+b="\t\tT.Close; IF p # lp64Symbols"
+assert s.count(a)==s.count(b)==1 and "CompileOCFChecked" not in s
+s=s.replace(a,"    PROCEDURE CompileOCFChecked* (sourceName: Files.Name): BOOLEAN;\n    BEGIN CompileOCF(sourceName); RETURN ~failed END CompileOCFChecked;\n\n"+a)
+s=s.replace(b,"\t\tIF ~DevCPM.noerr THEN failed := TRUE END;\n"+b)
+p.write_text(s)
+PY
+compile_seed() {
+    cp "$1" "$image/CPMachO.cp"
+    "$tests/run-native-image" "$image" NativeMachORecompile > "$work/compile.log" 2>&1 || {
+        cat "$work/compile.log"; exit 1;
+    }
+    cat "$work/compile.log"
+    test "$(grep -c 'arm64 OCF translation complete' "$work/compile.log" || :)" -eq 1
+}
+compile_seed "$image/CPVarm64.cp"
+compile_seed "$repo/Dev/Arm64/CPMachO.cp"
+compile_seed "$repo/Dev/Arm64/CPCommand.cp"
+compile_seed "$tests/NativeLinkCommand.cp"
+compile_seed "$tests/NativeLinkCommandSeed.cp"
+cp "$repo/Dev/Arm64/CPMachO.cp" "$repo/Dev/Arm64/CPCommand.cp" "$tests/NativeLinkCommand.cp" "$tests/NativeCommandWitness.cp" "$image/"
+"$tests/run-native-image" "$image" NativeLinkCommandSeed
+mv "$image/bbcp-command.macho" "$image/bbcp-generation1.macho"
+
+case "$(uname -s):$(uname -m)" in
+    Darwin:arm64) make -C "$repo/Darwin/arm64" kernel-shared BUILD="$image";;
+    Linux:*) cc=${AARCH64_CC:-aarch64-linux-gnu-gcc}
+        if [ "$(uname -m)" = aarch64 ]; then cc=${AARCH64_CC:-cc}; fi;;
+    *) echo "Unsupported execution host" >&2; exit 1;;
+esac
+prepare() {
+    gen=$1
+    python3 "$tests/check-linked-macho.py" "$image/bbcp-generation$gen.macho" "$work/audit$gen"
+    if [ "$(uname -s)" = Darwin ]; then
+        chmod +x "$image/bbcp-generation$gen.macho"
+        codesign --verify --strict --verbose "$image/bbcp-generation$gen.macho"
+    else
+        "$cc" -O2 -fno-omit-frame-pointer -I"$repo/Darwin/arm64" -I"$work/audit$gen" \
+            "$tests/command-macho-run.c" "$repo/Darwin/arm64/bootimage.c" \
+            "$repo/Darwin/arm64/kernel.c" "$repo/Darwin/arm64/platform.c" \
+            "$repo/Darwin/arm64/foreign.c" "$repo/Darwin/arm64/bootstrap.c" \
+            -lffi -ldl -lm -pthread -o "$work/audit$gen/run"
+    fi
+}
+run() (
+    gen=$1; slide=$2; shift 2
+    cd "$image"
+    if [ "$(uname -s)" = Darwin ]; then
+        "./bbcp-generation$gen.macho" "$@"
+    elif [ "$(uname -m)" = aarch64 ]; then
+        "$work/audit$gen/run" "$work/audit$gen/mapped.bin" "$slide" "$@"
+    else
+        "${QEMU_AARCH64:-qemu-aarch64}" "$work/audit$gen/run" "$work/audit$gen/mapped.bin" "$slide" "$@"
+    fi
+)
+expect() {
+    expected=$1; shift
+    rc=0; run "$@" > "$work/command.log" 2>&1 || rc=$?
+    cat "$work/command.log"
+    test "$rc" -eq "$expected"
+}
+prepare 1
+# Verify all system OCFs really have to be regenerated; preserve OSFs as
+# source interfaces and independently compare the resulting fingerprints.
+sed -n 's/.*L.Add(im,"\([^"]*\)");/\1/p' "$tests/NativeLinkCommand.cp" > "$work/modules"
+test "$(wc -l < "$work/modules")" -eq 25
+while IFS= read -r o; do
+    s=$(printf '%s' "$o" | sed 's|/Code/|/Sym/|;s/\.ocf$/.osf/')
+    mkdir -p "$work/oracle/$(dirname "$s")"
+    cp "$image/$s" "$work/oracle/$s"
+    rm "$image/$o"
+done < "$work/modules"
+expect 0 1 0 compile Kernel.cp DarwinKernelLib.cp DarwinPlatformHooks.cp DarwinPlatform.cp Files.cp DarwinBootFiles.cp Loader.cp \
+    Utf.cp Librarian.cp CompilerLog.cp CPM.cp CPT.cp ScannerMath.cp ScannerChars.cp CPS.cp CPB.cp CPP.cp CompilerDates.cp \
+    CPEarm64.cp CPLP64.cp CPLarm64.cp CPCarm64.cp CPVarm64.cp CPLinkArm64.cp CPMachO.cp CPCommand.cp NativeLinkCommand.cp
+test "$(grep -c 'arm64 OCF translation complete' "$work/command.log")" -eq 26
+test "$(grep -c 'arm64 interface translation complete' "$work/command.log")" -eq 1
+while IFS= read -r o; do
+    s=$(printf '%s' "$o" | sed 's|/Code/|/Sym/|;s/\.ocf$/.osf/')
+    test -s "$image/$o"
+    cmp "$image/$s" "$work/oracle/$s"
+done < "$work/modules"
+expect 0 1 1 NativeLinkCommand Link
+mv "$image/bbcp-command.macho" "$image/bbcp-generation2.macho"
+prepare 2
+# Reboot the second generation with no linked OCFs at all.
+while IFS= read -r o; do
+    mkdir -p "$work/regenerated/$(dirname "$o")"
+    mv "$image/$o" "$work/regenerated/$o"
+done < "$work/modules"
+expect 0 2 0 compile NativeCommandWitness.cp
+expect 0 2 1 NativeCommandWitness Test
+grep -q '^Module initialized$' "$work/command.log"
+grep -q '^Command executed$' "$work/command.log"
+grep -q '^Module closed$' "$work/command.log"
+expect 1 2 0 NativeCommandWitness NotCommand
+grep -q '^Not an exported command:' "$work/command.log"
+grep -q '^Module closed$' "$work/command.log"
+expect 2 2 1
+expect 1 2 0 compile DoesNotExist.cp
+expect 1 2 1 DoesNotExist
+printf 'MODULE Invalid; BEGIN illegal END Invalid.\n' > "$image/Invalid.cp"
+expect 1 2 0 compile Invalid.cp
+# Rebuild the fresh application witness and exercise its GC + dynamic loader.
+cp "$tests/NativeCompiler.cp" "$image/"
+for m in Compiler Parsed Dep Dyn; do rm -f "$image/Native/Code/$m.ocf"; done
+expect 0 2 1 compile NativeCompiler.cp
+expect 0 2 0 NativeCompiler
+test "$(grep -c 'arm64 OCF translation complete' "$work/command.log")" -eq 3
+while IFS= read -r o; do mv "$work/regenerated/$o" "$image/$o"; done < "$work/modules"
+echo "Second-generation directly linked compiler, commands and CLOSE verified"

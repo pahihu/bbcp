@@ -214,6 +214,9 @@ section("\tPROCEDURE CompileMode", "END DevCPVarm64.", """    PROCEDURE CompileO
         END
     END CompileOCF;
 
+    PROCEDURE CompileOCFChecked* (sourceName: Files.Name): BOOLEAN;
+    BEGIN CompileOCF(sourceName); RETURN ~failed END CompileOCFChecked;
+
     PROCEDURE CompileStandalone* (sourceName: Files.Name; OUT result: C.Code);
         VAR loc: Files.Locator; f: Files.File;
     BEGIN

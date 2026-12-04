@@ -264,7 +264,7 @@ BEGIN
  RETURN res=0
 END FinishImage;
 
-PROCEDURE WriteImage*(im: L.Image; fileName: Files.Name): BOOLEAN;
+PROCEDURE WriteLinked(im: L.Image; fileName: Files.Name; IN commandModule: L.Name): BOOLEAN;
  VAR map: Layouts; data,reb,bind: Buffer; tmp: POINTER TO ARRAY OF BYTE;
      name: L.Name; h: Digest; f: Files.File; w: Files.Writer; loc: Files.Locator;
      n,i,j,k,p,q,r,b,idx,rd,site,slot,textEnd,dataEnd,got,boot,head,desc,target,
@@ -334,11 +334,27 @@ BEGIN
  Byte(reb^,r,0); Byte(bind^,b,0);
  (* LC_MAIN preserves its caller's frame and invokes module bodies in
     dependency order, just like the original bootstrap launcher. *)
- p:=entry; W(data^,p,0A9BF7BFDH); W(data^,p,910003FDH);
+ p:=entry;
+ IF commandModule="" THEN W(data^,p,0A9BF7BFDH)
+ ELSE
+  W(data^,p,0A9BE7BFDH); (* stp fp,lr,[sp,#-32]! *)
+  W(data^,p,0A90153F3H); (* stp x19,x20,[sp,#16] *)
+  W(data^,p,0AA0003F3H); W(data^,p,0AA0103F4H) (* mov x19,x0; mov x20,x1 *)
+ END;
+ W(data^,p,910003FDH);
  FOR i:=0 TO n DIV 4-1 DO
   target:=map[4*i+2].off; W(data^,p,A64.Branch(TRUE,target-p))
  END;
- W(data^,p,52800000H); W(data^,p,0A8C17BFDH); W(data^,p,0D65F03C0H);
+ IF commandModule="" THEN
+  W(data^,p,52800000H); W(data^,p,0A8C17BFDH)
+ ELSE
+  (* Restore the original LC_MAIN argc/argv and call the typed CP dispatcher. *)
+  W(data^,p,0AA1303E0H); W(data^,p,0AA1403E1H);
+  target:=Translate(map,n,L.ExportOffset(im,commandModule,"Run"));
+  W(data^,p,A64.Branch(TRUE,target-p));
+  W(data^,p,0A94153F3H); W(data^,p,0A8C27BFDH)
+ END;
+ W(data^,p,0D65F03C0H); ASSERT(p<=entry+1024);
  (* Linkedit and signature are constructed after all pointer slots. *)
  linkOff:=dataEnd; rebOff:=linkOff; bindOff:=rebOff+r;
  symOff:=(bindOff+b+7) DIV 8*8; strOff:=symOff+16;
@@ -347,7 +363,17 @@ BEGIN
  (* The initial data buffer contains the mapped sections. Extend it
     into the final file without changing any VM/file offsets. *)
  RETURN FinishImage(data,reb,bind,r,b,textEnd,dataEnd,rebOff,bindOff,symOff,strOff,sigOff,slots,cdSize,sigSize,total,fileName)
-END WriteImage;
+END WriteLinked;
+
+PROCEDURE WriteImage*(im: L.Image; fileName: Files.Name): BOOLEAN;
+BEGIN RETURN WriteLinked(im,fileName,"") END WriteImage;
+
+(* commandModule exports Run*(argc: INTEGER; argv: LONGINT): INTEGER.
+   argv is the native C vector, not Kernel.BootInfo's CP string vector. *)
+PROCEDURE WriteCommandImage*(im: L.Image; fileName: Files.Name; IN commandModule: L.Name): BOOLEAN;
+BEGIN
+ ASSERT(commandModule#""); RETURN WriteLinked(im,fileName,commandModule)
+END WriteCommandImage;
 
 PROCEDURE Compile*(sourceName,outputName: Files.Name): BOOLEAN;
  VAR code: C.Code; loc: Files.Locator;
