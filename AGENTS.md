@@ -242,3 +242,19 @@ temporary C structs) when changing metadata. For the currently selected
   Test real resource files, GC, lists/trees and both Mach-O mappings.
   General aggregate SYSTEM.VAL lowering remains a blocker for Stores.WriteReal;
   do not change the persistent file representation to work around it.
+
+- Run `Check/DarwinArm64/run-native-stores /path/to/document-foundation-image`
+  to regenerate DevCPVarm64 using the prior native compiler, compare its
+  OSF with the seed, directly relink the command Mach-O and compile Stores,
+  Sequencers, Models and NativeStores using the new embedded backend.
+  The new SYSTEM.VAL lowering supports same-sized fixed byte arrays and
+  numeric/set scalar bit patterns, in aggregate assignment and scalar
+  expression contexts. Do not reinterpret managed references or silently
+  accept size mismatches on these new paths. Preserve the original ODC
+  serialization code. The test checks primitive file bytes, cyclic graphs,
+  shared reference identity, domain joining, cloning, model operation
+  dispatch and collection, plus rejection of a mismatched REAL-to-byte-array
+  cast. General aggregate rvalues and arbitrary pointer reinterpretation are
+  not implemented by this change. The next probe is Meta.PutSStringVal:
+  copying to an untagged string requires its explicit runtime bound rather
+  than a fabricated heap array length.

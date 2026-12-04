@@ -191,42 +191,8 @@ replace("a8 := SYSTEM.VAL(A8, b.realval);",
 s=s.replace("SHORT(CHR(x DIV 256))", "SHORT(CHR(x DIV 256 MOD 256))").replace("SHORT(CHR(x))", "SHORT(CHR(x MOD 256))")
 p.write_text(s)
 
-# Headless source adapter for the complete direct backend. Keep the same
-# parser, allocation and code generator as the hosted entry point.
-p=root/"CPVarm64.cp"
-s=p.read_text()
-replace("L := DevCPLarm64, C := DevCPCarm64, Files, Documents, Stores,\n\t\tUtf, StdLog, StdTextConv, TextModels, TextViews, TextMappers;",
-        "L := DevCPLarm64, C := DevCPCarm64, Files, Utf, StdLog := DevCompilerLog;")
-replace("PROCEDURE Translate (source: TextModels.Model);", "PROCEDURE Translate (source: Files.File);")
-replace("program: T.Node; reader: TextModels.Reader; p:", "program: T.Node; p:")
-replace("reader := source.NewReader(NIL); DevCPM.Init(reader,StdLog.text);", "DevCPM.Init(source);")
-replace("DevCPB.typSize := typeSize; DevCPM.Close", "DevCPB.typSize := typeSize; IF ~DevCPM.noerr THEN DevCPM.ReportErrors END; DevCPM.Close")
-section("\tPROCEDURE CompileMode", "END DevCPVarm64.", """    PROCEDURE CompileOCF* (sourceName: Files.Name);
-        VAR loc: Files.Locator; f: Files.File;
-    BEGIN
-        failed:=FALSE; objectMode:=TRUE;
-        loc:=Files.dir.This(""); f:=Files.dir.Old(loc,sourceName,TRUE);
-        IF f=NIL THEN Error("cannot open source"); RETURN END;
-        Translate(f); f.Close;
-        IF ~failed THEN
-            IF interfaceMode THEN StdLog.String("arm64 interface translation complete "); StdLog.ShortString(interfaceName)
-            ELSE StdLog.String("arm64 OCF translation complete") END; StdLog.Ln
-        END
-    END CompileOCF;
-
-    PROCEDURE CompileOCFChecked* (sourceName: Files.Name): BOOLEAN;
-    BEGIN CompileOCF(sourceName); RETURN ~failed END CompileOCFChecked;
-
-    PROCEDURE CompileStandalone* (sourceName: Files.Name; OUT result: C.Code);
-        VAR loc: Files.Locator; f: Files.File;
-    BEGIN
-        result:=NIL; failed:=FALSE; objectMode:=FALSE;
-        loc:=Files.dir.This(""); f:=Files.dir.Old(loc,sourceName,TRUE);
-        IF f=NIL THEN Error("cannot open source"); RETURN END;
-        Translate(f); f.Close;
-        IF ~failed THEN result:=code END
-    END CompileStandalone;
-""")
-import re
-s=re.sub(r"StdLog.String\(LONG\(([^()]*)\)\)", r"StdLog.ShortString(\1)", s)
-p.write_text(s)
+# Prepare only the backend using the same standalone adapter as incremental
+# native regeneration. Do not rerun the entire frontend preparation on a seed.
+import subprocess
+p = root / "CPVarm64.cp"
+subprocess.run([sys.executable, str(Path(__file__).with_name("prepare-native-backend.py")), str(p), str(p)], check=True)

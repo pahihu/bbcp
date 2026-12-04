@@ -120,7 +120,7 @@ def read(path):
 def main():
     repo = pathlib.Path(__file__).resolve().parents[2]
     out = pathlib.Path(sys.argv[1])
-    for name in ("Dates", "Fonts", "Log", "Ports", "Services", "Strings", "Dialog"):
+    for name in ("Dates", "Fonts", "Log", "Ports", "Services", "Strings", "Dialog", "Stores", "Sequencers", "Models"):
         source = read(repo / "System" / "Mod" / (name+".odc"))
         if name == "Services":
             # The shared LP64 frontend types SYSTEM.TYP as INTEGER.
@@ -169,6 +169,31 @@ def main():
             for old, new, count in replacements:
                 if source.count(old) != count:
                     raise ValueError("Dialog source changed: " + old)
+                source = source.replace(old, new)
+        if name == "Stores":
+            # Same bounded, GC-owned adapter as Dialog for the runtime
+            # concatenation expression. Preserve the ODC serialization code.
+            helper = """	PROCEDURE JoinText (IN a, b, c: ARRAY OF CHAR): JoinString;
+		VAR p: JoinString; i: INTEGER;
+		PROCEDURE Append (IN s: ARRAY OF CHAR);
+			VAR j: INTEGER;
+		BEGIN
+			j := 0; WHILE s[j] # 0X DO p[i] := s[j]; INC(i); INC(j) END
+		END Append;
+	BEGIN
+		NEW(p, LEN(a$) + LEN(b$) + LEN(c$) + 1); i := 0;
+		Append(a); Append(b); Append(c); p[i] := 0X; RETURN p
+	END JoinText;
+
+"""
+            source = source.replace("\tTYPE", "\tTYPE JoinString = POINTER TO ARRAY OF CHAR;\n", 1)
+            anchor = "\tPROCEDURE (c: TrapCleaner) Cleanup"
+            source = source.replace(anchor, helper + anchor, 1)
+            for old, new in (
+                ('"#System:"+x', 'JoinText("#System:", x, "")^'),
+            ):
+                if source.count(old) != 1:
+                    raise ValueError("Stores source changed: " + old)
                 source = source.replace(old, new)
         (out / (name+".cp")).write_text(source, encoding="utf-8")
 

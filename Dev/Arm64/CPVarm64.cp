@@ -172,6 +172,15 @@ MODULE DevCPVarm64;
 		RETURN t.size
 	END Layout;
 
+	PROCEDURE ByteArray(t: T.Struct): BOOLEAN;
+	(* BYTE is Int8 in the current LP64 frontend dialect. *)
+	BEGIN RETURN (t # NIL) & (t.comp = arr) & (t.BaseTyp.form IN {T.Byte,T.Int8})
+	END ByteArray;
+
+	PROCEDURE BitScalar(t: T.Struct): BOOLEAN;
+	BEGIN RETURN Scalar(t) & (t.form IN {T.Byte,T.Int8,T.Int16,T.Int32,T.Int64,T.Real32,T.Real64,T.Set})
+	END BitScalar;
+
 	PROCEDURE LiteralAddress(obj: T.Object; offset, rd: INTEGER);
 		VAR ref: CodeRef;
 	BEGIN
@@ -1121,6 +1130,17 @@ MODULE DevCPVarm64;
 				id := RecordDescriptor(n.left,a); IF failed THEN RETURN -1 END;
 				C.FreeValue(alloc,a); RETURN id
 			END;
+			(* A same-sized byte array is an addressable bit source, not an FP conversion. *)
+			IF (n.subcl = val) & ByteArray(n.left.typ) THEN
+				IF ~BitScalar(t) OR (Layout(n.left.typ) # Bytes(t)) THEN
+					Error("unsupported aggregate SYSTEM.VAL"); RETURN -1
+				END;
+				a := Address(n.left); IF failed THEN RETURN -1 END;
+				ra := C.ReadValue(alloc,a); id := Make(t); r := C.WriteValue(alloc,id);
+				L.MemoryItem(ra,0,Bytes(t),Floating(t),Signed(t),item);
+				C.LoadItem(code,item,r,16); C.Unpin(alloc,a); C.FreeValue(alloc,a);
+				C.Unpin(alloc,id); RETURN id
+			END;
 			a := Expr(n.left); IF failed THEN RETURN -1 END;
 			ra := C.ReadValue(alloc,a); id := Make(t); r := C.WriteValue(alloc,id);
 			CASE n.subcl OF
@@ -1445,9 +1465,19 @@ MODULE DevCPVarm64;
 				d := Address(n.left); IF failed THEN RETURN END;
 				IF ~Scalar(n.left.typ) THEN
 					IF ~Storage(n.left.typ) OR (n.subcl # T.assign) OR (n.left.typ # n.right.typ) THEN Error("unsupported aggregate assignment"); RETURN END;
-					a := Address(n.right); IF failed THEN RETURN END;
-					r := C.ReadValue(alloc,a); rd := C.ReadValue(alloc,d);
-					Copy(r,rd,Layout(n.left.typ));
+					IF (n.right.class = nMon) & (n.right.subcl = val) & ByteArray(n.left.typ) THEN
+						t := n.right.left.typ;
+						IF ~BitScalar(t) OR (Layout(n.left.typ) # Bytes(t)) THEN
+							Error("unsupported aggregate SYSTEM.VAL"); RETURN
+						END;
+						a := Expr(n.right.left); IF failed THEN RETURN END;
+						r := C.ReadValue(alloc,a); rd := C.ReadValue(alloc,d);
+						C.Memory(code,FALSE,Floating(t),Bytes(t),r,rd,0,16)
+					ELSE
+						a := Address(n.right); IF failed THEN RETURN END;
+						r := C.ReadValue(alloc,a); rd := C.ReadValue(alloc,d);
+						Copy(r,rd,Layout(n.left.typ))
+					END;
 					C.Unpin(alloc,a); C.FreeValue(alloc,a);
 					C.Unpin(alloc,d); C.FreeValue(alloc,d)
 				ELSE

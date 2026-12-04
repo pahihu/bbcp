@@ -1759,3 +1759,38 @@ The native backend currently reports `unsupported designator` in
 `Stores.WriteReal`, which uses `SYSTEM.VAL` to reinterpret a scalar REAL
 as an eight-byte array. General aggregate reinterpretation and the reverse
 read-side operation must preserve the original serialized representation.
+
+## Native stores and models
+
+```sh
+tar xzf Check/bbcp-arm64-native-document-foundation-image.tar.gz
+Check/DarwinArm64/run-native-stores document-foundation-image
+```
+
+This stage regenerates the native backend using the preceding direct
+command compiler, compares its unchanged OSF, relinks the Mach-O inside
+the native compiler, audits its dyld streams/signature, and restarts it.
+The new backend compiles Stores, Sequencers, Models and NativeStores.
+Stores' single runtime string concatenation in its type-name mapping path
+is adapted at export to a GC-owned NUL-terminated temporary. Its binary
+serialization procedures are unchanged, as are the original ODC sources.
+Sequencers and Models are unmodified text exports.
+
+Same-sized byte-array SYSTEM.VAL in scalar-expression and aggregate-assignment
+contexts emits bit-exact loads and stores, including FP register loads/stores.
+The new paths reject unequal sizes and nonnumeric/nonset scalar types;
+general aggregate rvalues are not supported.
+
+NativeStores checks raw little-endian file bytes and readback of REAL,
+SHORTREAL, INTEGER, LONGINT and SET, including NaN and negative zero.
+It writes and reads a cyclic graph of model-derived Stores, checks repeated
+references and domains, clones the graph, dispatches a model operation,
+and repeats identity checks after garbage collection. NativeCastReject
+must fail to compile a mismatched REAL-to-four-byte-array cast.
+The previous Math/Strings/Dialog regression also passes with the new
+embedded backend. These are Linux/AArch64 QEMU results, not a macOS run.
+
+The next native document dependencies are Meta, Converters and Views.
+Meta currently fails at PutSStringVal with unsupported array length:
+it copies into an untagged array after checking its explicit LenOf bound.
+The native backend must not synthesize a heap header for this raw pointer.
