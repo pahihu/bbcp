@@ -113,7 +113,11 @@ MODULE DevCPVarm64;
 		IF n.obj = NIL THEN c := n.conval ELSE c := n.obj.conval END;
 		CASE n.typ.form OF
 		| T.Set: RETURN LONG(ORD(c.setval)) MOD 100000000L
-		| T.Int64: E.GetLongWords(c, hi, lo); RETURN LONG(hi)*100000000L + LONG(lo) MOD 100000000L
+		| T.Int64:
+			(* A widened small integer is already exact in intval. Do not
+			   round-trip it through the floating-point split-word path. *)
+			IF c.realval = 0 THEN RETURN c.intval END;
+			E.GetLongWords(c, hi, lo); RETURN LONG(hi)*100000000L + LONG(lo) MOD 100000000L
 		| T.Real64: E.GetRealWords(c, hi, lo); RETURN LONG(hi)*100000000L + LONG(lo) MOD 100000000L
 		| T.Real32: E.GetRealWord(c, lo); RETURN LONG(lo) MOD 100000000L
 		ELSE RETURN c.intval

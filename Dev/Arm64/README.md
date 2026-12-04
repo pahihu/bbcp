@@ -1372,3 +1372,32 @@ AST opcode comparisons use equality rather than SET membership when
 opcodes can fall outside 0..31, preserving checked SET operations in user
 code. Physical Apple Silicon and regeneration of every compiler module
 remain separate milestones.
+
+### Complete headless compiler self-hosting
+
+With the AMD64 interpreter and AArch64 execution tools configured, run:
+
+```sh
+Check/DarwinArm64/run-native-self-host
+```
+
+The cross compiler creates a processor-13 bootstrap image. In two
+successive, separate AArch64 processes the headless compiler regenerates
+CPM, CPT, CPS, CPB, CPP, CPLP64, CPEarm64, CPLarm64, CPCarm64 and
+CPVarm64. Every pass validates the rewritten OCF's processor and module
+name, requires all ten outputs to have been replaced, rejects compiler
+diagnostics, and compares all ten OSFs byte-for-byte with the oracle.
+The final process removes the cross-generated witness objects/symbols
+from consideration, compiles Parsed, NativeDep and NativeDyn from
+source, executes them and checks the results and symbols.
+
+Small widened integer constants use their exact integer component
+directly instead of the floating-point split-word path; this fixes the
+division-by-zero trap observed in the regenerated instruction encoder.
+
+Set `BBCP_SELF_HOST_KEEP=1` to keep the temporary image, source and
+logs for debugging. Verified under QEMU AArch64 on Linux with the
+AMD64 release interpreter, Clang/LLD 19 and QEMU 10.0.13.
+The headless adaptations and bootstrap Kernel/platform/loader remain
+in use; GUI self-hosting and physical Apple Silicon verification are
+separate milestones.

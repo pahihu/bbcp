@@ -1,0 +1,86 @@
+#!/bin/sh
+# Regenerate the complete headless compiler twice, restarting between passes.
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+work=$(mktemp -d)
+# Set BBCP_SELF_HOST_KEEP=1 to inspect diagnostics and intermediate images.
+trap 'if [ "${BBCP_SELF_HOST_KEEP:-0}" = 1 ]; then echo "Self-host work: $work"; else rm -rf "$work"; fi' EXIT
+runner=$(realpath "${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInterp}")
+"$repo/Dev/Arm64/prepare-native-frontend" "$runner" "$work/source"
+s="$work/source"
+a="$repo/Dev/Arm64"
+"$a/build-native-image" "$work/image" "$repo/System/Mod/Utf.odc" \
+    "$s/Librarian.cp" "$a/CompilerLog.cp" "$s/CPM.cp" "$s/CPT.cp" \
+    "$s/ScannerMath.cp" "$s/ScannerChars.cp" "$s/CPS.cp" "$s/CPB.cp" "$s/CPP.cp" \
+    "$a/CompilerDates.cp" "$s/CPEarm64.cp" "$a/CPLP64.cp" "$a/CPLarm64.cp" "$a/CPCarm64.cp" \
+    "$s/CPVarm64.cp" "$tests/NativeSelfHost.cp" "$tests/NativeCompiler.cp" "$tests/Parsed.cp" "$tests/NativeDep.cp" "$tests/NativeDyn.cp"
+
+# The image statically links only Kernel/platform/Files/Loader. All ten
+# compiler components are dynamically loaded from the image's Dev/Code.
+image="$work/image"
+modules="CPM CPT CPS CPB CPP CPLP64 CPEarm64 CPLarm64 CPCarm64 CPVarm64"
+mkdir "$work/oracle"
+for m in $modules; do
+    case "$m" in
+        CPLP64|CPLarm64|CPCarm64) cp "$a/$m.cp" "$image/";;
+        *) cp "$s/$m.cp" "$image/";;
+    esac
+    cp "$image/Dev/Sym/$m.osf" "$work/oracle/$m.osf"
+done
+
+regenerate() {
+    generation=$1
+    # Keep the original objects available for the new process to load;
+    # require every one to be overwritten by the native compiler.
+    touch -t 200001010000 "$work/old"
+    for m in $modules; do
+        touch -t 199901010000 "$image/Dev/Code/$m.ocf"
+    done
+    log="$work/generation-$generation.log"
+    if ! "$tests/run-native-image" "$image" NativeSelfHost > "$log" 2>&1; then
+        cat "$log" >&2; return 1
+    fi
+    cat "$log"
+    test "$(grep -c 'arm64 OCF translation complete' "$log" || :)" -eq 10
+    if grep -Eq 'TRAP REPORT|error\(s\) detected|compiler diagnostic|arm64 direct:' "$log"; then
+        return 1
+    fi
+    for m in $modules; do
+        test "$image/Dev/Code/$m.ocf" -nt "$work/old"
+        cmp "$work/oracle/$m.osf" "$image/Dev/Sym/$m.osf"
+    done
+    python3 - "$image" $modules <<'PY2'
+import pathlib, struct, sys
+for name in sys.argv[2:]:
+    p = pathlib.Path(sys.argv[1]) / "Dev" / "Code" / (name + ".ocf")
+    data = p.read_bytes()
+    assert data[:8] == struct.pack("<II", 0x6f4f4346, 13), p
+    header_size = struct.unpack_from("<I", data, 8)[0]
+    pos = 28
+    while data[pos] & 128:
+        pos += 1
+    pos += 1
+    end = data.index(0, pos, header_size)
+    assert data[pos:end] == ("Dev" + name).encode(), p
+PY2
+    echo "Generation $generation: all ten compiler OCFs regenerated and symbols verified"
+}
+
+# Generation 1 bootstraps from cross-generated ARM64 code; generation 2
+# starts a separate process with only the regenerated compiler objects.
+regenerate 1
+regenerate 2
+
+# Restart once more and compile new modules. Do not permit the loader
+# to fall back to a cross-generated witness object or symbol file.
+for m in Parsed Dep Dyn; do
+    mv "$image/Native/Sym/$m.osf" "$work/$m.osf"
+    rm "$image/Native/Code/$m.ocf"
+done
+cp "$tests/Parsed.cp" "$tests/NativeDep.cp" "$tests/NativeDyn.cp" "$image/"
+"$tests/run-native-image" "$image" NativeCompiler
+for m in Parsed Dep Dyn; do
+    cmp "$work/$m.osf" "$image/Native/Sym/$m.osf"
+done
+echo "Complete headless compiler regeneration and fresh native OCF execution passed"

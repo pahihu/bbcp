@@ -137,3 +137,11 @@ temporary C structs) when changing metadata. For the currently selected
   pointer analysis; preserve its canonical ABI and reject COM/guarded
   paths rather than inventing a Darwin replacement. This is a second
   generation of CPV, not yet a rebuild of the entire compiler/system.
+
+- Run `Check/DarwinArm64/run-native-self-host` for complete regeneration
+  of the ten headless compiler modules. Two fresh AArch64 processes
+  rewrite every compiler OCF and compare the OSFs to the cross-compiler
+  oracle. A third process compiles and executes new application modules
+  with the second regenerated compiler. This verifies compiler
+  self-hosting under Linux/AArch64 (QEMU on amd64), not regeneration of
+  the Kernel, host adapters, GUI or direct native Mach-O generation.
