@@ -12,3 +12,9 @@ trap_fault:
 trap_good:
     ret
 trap_end:
+
+.global trap_other, trap_other_end
+trap_other:
+    brk #138
+    ret
+trap_other_end:

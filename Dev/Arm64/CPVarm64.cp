@@ -16,7 +16,7 @@ MODULE DevCPVarm64;
 		times = 1; slash = 2; div = 3; mod = 4; and = 5; plus = 6; minus = 7; or = 8;
 		eql = 9; neq = 10; lss = 11; leq = 12; gtr = 13; geq = 14; conv = 20; abs = 21; cap = 22; min = 34; max = 35; typOf = 36;
 		member = 15; is = 16; ash = 17; msk = 18; len = 19; odd = 23; adr = 24; bit = 26; lsh = 27; rot = 28; val = 29; not = 33;
-		getfn = 24; putfn = 25; getrfn = 26; movefn = 31;
+		getfn = 24; thisRecord = 45; putfn = 25; getrfn = 26; movefn = 31;
 		processor* = 13;
         (* Existing LP64 symbol-file/frontend dialect, not the OCF processor.
            The writer always emits processor 13. *)
@@ -582,6 +582,14 @@ MODULE DevCPVarm64;
 	BEGIN RETURN objectMode & (o.mode = varPar) & (o.typ.comp = rec) & ~o.typ.untagged
 	END RecordParameter;
 
+	(* SYSTEM.THISRECORD explicitly constructs the canonical address/tag
+	   pair. It is not a record value, nor a new managed heap object. *)
+	PROCEDURE ExplicitRecord(formal: T.Object; arg: T.Node): BOOLEAN;
+	BEGIN
+		RETURN RecordParameter(formal) & (arg.class = nDy) & (arg.subcl = thisRecord) &
+			(arg.left.typ.form = T.Int64) & (arg.right.typ.form = T.Int64)
+	END ExplicitRecord;
+
 	PROCEDURE Foreign(o: T.Object): BOOLEAN;
 	BEGIN RETURN (o # NIL) & (o.mnolev < 0) & (T.GlbMod[-o.mnolev].library # NIL)
 	END Foreign;
@@ -696,7 +704,7 @@ MODULE DevCPVarm64;
 					~((formal.typ.form = T.ProcTyp) & (arg.class = nProc)) & ~(Integral(formal.typ) & Integral(arg.typ)) &
 					~((formal.mode = var) & Floating(formal.typ) & (Integral(arg.typ) OR
 						(Floating(arg.typ) & (Width(arg.typ) < Width(formal.typ))))) &
-					~(OpenView(formal.typ) & (StringWidth(arg) > 0)) & ~FixedStringParameter(formal,arg) & ~FixedStringView(formal,arg)) THEN
+					~(OpenView(formal.typ) & (StringWidth(arg) > 0)) & ~FixedStringParameter(formal,arg) & ~FixedStringView(formal,arg) & ~ExplicitRecord(formal,arg)) THEN
 				Error("unsupported parameter"); RETURN -1
 			END;
 			list[i].signed := FALSE;
@@ -748,6 +756,12 @@ MODULE DevCPVarm64;
 				list[i].floating := FALSE; C.PlaceScalar(a,FALSE,8,list[i].loc)
 			ELSIF FixedStringParameter(formal,arg) THEN
 				id := FixedStringCopy(arg,formal.typ,copies); IF failed THEN RETURN -1 END;
+				list[i].floating := FALSE; C.PlaceScalar(a,FALSE,8,list[i].loc)
+			ELSIF ExplicitRecord(formal,arg) THEN
+				IF i >= maxArgs-1 THEN Error("too many tagged arguments"); RETURN -1 END;
+				id := Expr(arg.left); IF failed THEN RETURN -1 END;
+				list[i].id := id; list[i].floating := FALSE; C.PlaceScalar(a,FALSE,8,list[i].loc);
+				INC(i); id := Expr(arg.right); IF failed THEN RETURN -1 END;
 				list[i].floating := FALSE; C.PlaceScalar(a,FALSE,8,list[i].loc)
 			ELSIF RecordParameter(formal) THEN
 				IF (i >= maxArgs-1) OR (arg.typ.comp # rec) OR arg.typ.untagged THEN
@@ -804,7 +818,12 @@ MODULE DevCPVarm64;
 					tag := PointerDescriptor(id,arg.typ); IF failed THEN RETURN -1 END
 				ELSE
 					(* Receiver pair contains the actual address and dynamic tag. *)
-					tag := RecordDescriptor(arg,list[i-1].id); IF failed THEN RETURN -1 END
+					IF ExplicitRecord(formal,arg) THEN
+						tag := C.NewValue(alloc,8,FALSE,FALSE); r := C.WriteValue(alloc,tag);
+						dest := C.ReadValue(alloc,id); C.Move(code,64,r,dest);
+						C.Unpin(alloc,id); C.Unpin(alloc,tag)
+					ELSE tag := RecordDescriptor(arg,list[i-1].id); IF failed THEN RETURN -1 END
+					END
 				END;
 				r := C.ReadValue(alloc,tag);
 				callee := C.NewValue(alloc,8,FALSE,FALSE); dest := C.WriteValue(alloc,callee);

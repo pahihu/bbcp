@@ -1676,3 +1676,49 @@ callback signature, and tests display initialization failure. Neither
 physical Darwin operation nor GTK rendering is established by this
 fixture. The original BlackBox Ports, Windows, Views, Stores, Text
 and editor integration are still outstanding.
+
+### Original BlackBox foundation
+
+The directly linked ARM64 compiler now compiles the original `Dates`,
+`Fonts`, `Log`, `Ports` and `Services` modules. Four sources are
+unchanged; only Services has three explicit address-valued conversions
+of SYSTEM.TYP to avoid the existing LP64 frontend's INTEGER type for
+that intrinsic. The original ODCs remain authoritative.
+`Dev/Arm64/export-foundation.py` is a read-only build-time extractor
+for these five original text documents, not a substitute document
+loader or a second implementation of the foundation.
+
+The backend now accepts SYSTEM.THISRECORD only at a tagged reference
+formal with two explicit 64-bit operands; it emits the actual address
+and tag as consecutive ABI arguments, not a managed heap object.
+The original type descriptor and garbage collector remain unchanged.
+
+Darwin's CP trap adapter now additionally recognizes code registered
+by the original loader's RX protection operation on the CP thread.
+Registration is revoked on successful unmap or loss of execute
+protection (partial overlap conservatively revokes the whole range).
+The signal handler reads lock-free published ranges and reports after
+unwinding; foreign code and revoked ranges are not made recoverable.
+The low-level bounded C entry remains bounded. The explicitly supplied
+entry range is still supported; other statically linked modules are
+not yet registered, and the full general static-image trap policy
+remains outstanding. No new foreign symbols are required.
+
+The regression installs a test trap viewer via the original Kernel
+hook (otherwise the existing headless policy terminates on a trap).
+It tests Services.Action scheduling, record reflection, successful
+TryRec, a cross-module assertion trap and subsequent successful TryRec.
+It also verifies calendar operations, inherited Font method dispatch,
+GC preservation and original Ports.Frame coordinate transformations,
+including the value-array snapshot in DrawPath. The drawing sink is
+test-only, not a GTK renderer.
+
+```sh
+tar xzf bbcp-arm64-native-foundation-image.tar.gz
+Check/DarwinArm64/run-native-foundation "$PWD/foundation-image"
+```
+
+The supplied image contains the relinked native compiler and original
+foundation OCFs and OSFs. No physical macOS execution is claimed.
+Stores, Models, Views and the actual GTK2 platform remain to be ported;
+Math's x87 dependencies, Strings and Dialog are next prerequisites.

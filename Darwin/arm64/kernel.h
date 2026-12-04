@@ -81,6 +81,10 @@ int bbcp_kernel_try(BbTryHandler body, long long a, long long b, long long c,
  * Hardware reporting occurs after unwinding; raw context is diagnostic only. */
 int bbcp_kernel_try_native(BbTryHandler body, long long a, long long b, long long c,
                            BbTrapHandler handler, long long low, long long high);
+/* Loader-owned RX ranges on the CP thread, revoked at protection/unmap. */
+int bbcp_kernel_register_code(long long low, long long high);
+void bbcp_kernel_unregister_code(long long low, long long high);
+/* The CP adapter also accepts faults within currently registered OCF code. */
 int bbcp_kernel_try_native_address(long long body, long long a, long long b, long long c,
                                   long long handler, long long low, long long high);
 int bbcp_kernel_native_context(long long *pc, long long *sp, long long *fp);

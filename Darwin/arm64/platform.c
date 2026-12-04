@@ -48,12 +48,18 @@ int bbcp_platform_protect(long long addr, long long size, int executable)
     void *p = (void *)(uintptr_t)addr;
     if (mprotect(p, (size_t)size, PROT_READ | (executable ? PROT_EXEC : 0))) return 0;
     if (executable) {
+        if (!bbcp_kernel_register_code(addr, addr+size)) {
+            /* A failed loader operation must not leave untracked RX code. */
+            if (mprotect(p, (size_t)size, PROT_READ)) abort();
+            bbcp_kernel_unregister_code(addr, addr+size);
+            return 0;
+        }
 #ifdef __APPLE__
         sys_icache_invalidate(p, (size_t)size);
 #else
         __builtin___clear_cache(p, (char *)p + size);
 #endif
-    }
+    } else bbcp_kernel_unregister_code(addr, addr+size);
     return 1;
 }
 
@@ -63,8 +69,10 @@ int bbcp_platform_unmap(long long addr, long long size, int release)
     if (!valid_range(addr, size)) return 0;
     void *p = (void *)(uintptr_t)addr;
     /* Keep invalidated address ranges reserved if requested. */
-    return (release ? munmap(p, (size_t)size)
-                    : mprotect(p, (size_t)size, PROT_NONE)) == 0;
+    if (release ? munmap(p, (size_t)size)
+                : mprotect(p, (size_t)size, PROT_NONE)) return 0;
+    bbcp_kernel_unregister_code(addr, addr+size);
+    return 1;
 }
 
 /* Inclusive endpoints, matching Kernel.IsReadable. No speculative reads. */

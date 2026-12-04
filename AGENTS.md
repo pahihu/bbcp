@@ -212,3 +212,18 @@ temporary C structs) when changing metadata. For the currently selected
   support only module-level void signatures with <=8 64-bit value
   arguments. Do not pass CP-managed heap pointers as foreign userdata
   or let signal callbacks outlive their dynamically loaded module.
+
+- Run `Check/DarwinArm64/run-native-foundation /path/to/foundation-image`
+  to compile the original Dates, Fonts, Log, Ports and Services ODC text
+  exports and execute the three foundation witnesses. The export adapter
+  preserves the original ODCs and changes only three explicit Services
+  SYSTEM.TYP address conversions for the LP64 frontend. SYSTEM.THISRECORD
+  lowers only explicit 64-bit address/tag pairs for tagged VAR/IN/OUT
+  record parameters. The original Kernel trap viewer and TryRec contracts
+  remain intact. The platform registers dynamic OCF RX ranges on the
+  single CP thread and revokes them when protection is removed or memory
+  is unmapped; native signal handlers do not call CP or allocate memory.
+  Cross-module traps from registered dynamic code are tested; faults
+  from unrelated foreign or revoked code must remain unhandled. Statically
+  linked modules outside the original protected entry range are not yet
+  registered. Keep this limitation explicit.

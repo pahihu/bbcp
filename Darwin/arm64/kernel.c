@@ -431,10 +431,50 @@ int bbcp_kernel_scan_roots_address(long long visit)
 #include <stdatomic.h>
 #include <ucontext.h>
 
+/* The original loader installs executable code on the CP thread. Publish
+ * immutable ranges before returning to CP; unlink before freeing nodes.
+ * The signal handler only reads lock-free pointers, never allocates.
+ * Partial invalidation conservatively drops the entire overlapping range. */
+typedef struct CodeRange {
+    uintptr_t low, high;
+    _Atomic(struct CodeRange *) next;
+} CodeRange;
+static _Thread_local _Atomic(CodeRange *) code_ranges;
+
+void bbcp_kernel_unregister_code(long long low, long long high)
+{
+    if (low <= 0 || high <= low) return;
+    _Atomic(CodeRange *) *link = &code_ranges;
+    CodeRange *p;
+    while ((p = atomic_load_explicit(link, memory_order_acquire))) {
+        if ((uintptr_t)low < p->high && (uintptr_t)high > p->low) {
+            atomic_store_explicit(link, atomic_load(&p->next), memory_order_release);
+            free(p);
+        } else link = &p->next;
+    }
+}
+
+int bbcp_kernel_register_code(long long low, long long high)
+{
+    if (low <= 0 || high <= low || (low & 3) || (high & 3)) return 0;
+    CodeRange *p = malloc(sizeof *p);
+    if (!p) return 0;
+    p->low = (uintptr_t)low; p->high = (uintptr_t)high;
+    atomic_init(&p->next, NULL);
+    if (!atomic_is_lock_free(&p->next) || !atomic_is_lock_free(&code_ranges)) {
+        free(p); return 0;
+    }
+    bbcp_kernel_unregister_code(low, high);
+    atomic_store(&p->next, atomic_load(&code_ranges));
+    atomic_store_explicit(&code_ranges, p, memory_order_release);
+    return 1;
+}
+
 typedef struct TrapScope {
     sigjmp_buf env;
     struct TrapScope *outer;
     uintptr_t code_low, code_high;
+    int loaded_code;
 } TrapScope;
 
 typedef struct {
@@ -496,14 +536,23 @@ static void native_fault(int sig, siginfo_t *info, void *raw_context)
     sp = uc->uc_mcontext.sp;
     fp = uc->uc_mcontext.regs[29];
 #endif
-    if (!scope || !scope->code_low || !info || info->si_code <= 0 ||
-        pc < scope->code_low || pc >= scope->code_high || native_pending) {
+    uintptr_t end = 0;
+    if (scope && scope->code_low) {
+        if (pc >= scope->code_low && pc < scope->code_high) end = scope->code_high;
+        if (!end && scope->loaded_code) {
+            for (CodeRange *p = atomic_load_explicit(&code_ranges, memory_order_acquire);
+                 p; p = atomic_load_explicit(&p->next, memory_order_acquire)) {
+                if (pc >= p->low && pc < p->high) { end = p->high; break; }
+            }
+        }
+    }
+    if (!end || !info || info->si_code <= 0 || native_pending) {
         forward_fault(sig, info, raw_context);
         return;
     }
     int number = sig == SIGSEGV || sig == SIGBUS ? 203 :
                  sig == SIGFPE ? 139 : 202;
-    if (sig == SIGTRAP && scope->code_high - pc >= 4 && !(pc & 3)) {
+    if (sig == SIGTRAP && end - pc >= 4 && !(pc & 3)) {
         /* The opt-in range is required to be readable executable code. */
         uint32_t instruction = *(const volatile uint32_t *)pc;
         if ((instruction & UINT32_C(0xffe0001f)) == UINT32_C(0xd4200000))
@@ -574,13 +623,14 @@ static void release_fault_handlers(void)
 #endif
 
 static int protected_call(BbTryHandler body, long long a, long long b, long long c,
-                          BbTrapHandler handler, uintptr_t low, uintptr_t high)
+                          BbTrapHandler handler, uintptr_t low, uintptr_t high, int loaded_code)
 {
     if (!body) return 0;
     TrapScope scope;
     scope.outer = atomic_load(&active_scope);
     scope.code_low = low;
     scope.code_high = high;
+    scope.loaded_code = loaded_code;
     BbTrapHandler previous_handler = active_handler;
     TrapInfo previous = active_trap, previous_native = native_context;
     active_handler = handler;
@@ -616,11 +666,11 @@ static int protected_call(BbTryHandler body, long long a, long long b, long long
 int bbcp_kernel_try(BbTryHandler body, long long a, long long b, long long c,
                     BbTrapHandler handler)
 {
-    return protected_call(body, a, b, c, handler, 0, 0);
+    return protected_call(body, a, b, c, handler, 0, 0, 0);
 }
 
-int bbcp_kernel_try_native(BbTryHandler body, long long a, long long b, long long c,
-                           BbTrapHandler handler, long long low, long long high)
+static int try_native(BbTryHandler body, long long a, long long b, long long c,
+                      BbTrapHandler handler, long long low, long long high, int loaded_code)
 {
 #if defined(__aarch64__) || defined(__arm64__)
     if (!body || low <= 0 || high <= low || (low & 3) || (high & 3)) return -1;
@@ -638,7 +688,7 @@ int bbcp_kernel_try_native(BbTryHandler body, long long a, long long b, long lon
     } else if (prior.ss_size < (size_t)MINSIGSTKSZ) return -1;
     int result = -1;
     if (acquire_fault_handlers()) {
-        result = protected_call(body, a, b, c, handler, (uintptr_t)low, (uintptr_t)high);
+        result = protected_call(body, a, b, c, handler, (uintptr_t)low, (uintptr_t)high, loaded_code);
         release_fault_handlers();
     }
     if (memory) {
@@ -647,9 +697,15 @@ int bbcp_kernel_try_native(BbTryHandler body, long long a, long long b, long lon
     }
     return result;
 #else
-    (void)body; (void)a; (void)b; (void)c; (void)handler; (void)low; (void)high;
+    (void)body; (void)a; (void)b; (void)c; (void)handler; (void)low; (void)high; (void)loaded_code;
     return -1;
 #endif
+}
+
+int bbcp_kernel_try_native(BbTryHandler body, long long a, long long b, long long c,
+                           BbTrapHandler handler, long long low, long long high)
+{
+    return try_native(body, a, b, c, handler, low, high, 0);
 }
 
 int bbcp_kernel_native_context(long long *pc, long long *sp, long long *fp)
@@ -669,8 +725,8 @@ int bbcp_kernel_try_address(long long body, long long a, long long b, long long 
 int bbcp_kernel_try_native_address(long long body, long long a, long long b, long long c,
                                   long long handler, long long low, long long high)
 {
-    return bbcp_kernel_try_native((BbTryHandler)(uintptr_t)body,a,b,c,
-                                  (BbTrapHandler)(uintptr_t)handler,low,high);
+    return try_native((BbTryHandler)(uintptr_t)body,a,b,c,
+                      (BbTrapHandler)(uintptr_t)handler,low,high,1);
 }
 
 int bbcp_kernel_trap_info(long long *pc, long long *sp, long long *fp,
