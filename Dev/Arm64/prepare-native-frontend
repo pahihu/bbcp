@@ -18,6 +18,7 @@ for entry in System/Mod/Librarian Dev/Mod/CPM Dev/Mod/CPT Dev/Mod/CPS Dev/Mod/CP
     mv Output.cp "${entry##*/}.cp"
 done
 "$dir/make-cpe" "$runner" "$work/CPEarm64.cp"
+cp "$dir/CPVarm64.cp" "$work/"
 python3 "$dir/prepare-native-frontend.py" "$work"
 mkdir -p "$out"
-for m in Librarian CPM CPT CPS CPB CPP ScannerMath ScannerChars CPEarm64; do cp "$m.cp" "$out/"; done
+for m in Librarian CPM CPT CPS CPB CPP ScannerMath ScannerChars CPEarm64 CPVarm64; do cp "$m.cp" "$out/"; done

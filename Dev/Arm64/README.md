@@ -1348,3 +1348,27 @@ run-native-compiler-parts, run-native-kernel-boot, run-native-dynamic-loader,
 run-native-image and run-platform all passed under AArch64 QEMU using
 the AMD64 2.0-a1 seed, Clang/LLD 19.1.7, QEMU 10.0.13 and libffi 3.4.8.
 No physical Apple Silicon or direct Mach-O writer verification is claimed.
+
+### Native direct compiler and backend regeneration
+
+`CPLP64.cp` contains the extracted LP64 type sizing, method numbering,
+symbol allocation and interface-pointer traversal. The direct ARM64
+backend no longer imports DevCPVamd64, DevCPCamd64 or the host DevCPE.
+The hosted path keeps the original editor source adapter; the prepared
+headless path uses Files and DevCompilerLog. Both use the same actual
+lowering code. The original AMD64 ODC modules are unchanged; COM and
+guarded procedure support are not implemented by this extracted allocator.
+
+Run `sh Check/DarwinArm64/run-native-compiler` from the root. The cross
+compiler prepares a processor-13 backend and its dependency closure; on
+AArch64 the backend recompiles its own complete prepared source. A fresh
+launcher then loads the regenerated OCF and translates Parsed, NativeDep
+and NativeDyn from source without their prebuilt objects or symbols.
+The test verifies the native result (37), including dynamic loading and
+GC, and compares all generated OSFs with the cross-compiler oracle.
+The LP64 frontend still selects the legacy symbol dialect 12 for
+compatibility with imported symbol files; emitted OCFs are processor 13.
+AST opcode comparisons use equality rather than SET membership when
+opcodes can fall outside 0..31, preserving checked SET operations in user
+code. Physical Apple Silicon and regeneration of every compiler module
+remain separate milestones.

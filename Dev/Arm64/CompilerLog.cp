@@ -1,7 +1,10 @@
 MODULE DevCompilerLog;
-IMPORT S:=SYSTEM, Host:=DarwinKernelLib;
+IMPORT S:=SYSTEM, Host:=DarwinKernelLib, Utf;
 PROCEDURE String*(IN s: ARRAY OF CHAR);
 BEGIN IF LEN(s)>0 THEN Host.String(S.ADR(s[0]),LEN(s)) END END String;
+PROCEDURE ShortString*(IN s: ARRAY OF SHORTCHAR);
+VAR buf: ARRAY 256 OF CHAR; res: INTEGER;
+BEGIN Utf.Utf8ToString(s,buf,res); IF res=0 THEN String(buf) ELSE String("<invalid name>") END END ShortString;
 PROCEDURE Char*(ch: CHAR);
 VAR s: ARRAY 2 OF CHAR;
 BEGIN s[0]:=ch; s[1]:=0X; String(s) END Char;

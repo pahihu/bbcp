@@ -11,7 +11,7 @@ runner=$(realpath "${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInte
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
-cp "$module/CPLarm64.cp" "$module/CPCarm64.cp" "$module/CPVarm64.cp" "$work/"
+cp "$module/CPLarm64.cp" "$module/CPCarm64.cp" "$module/CPVarm64.cp" "$module/CPLP64.cp" "$work/"
 "$module/make-cpe" "$runner" "$work/CPEarm64.cp"
 i=0
 for source do
@@ -22,7 +22,7 @@ for source do
 done
 cd "$work"
 printf "%s\n" "ConsCompiler.Compile('', 'CPLarm64.cp')" "ConsCompiler.Compile('', 'CPCarm64.cp')" \
-    "ConsCompiler.Compile('', 'CPEarm64.cp')" "ConsCompiler.Compile('', 'CPVarm64.cp')" > commands
+    "ConsCompiler.Compile('', 'CPEarm64.cp')" "ConsCompiler.Compile('', 'CPLP64.cp')" "ConsCompiler.Compile('', 'CPVarm64.cp')" > commands
 cat inputs >> commands
 if ! "$runner" < commands > compile.log 2>&1 ||
     [ "$(grep -Ec 'arm64 (OCF|interface) translation complete' compile.log)" -ne "$i" ] ||

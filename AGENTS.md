@@ -126,3 +126,14 @@ temporary C structs) when changing metadata. For the currently selected
   deliberately narrow AST lowering witness; do not claim general native
   DevCPVarm64 compilation or self-hosting yet. Preserve original ODC
   sources and keep headless adapters distinct from GUI/runtime modules.
+
+- Run `Check/DarwinArm64/run-native-compiler` for the full headless
+  DevCPVarm64 path. It recompiles its own backend on AArch64 and restarts
+  with the new OCF; that backend compiles three fresh modules, including
+  imported symbols, heap allocation and finalization metadata, and verifies
+  their execution and byte-identical OSF output. The frontend still uses
+  the existing LP64 symbol dialect (12); object code is processor 13.
+  DevCPLP64 owns the portable layout, symbol allocation and interface
+  pointer analysis; preserve its canonical ABI and reject COM/guarded
+  paths rather than inventing a Darwin replacement. This is a second
+  generation of CPV, not yet a rebuild of the entire compiler/system.

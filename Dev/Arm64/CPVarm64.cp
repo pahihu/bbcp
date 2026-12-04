@@ -2,7 +2,7 @@ MODULE DevCPVarm64;
 (** First direct syntax-tree lowering. Uses the existing CP frontend and
     LP64 type model, DevCPCarm64's virtual register allocator, and raw
     AArch64 words and original-format OCF objects. No C generation. *)
-	IMPORT T := DevCPT, DevCPM, DevCPB, DevCPP, DevCPVamd64, DevCPCamd64, DevCPE, E := DevCPEarm64,
+	IMPORT T := DevCPT, DevCPM, DevCPB, DevCPP, DevCPLP64, E := DevCPEarm64,
 		L := DevCPLarm64, C := DevCPCarm64, Files, Documents, Stores,
 		Utf, StdLog, StdTextConv, TextModels, TextViews, TextMappers;
 
@@ -18,6 +18,9 @@ MODULE DevCPVarm64;
 		member = 15; is = 16; ash = 17; msk = 18; len = 19; odd = 23; adr = 24; bit = 26; lsh = 27; rot = 28; val = 29; not = 33;
 		getfn = 24; putfn = 25; getrfn = 26; movefn = 31;
 		processor* = 13;
+        (* Existing LP64 symbol-file/frontend dialect, not the OCF processor.
+           The writer always emits processor 13. *)
+        lp64Symbols = 12;
 		maxArgs = 32; maxValues = 64; maxRoots = 65536; maxObjectGlobals = 1000000H;
 		union = 7; interface = 10;
 
@@ -110,9 +113,9 @@ MODULE DevCPVarm64;
 		IF n.obj = NIL THEN c := n.conval ELSE c := n.obj.conval END;
 		CASE n.typ.form OF
 		| T.Set: RETURN LONG(ORD(c.setval)) MOD 100000000L
-		| T.Int64: DevCPE.GetLongWords(c, hi, lo); RETURN LONG(hi)*100000000L + LONG(lo) MOD 100000000L
-		| T.Real64: DevCPE.GetRealWords(c, hi, lo); RETURN LONG(hi)*100000000L + LONG(lo) MOD 100000000L
-		| T.Real32: DevCPE.GetRealWord(c, lo); RETURN LONG(lo) MOD 100000000L
+		| T.Int64: E.GetLongWords(c, hi, lo); RETURN LONG(hi)*100000000L + LONG(lo) MOD 100000000L
+		| T.Real64: E.GetRealWords(c, hi, lo); RETURN LONG(hi)*100000000L + LONG(lo) MOD 100000000L
+		| T.Real32: E.GetRealWord(c, lo); RETURN LONG(lo) MOD 100000000L
 		ELSE RETURN c.intval
 		END
 	END Constant;
@@ -127,7 +130,7 @@ MODULE DevCPVarm64;
 		IF Scalar(t) THEN RETURN Bytes(t)
 		ELSIF t.comp = arr THEN
 			ignored := Layout(t.BaseTyp);
-			IF ~failed THEN DevCPVamd64.TypeSize(t) END
+			IF ~failed THEN DevCPLP64.TypeSize(t) END
 		ELSIF t.comp = rec THEN
 			IF ~(t.sysflag IN {0,1,3,4,6,8}) THEN Error("unsupported record layout"); RETURN 0 END;
 			IF (t.BaseTyp # NIL) & (t.BaseTyp.comp = rec) THEN ignored := Layout(t.BaseTyp) END;
@@ -138,7 +141,7 @@ MODULE DevCPVarm64;
 				END;
 				f := f.link
 			END;
-			IF ~failed THEN DevCPVamd64.TypeSize(t) END
+			IF ~failed THEN DevCPLP64.TypeSize(t) END
 		ELSE Error("unsupported storage type"); RETURN 0
 		END;
 		RETURN t.size
@@ -667,7 +670,12 @@ MODULE DevCPVarm64;
 					(rt.form IN {T.Char8,T.Char16}) THEN
 					StringView(arg,id,lens[0],size); IF failed THEN RETURN -1 END
 				ELSE
-					IF ArrayElement(arg.typ,rank) # rt THEN Error("unsupported open array parameter"); RETURN -1 END;
+					IF ArrayElement(arg.typ,rank) # rt THEN
+                        StdLog.String("open array formal "); StdLog.String(LONG(formal.name^));
+                        StdLog.String(" actual form "); StdLog.Int(arg.typ.form);
+                        StdLog.String(" class "); StdLog.Int(arg.class); StdLog.Ln;
+                        Error("unsupported open array parameter"); RETURN -1
+                    END;
 					id := Address(arg); IF failed THEN RETURN -1 END;
 					FOR k := 0 TO rank-1 DO
 						lens[k] := ArrayLengthAt(arg,id,k); IF failed THEN RETURN -1 END
@@ -859,12 +867,13 @@ MODULE DevCPVarm64;
 		C.Emit(code,L.ShiftReg(w,kind,rd,a,16)); C.Bind(code,done)
 	END Shift;
 
+	(* AST opcodes can exceed the SET domain (e.g. MAX=35). *)
 	PROCEDURE Dyadic (n: T.Node): INTEGER;
 		VAR a,b,d,r1,r2,rd,extra,re,w,cond,done: INTEGER; fp: BOOLEAN;
 	BEGIN
-		IF (n.subcl IN {eql,neq,lss,leq,gtr,geq}) & (StringWidth(n.left) > 0) & (StringWidth(n.right) > 0) THEN RETURN CompareString(n) END;
+		IF (((n.subcl = eql) OR (n.subcl = neq) OR (n.subcl = lss) OR (n.subcl = leq) OR (n.subcl = gtr) OR (n.subcl = geq))) & (StringWidth(n.left) > 0) & (StringWidth(n.right) > 0) THEN RETURN CompareString(n) END;
 		a := Expr(n.left); IF failed THEN RETURN -1 END;
-		IF n.subcl IN {and,or} THEN
+		IF ((n.subcl = and) OR (n.subcl = or)) THEN
 			(* Left result is a stable home on both paths, and right is
 			   evaluated only when needed. Other live values are flushed. *)
 			C.FlushValues(alloc);
@@ -876,11 +885,11 @@ MODULE DevCPVarm64;
 			C.FlushValues(alloc); C.Bind(code,done); RETURN a
 		END;
 		b := Expr(n.right); IF failed THEN RETURN -1 END;
-		IF (n.left.typ.form # n.right.typ.form) & ~(n.subcl IN {member,ash,lsh,rot,bit}) &
+		IF (n.left.typ.form # n.right.typ.form) & ~(((n.subcl = member) OR (n.subcl = ash) OR (n.subcl = lsh) OR (n.subcl = rot) OR (n.subcl = bit))) &
 			~((n.left.typ.form IN {T.Pointer,T.NilTyp,T.ProcTyp}) & (n.right.typ.form IN {T.Pointer,T.NilTyp,T.ProcTyp})) THEN
 			Error("mixed operand types"); RETURN -1
 		END;
-		IF (n.left.typ.form IN {T.Pointer,T.NilTyp,T.ProcTyp}) & ~(n.subcl IN {eql,neq,bit}) THEN
+		IF (n.left.typ.form IN {T.Pointer,T.NilTyp,T.ProcTyp}) & ~(((n.subcl = eql) OR (n.subcl = neq) OR (n.subcl = bit))) THEN
 			Error("unsupported pointer operator"); RETURN -1
 		END;
 		fp := Floating(n.left.typ); w := Width(n.left.typ);
@@ -902,14 +911,14 @@ MODULE DevCPVarm64;
 			SetBit(r1,w,rd); C.Emit(code,L.LogicalReg(32,L.and,FALSE,rd,rd,r2,L.lsl,0));
 			C.LoadConstant(code,32,16,0); C.Compare(code,32,rd,16); C.LoadConstant(code,32,16,1);
 			C.Emit(code,L.Select(32,rd,16,L.zr,L.ne))
-		ELSIF (n.typ.form = T.Set) & (n.subcl IN {plus,minus,times,slash}) THEN
+		ELSIF (n.typ.form = T.Set) & (((n.subcl = plus) OR (n.subcl = minus) OR (n.subcl = times) OR (n.subcl = slash))) THEN
 			CASE n.subcl OF
 			| plus: cond := L.orr
 			| minus,times: cond := L.and
 			| slash: cond := L.eor
 			END;
 			C.Emit(code,L.LogicalReg(32,cond,n.subcl = minus,rd,r1,r2,L.lsl,0))
-		ELSIF n.subcl IN {ash,lsh,rot} THEN
+		ELSIF ((n.subcl = ash) OR (n.subcl = lsh) OR (n.subcl = rot)) THEN
 			IF (Bytes(n.left.typ) < 4) & (n.subcl # ash) THEN Error("unsupported narrow logical shift")
 			ELSE Shift(n.subcl,w,Width(n.right.typ),rd,r1,r2)
 			END
@@ -917,7 +926,7 @@ MODULE DevCPVarm64;
 			C.Compare(code,w,r1,r2);
 			IF n.subcl = min THEN cond := L.le ELSE cond := L.ge END;
 			C.Emit(code,L.Select(w,rd,r1,r2,cond))
-		ELSIF n.subcl IN {eql,neq,lss,leq,gtr,geq} THEN
+		ELSIF ((n.subcl = eql) OR (n.subcl = neq) OR (n.subcl = lss) OR (n.subcl = leq) OR (n.subcl = gtr) OR (n.subcl = geq)) THEN
 			cond := Condition(n.subcl,fp);
 			IF fp THEN C.Emit(code,L.FloatCompare(w,r1,r2)) ELSE C.Compare(code,w,r1,r2) END;
 			C.LoadConstant(code,32,16,1); C.Emit(code,L.Select(32,rd,16,L.zr,cond))
@@ -1108,7 +1117,7 @@ MODULE DevCPVarm64;
 				END
 			ELSE Error("unsupported unary operator")
 			END;
-			IF ~Floating(t) & ~(n.subcl IN {conv,val}) THEN Fit(t,w,r) END;
+			IF ~Floating(t) & (n.subcl # conv) & (n.subcl # val) THEN Fit(t,w,r) END;
 			C.Unpin(alloc,a); C.Unpin(alloc,id); C.FreeValue(alloc,a); RETURN id
 		ELSE Error("unsupported expression node"); RETURN -1
 		END
@@ -1222,7 +1231,7 @@ MODULE DevCPVarm64;
 		END;
 		length := -1; total := -1; dim := 0;
 		IF t.comp = rec THEN
-			IF (n.right # NIL) OR DevCPCamd64.ContainsIPtrs(t) THEN Error("unsupported NEW record"); RETURN END;
+			IF (n.right # NIL) OR DevCPLP64.ContainsIPtrs(t) THEN Error("unsupported NEW record"); RETURN END;
 			C.FlushValues(alloc);
 			LiteralAddress(E.TypeObj(t),0,0);
 			LiteralAddress(E.KNewRec,0,16)
@@ -1234,7 +1243,7 @@ MODULE DevCPVarm64;
 				fact := fact*el.n; el := el.BaseTyp
 			END;
 			IF el.comp = rec THEN
-				IF el.untagged OR DevCPCamd64.ContainsIPtrs(el) THEN Error("unsupported record array element"); RETURN END;
+				IF el.untagged OR DevCPLP64.ContainsIPtrs(el) THEN Error("unsupported record array element"); RETURN END;
 				descriptor := TRUE
 			ELSIF ~Scalar(el) OR (el.form = T.NilTyp) OR (el.sysflag = interface) THEN Error("unsupported NEW array element"); RETURN
 			ELSE
@@ -1347,11 +1356,11 @@ MODULE DevCPVarm64;
 			| nInitType: (* Static storage only; no descriptor-dependent operation is enabled. *)
 			| nAssign:
 				IF n.subcl = T.newfn THEN AllocateObject(n)
-				ELSIF n.subcl IN {getfn,putfn} THEN SystemMemory(n)
+				ELSIF ((n.subcl = getfn) OR (n.subcl = putfn)) THEN SystemMemory(n)
 				ELSIF n.subcl = getrfn THEN ReadStackRegister(n)
 				ELSIF n.subcl = movefn THEN SystemMove(n)
 				ELSIF (n.subcl = T.assign) & (StringWidth(n.left) > 0) & (n.right.typ.form IN {T.String8,T.String16}) THEN CopyString(n)
-				ELSIF n.subcl IN {T.inclfn,T.exclfn} THEN
+				ELSIF ((n.subcl = T.inclfn) OR (n.subcl = T.exclfn)) THEN
 					d := Address(n.left); IF failed THEN RETURN END;
 					a := Expr(n.right); IF failed THEN RETURN END;
 					r := C.ReadValue(alloc,a); rd := C.ReadValue(alloc,d);
@@ -1364,7 +1373,7 @@ MODULE DevCPVarm64;
 					C.Unpin(alloc,old); C.FreeValue(alloc,old); C.Unpin(alloc,a); C.FreeValue(alloc,a);
 					C.Unpin(alloc,d); C.FreeValue(alloc,d)
 				ELSE
-				IF ~(n.subcl IN {T.assign,T.incfn,T.decfn}) THEN Error("unsupported assignment"); RETURN END;
+				IF ~(((n.subcl = T.assign) OR (n.subcl = T.incfn) OR (n.subcl = T.decfn))) THEN Error("unsupported assignment"); RETURN END;
 				d := Address(n.left); IF failed THEN RETURN END;
 				IF ~Scalar(n.left.typ) THEN
 					IF ~Storage(n.left.typ) OR (n.subcl # T.assign) OR (n.left.typ # n.right.typ) THEN Error("unsupported aggregate assignment"); RETURN END;
@@ -1713,13 +1722,13 @@ MODULE DevCPVarm64;
 	BEGIN
 		reader := source.NewReader(NIL); DevCPM.Init(reader,StdLog.text);
 		p := T.processor;
-		IF p # DevCPVamd64.processor THEN T.processor := DevCPVamd64.processor; T.InitDefault END;
-		T.Init({2}); typeSize := DevCPB.typSize; DevCPB.typSize := DevCPVamd64.TypeSize;
+		IF p # lp64Symbols THEN T.processor := lp64Symbols; T.InitDefault END;
+		T.Init({2}); typeSize := DevCPB.typSize; DevCPB.typSize := DevCPLP64.TypeSize;
 		DevCPP.Module(program);
 		interfaceMode := objectMode & (T.libName # ""); interfaceName := T.SelfName;
 		IF DevCPM.noerr THEN
 			IF objectMode THEN
-				DevCPVamd64.Init({2}); DevCPVamd64.Allocate; DevCPVamd64.Close
+				DevCPLP64.Allocate
 			END;
 			IF DevCPM.noerr THEN
 				IF (T.libName = "") OR ~objectMode THEN Generate(program) END
@@ -1736,7 +1745,7 @@ MODULE DevCPVarm64;
 			END
 		ELSE Error("parse or type error")
 		END;
-		T.Close; IF p # DevCPVamd64.processor THEN T.processor := p; T.InitDefault END;
+		T.Close; IF p # lp64Symbols THEN T.processor := p; T.InitDefault END;
 		DevCPB.typSize := typeSize; DevCPM.Close
 	END Translate;
 

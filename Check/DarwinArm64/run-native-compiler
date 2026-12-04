@@ -1,0 +1,38 @@
+#!/bin/sh
+# Compile the full headless direct backend, then let it compile fresh OCFs
+# using original Files, frontend, canonical LP64 layout and native writer.
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+runner=$(realpath "${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInterp}")
+"$repo/Dev/Arm64/prepare-native-frontend" "$runner" "$work/source"
+s="$work/source"
+a="$repo/Dev/Arm64"
+"$a/build-native-image" "$work/image" "$repo/System/Mod/Utf.odc" \
+    "$s/Librarian.cp" "$a/CompilerLog.cp" "$s/CPM.cp" "$s/CPT.cp" \
+    "$s/ScannerMath.cp" "$s/ScannerChars.cp" "$s/CPS.cp" "$s/CPB.cp" "$s/CPP.cp" \
+    "$a/CompilerDates.cp" "$s/CPEarm64.cp" "$a/CPLP64.cp" "$a/CPLarm64.cp" "$a/CPCarm64.cp" \
+    "$s/CPVarm64.cp" "$tests/NativeRecompile.cp" "$tests/NativeCompiler.cp" "$tests/Parsed.cp" "$tests/NativeDep.cp" "$tests/NativeDyn.cp"
+# First compile the backend's own source on AArch64. Reopen a new
+# process to ensure no first-generation CPV code remains in memory.
+cp "$s/CPVarm64.cp" "$work/image/CPVarm64.cp"
+cp "$work/image/Dev/Sym/CPVarm64.osf" "$work/CPVarm64.osf"
+touch -t 200001010000 "$work/image/Dev/Code/CPVarm64.ocf"
+touch -t 200101010000 "$work/oracle-time"
+"$tests/run-native-image" "$work/image" NativeRecompile > "$work/recompile.log" 2>&1
+cat "$work/recompile.log"
+grep -q 'arm64 OCF translation complete' "$work/recompile.log"
+cmp "$work/CPVarm64.osf" "$work/image/Dev/Sym/CPVarm64.osf"
+test "$work/image/Dev/Code/CPVarm64.ocf" -nt "$work/oracle-time"
+for m in Parsed Dep Dyn; do
+    mv "$work/image/Native/Sym/$m.osf" "$work/$m.osf"
+    rm "$work/image/Native/Code/$m.ocf"
+done
+cp "$tests/Parsed.cp" "$tests/NativeDep.cp" "$tests/NativeDyn.cp" "$work/image/"
+"$tests/run-native-image" "$work/image" NativeCompiler
+for m in Parsed Dep Dyn; do
+    cmp "$work/$m.osf" "$work/image/Native/Sym/$m.osf"
+done
+echo "Second-generation native direct backend: fresh OCF execution and byte-identical symbol files passed"
