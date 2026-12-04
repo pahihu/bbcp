@@ -1434,3 +1434,54 @@ Verified under Linux/AArch64 QEMU. The launcher still uses the host
 C OS/ABI bridge and the bootstrap linker is still Python. The image
 is a headless runtime; this is not a full GUI or direct Mach-O linker,
 and no physical Darwin execution has yet been performed.
+
+### Direct signed ARM64 Mach-O executables (standalone)
+
+`DevCPMachO.cp` is a Component Pascal executable writer. In the native
+headless compiler, `DevCPVarm64.CompileStandalone` returns the resolved
+position-independent instruction buffer from the existing standalone
+backend, including module initialization, a call to exported
+`Main*(): INTEGER`, CLOSE and return of the result. The writer exposes:
+
+```oberon
+PROCEDURE Compile*(sourceName, outputName: Files.Name): BOOLEAN;
+```
+
+It writes Mach-O directly through Files, with a 16 KiB-aligned __TEXT,
+__PAGEZERO, __LINKEDIT, LC_MAIN, macOS 11 deployment target, libSystem
+dependency, symbol table, and embedded ad-hoc SHA-256 CodeDirectory
+(4 KiB signature slots). It uses no Clang, Apple linker or signing tool
+to generate the output file. The existing host bridge is still needed
+to launch the CP compiler itself. The initial scope is a standalone
+import-free module with a Main returning INTEGER, no heap runtime and
+no unresolved external relocations. Imports, dynamic allocation,
+unsealed or externally relocated code are rejected, not silently
+linked. The writer limits text code to the existing 1 MiB backend
+capacity.
+
+```sh
+BBCP_MACHO_KEEP=1 Check/DarwinArm64/run-native-macho
+# Or rebuild the complete system and generate its executable fixtures:
+BBCP_SELF_HOST_KEEP=1 Check/DarwinArm64/run-native-self-host --system
+```
+
+The test regenerates DevCPMachO on AArch64 and restarts before writing
+DirectSmoke.macho, DirectCompound.macho and DirectStrings.macho. It
+audits load commands, independently computes each SHA-256 signature
+slot, and executes the actual LC_MAIN code at two virtual addresses
+with Unicorn to verify result 37, SP and the callee-saved registers.
+It also rejects imported modules and unresolved instructions. On macOS,
+after transferring the retained image or fixture files, execute:
+
+```sh
+chmod +x DirectSmoke.macho
+codesign --verify --strict --verbose DirectSmoke.macho
+./DirectSmoke.macho
+echo $?  # expected 37
+```
+
+The executable bit is set separately because original Files.Register
+does not expose POSIX file mode. Linux verification checks generated
+bytes and code, not the Apple kernel/dyld acceptance path. Multi-module
+OCF linking, Darwin runtime import binding and a direct Mach-O compiler
+executable remain future work.

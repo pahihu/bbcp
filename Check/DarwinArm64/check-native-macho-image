@@ -1,0 +1,25 @@
+#!/bin/sh
+# Recompile the writer and execute it using an already constructed image.
+set -eu
+[ "$#" = 1 ] || { echo "Usage: $0 image-directory" >&2; exit 2; }
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+image=$(CDPATH= cd -- "$1" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp "$repo/Dev/Arm64/CPMachO.cp" "$image/"
+cp "$image/Dev/Sym/CPMachO.osf" "$work/oracle.osf"
+touch -t 199901010000 "$image/Dev/Code/CPMachO.ocf"
+touch -t 200001010000 "$work/old"
+"$tests/run-native-image" "$image" NativeMachORecompile > "$work/recompile.log" 2>&1 || {
+    cat "$work/recompile.log" >&2; exit 1;
+}
+cat "$work/recompile.log"
+test "$(grep -c 'arm64 OCF translation complete' "$work/recompile.log" || :)" -eq 1
+test "$image/Dev/Code/CPMachO.ocf" -nt "$work/old"
+cmp "$work/oracle.osf" "$image/Dev/Sym/CPMachO.osf"
+cp "$tests/DirectSmoke.cp" "$tests/DirectCompound.cp" "$tests/DirectStrings.cp" "$tests/Parsed.cp" "$image/"
+for m in DirectSmoke DirectCompound DirectStrings Rejected; do rm -f "$image/$m.macho"; done
+"$tests/run-native-image" "$image" NativeMachO
+test ! -e "$image/Rejected.macho"
+python3 "$tests/check-native-macho.py" "$image"

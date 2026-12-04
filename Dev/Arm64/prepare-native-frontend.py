@@ -213,6 +213,16 @@ section("\tPROCEDURE CompileMode", "END DevCPVarm64.", """    PROCEDURE CompileO
             ELSE StdLog.String("arm64 OCF translation complete") END; StdLog.Ln
         END
     END CompileOCF;
+
+    PROCEDURE CompileStandalone* (sourceName: Files.Name; OUT result: C.Code);
+        VAR loc: Files.Locator; f: Files.File;
+    BEGIN
+        result:=NIL; failed:=FALSE; objectMode:=FALSE;
+        loc:=Files.dir.This(""); f:=Files.dir.Old(loc,sourceName,TRUE);
+        IF f=NIL THEN Error("cannot open source"); RETURN END;
+        Translate(f); f.Close;
+        IF ~failed THEN result:=code END
+    END CompileStandalone;
 """)
 import re
 s=re.sub(r"StdLog.String\(LONG\(([^()]*)\)\)", r"StdLog.ShortString(\1)", s)

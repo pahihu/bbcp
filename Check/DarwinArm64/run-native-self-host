@@ -15,7 +15,8 @@ s="$work/source"
 a="$repo/Dev/Arm64"
 set --
 if [ "$mode" = --system ]; then
-    set -- "$tests/NativeSystemRecompile.cp" "$tests/NativeFiles.cp" "$tests/NativeHeap.cp"
+    set -- "$tests/NativeSystemRecompile.cp" "$tests/NativeFiles.cp" "$tests/NativeHeap.cp" \
+        "$a/CPMachO.cp" "$tests/NativeMachORecompile.cp" "$tests/NativeMachO.cp"
 fi
 "$a/build-native-image" "$work/image" "$repo/System/Mod/Utf.odc" \
     "$s/Librarian.cp" "$a/CompilerLog.cp" "$s/CPM.cp" "$s/CPT.cp" \
@@ -144,4 +145,5 @@ if [ "$mode" = --system ]; then
         "$tests/run-native-dynamic-loader" "$image"
     fi
     echo "Native runtime regeneration and reboot passed"
+    "$tests/check-native-macho-image" "$image"
 fi

@@ -106,6 +106,27 @@ MODULE DevCPVarm64;
 	BEGIN RETURN C.NewValue(alloc, Bytes(t), Floating(t), (t.form = T.Pointer) & ~t.untagged)
 	END Make;
 
+	PROCEDURE WidenFloat (id: INTEGER; src,dst: T.Struct): INTEGER;
+	(* CheckAssign leaves nonconstant widening implicit. Convert the
+	   virtual value before storing, passing or returning it so that the
+	   register allocator also knows its new class and width. *)
+		VAR result,r,rd: INTEGER;
+	BEGIN
+		IF Floating(dst) & (~Floating(src) OR (Width(src) # Width(dst))) THEN
+			result := Make(dst); r := C.ReadValue(alloc,id); rd := C.WriteValue(alloc,result);
+			IF Floating(src) THEN
+				ASSERT((Width(src)=32) & (Width(dst)=64));
+				C.Emit(code,L.FloatResize(TRUE,rd,r))
+			ELSE
+				ASSERT(Integral(src));
+				C.Emit(code,L.FloatConvert(TRUE,Width(src),Width(dst),rd,r))
+			END;
+			C.Unpin(alloc,id); C.FreeValue(alloc,id); C.Unpin(alloc,result);
+			RETURN result
+		END;
+		RETURN id
+	END WidenFloat;
+
 	PROCEDURE Constant (n: T.Node): LONGINT;
 		VAR c: T.Const; hi, lo: INTEGER;
 	BEGIN
@@ -657,6 +678,8 @@ MODULE DevCPVarm64;
 			IF (i >= maxArgs) OR (formal = NIL) OR ~(formal.mode IN {var,varPar}) OR
 				~(Storage(formal.typ) OR OpenView(formal.typ)) OR ((formal.typ.form # arg.typ.form) & ~((formal.typ.form IN {T.Pointer,T.ProcTyp}) & (arg.typ.form = T.NilTyp)) &
 					~((formal.typ.form = T.ProcTyp) & (arg.class = nProc)) & ~(Integral(formal.typ) & Integral(arg.typ)) &
+					~((formal.mode = var) & Floating(formal.typ) & (Integral(arg.typ) OR
+						(Floating(arg.typ) & (Width(arg.typ) < Width(formal.typ))))) &
 					~(OpenView(formal.typ) & (StringWidth(arg) > 0)) & ~FixedStringParameter(formal,arg) & ~FixedStringView(formal,arg)) THEN
 				Error("unsupported parameter"); RETURN -1
 			END;
@@ -724,6 +747,7 @@ MODULE DevCPVarm64;
 			ELSE
 				IF Scalar(formal.typ) THEN
 					id := Expr(arg); IF failed THEN RETURN -1 END;
+					id := WidenFloat(id,arg.typ,formal.typ);
 					IF Integral(arg.typ) & Integral(formal.typ) THEN
 						r := C.ReadValue(alloc,id); ConvertInteger(arg.typ,formal.typ,r); C.Unpin(alloc,id)
 					END;
@@ -1400,6 +1424,7 @@ MODULE DevCPVarm64;
 					ELSE a := Expr(n.right)
 					END;
 					IF failed THEN RETURN END;
+					IF n.subcl = T.assign THEN a := WidenFloat(a,n.right.typ,n.left.typ) END;
 					r := C.ReadValue(alloc,a); rd := C.ReadValue(alloc,d);
 					L.MemoryItem(rd,0,Bytes(n.left.typ),Floating(n.left.typ),Signed(n.left.typ),item);
 					IF n.subcl # T.assign THEN
@@ -1431,9 +1456,9 @@ MODULE DevCPVarm64;
 			| nReturn:
 				IF n.left # NIL THEN
 					a := Expr(n.left); IF failed THEN RETURN END;
-					r := C.ReadValue(alloc,a);
+					a := WidenFloat(a,n.left.typ,n.obj.typ); r := C.ReadValue(alloc,a);
 					ConvertInteger(n.left.typ,n.obj.typ,r);
-					IF Floating(n.left.typ) THEN C.Emit(code,L.FloatMove(Width(n.left.typ),0,r))
+					IF Floating(n.obj.typ) THEN C.Emit(code,L.FloatMove(Width(n.obj.typ),0,r))
 					ELSE C.Move(code,Width(n.obj.typ),0,r)
 					END;
 					C.Unpin(alloc,a); C.FreeValue(alloc,a)

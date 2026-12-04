@@ -154,3 +154,17 @@ temporary C structs) when changing metadata. For the currently selected
   `BBCP_SELF_HOST_KEEP=1` retains an image suitable for transfer to
   Apple Silicon; the host C launcher and Python bootstrap linker
   remain build-time dependencies, not the generated CP compiler.
+
+- Run `Check/DarwinArm64/run-native-macho` to test direct Mach-O generation
+  and native recompilation of DevCPMachO; the full
+  `run-native-self-host --system` test also exercises the writer after
+  regenerating the runtime. The writer consumes sealed standalone PIC
+  code and emits an arm64 PIE with LC_MAIN, libSystem, and an embedded
+  SHA-256 ad-hoc CodeDirectory. Verify all signature slots independently
+  and execute the entry at two slides. This is not yet a multi-module
+  OCF-to-Mach-O linker or physical macOS verification.
+- Implicit numeric widening in the CP frontend is not always represented
+  by conv nodes. Preserve the type/register-class conversion for nonconstant
+  assignments, actual value parameters and return expressions (including
+  integer to REAL/SHORTREAL and SHORTREAL to REAL). Do not fix compiler
+  constant folding by weakening language arithmetic or assertion checks.

@@ -178,6 +178,10 @@ MODULE DevCPCarm64;
 		c.sealed := TRUE
 	END Resolve;
 
+	PROCEDURE Resolved* (c: Code): BOOLEAN;
+	BEGIN RETURN (c # NIL) & c.sealed
+	END Resolved;
+
 	PROCEDURE Gpr (r: INTEGER);
 	BEGIN ASSERT((r >= 0) & (r < L.fp) & (r # L.x18), 20)
 	END Gpr;

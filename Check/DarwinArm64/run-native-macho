@@ -1,0 +1,17 @@
+#!/bin/sh
+# Build the CP Mach-O writer and run it in the native headless compiler.
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+work=$(mktemp -d)
+trap 'if [ "${BBCP_MACHO_KEEP:-0}" = 1 ]; then echo "Mach-O work: $work"; else rm -rf "$work"; fi' EXIT
+runner=$(realpath "${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInterp}")
+a="$repo/Dev/Arm64"
+"$a/prepare-native-frontend" "$runner" "$work/source"
+s="$work/source"
+"$a/build-native-image" "$work/image" "$repo/System/Mod/Utf.odc" \
+    "$s/Librarian.cp" "$a/CompilerLog.cp" "$s/CPM.cp" "$s/CPT.cp" \
+    "$s/ScannerMath.cp" "$s/ScannerChars.cp" "$s/CPS.cp" "$s/CPB.cp" "$s/CPP.cp" \
+    "$a/CompilerDates.cp" "$s/CPEarm64.cp" "$a/CPLP64.cp" "$a/CPLarm64.cp" "$a/CPCarm64.cp" \
+    "$s/CPVarm64.cp" "$a/CPMachO.cp" "$tests/NativeMachORecompile.cp" "$tests/NativeMachO.cp"
+"$tests/check-native-macho-image" "$work/image"
