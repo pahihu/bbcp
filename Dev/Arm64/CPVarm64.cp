@@ -574,6 +574,42 @@ MODULE DevCPVarm64;
 		RETURN TRUE
 	END ForeignSignature;
 
+	(* A string constant passed by value to a fixed CHAR array has the
+	   formal array's capacity, not the literal's storage extent. *)
+	PROCEDURE FixedStringParameter(formal: T.Object; arg: T.Node): BOOLEAN;
+	BEGIN
+		RETURN (formal.mode = var) & (formal.typ.comp = arr) &
+			(formal.typ.BaseTyp.form IN {T.Char8,T.Char16}) &
+			(StringNode(arg).class = nConst) & (StringWidth(arg) > 0)
+	END FixedStringParameter;
+
+	PROCEDURE FixedStringCopy(arg: T.Node; t: T.Struct; VAR copies: INTEGER): INTEGER;
+		VAR n: T.Node; c: T.Const; source,length,dest,r,j,i,b,w,size,bytes: INTEGER;
+	BEGIN
+		n := StringNode(arg); IF n.obj = NIL THEN c := n.conval ELSE c := n.obj.conval END;
+		w := Bytes(t.BaseTyp); b := StringWidth(n); size := Layout(t);
+		IF failed THEN RETURN -1 END;
+		IF (c = NIL) OR (c.intval2 < 1) OR (c.intval2 > size DIV w) OR (size > 30000) THEN
+			Error("invalid fixed string parameter"); RETURN -1
+		END;
+		bytes := (size+15) DIV 16*16;
+		IF copies > 30000-bytes THEN Error("oversized aggregate argument area"); RETURN -1 END;
+		StringLiteral(n,source,length); IF failed THEN RETURN -1 END;
+		C.FreeValue(alloc,length);
+		C.AdjustSP(code,TRUE,bytes); INC(copies,bytes);
+		dest := AddressValue(); r := C.WriteValue(alloc,dest);
+		C.Emit(code,L.AddSubImm(64,FALSE,FALSE,r,L.sp,0,0));
+		FOR i := 0 TO bytes-8 BY 8 DO C.Memory(code,FALSE,FALSE,8,L.zr,r,i,16) END;
+		j := C.ReadValue(alloc,source);
+		FOR i := 0 TO c.intval2-1 DO
+			C.Memory(code,TRUE,FALSE,b,17,j,i*b,16);
+			IF w < b THEN C.LoadConstant(code,32,16,255); C.Compare(code,32,17,16); C.TrapUnless(code,L.ls,134) END;
+			C.Memory(code,FALSE,FALSE,w,17,r,i*w,16)
+		END;
+		C.Unpin(alloc,source); C.FreeValue(alloc,source); C.Unpin(alloc,dest);
+		RETURN dest
+	END FixedStringCopy;
+
 	PROCEDURE Call (n: T.Node; discard: BOOLEAN): INTEGER;
 		VAR p, formal: T.Object; arg: T.Node; a: C.ArgState; list: Arguments;
 			i,j,id,r,bytes, copies, size, dest, length, savedSP, callee, tag, rank,k,count,rc,rl: INTEGER; rt: T.Struct; lens: ARRAY 16 OF INTEGER;
@@ -604,7 +640,7 @@ MODULE DevCPVarm64;
 			IF (i >= maxArgs) OR (formal = NIL) OR ~(formal.mode IN {var,varPar}) OR
 				~(Storage(formal.typ) OR OpenView(formal.typ)) OR ((formal.typ.form # arg.typ.form) & ~((formal.typ.form IN {T.Pointer,T.ProcTyp}) & (arg.typ.form = T.NilTyp)) &
 					~((formal.typ.form = T.ProcTyp) & (arg.class = nProc)) & ~(Integral(formal.typ) & Integral(arg.typ)) &
-					~(OpenView(formal.typ) & (StringWidth(arg) > 0))) THEN
+					~(OpenView(formal.typ) & (StringWidth(arg) > 0)) & ~FixedStringParameter(formal,arg)) THEN
 				Error("unsupported parameter"); RETURN -1
 			END;
 			list[i].signed := FALSE;
@@ -646,6 +682,9 @@ MODULE DevCPVarm64;
 					list[i].floating := FALSE; list[i].signed := FALSE;
 					C.PlaceScalar(a,FALSE,4,list[i].loc)
 				END
+			ELSIF FixedStringParameter(formal,arg) THEN
+				id := FixedStringCopy(arg,formal.typ,copies); IF failed THEN RETURN -1 END;
+				list[i].floating := FALSE; C.PlaceScalar(a,FALSE,8,list[i].loc)
 			ELSIF RecordParameter(formal) THEN
 				IF (i >= maxArgs-1) OR (arg.typ.comp # rec) OR arg.typ.untagged THEN
 					Error("unsupported tagged parameter"); RETURN -1

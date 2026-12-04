@@ -5,6 +5,16 @@
 long long bbcp_bootstrap_symbol(const char *library, const char *symbol);
 
 /* Concrete Kernel.Platform OS bridge. */
+int bbcp_platform_file_open(long long addr,int count,int shared,int *size);
+int bbcp_platform_file_new(long long addr,int count,long long out,int cap,int anonymous);
+int bbcp_platform_file_write(int fd,int pos,long long address,int count);
+int bbcp_platform_file_sync(int fd);
+int bbcp_platform_file_delete(long long addr,int count);
+int bbcp_platform_file_move(long long a,int ac,long long b,int bc,int ask);
+int bbcp_platform_file_same(long long a,int ac,long long b,int bc);
+long long bbcp_platform_dir_open(long long addr,int count);
+int bbcp_platform_dir_next(long long handle,long long name,int cap,long long info);
+void bbcp_platform_dir_close(long long handle);
 int bbcp_platform_open_read(long long address, int count, int *size);
 int bbcp_platform_read_at(int fd, int pos, long long address, int count);
 void bbcp_platform_close_read(int fd);

@@ -11,6 +11,16 @@ long long bbcp_bootstrap_symbol(const char *library, const char *symbol)
     if (*library == '$') ++library; /* serialized OCF import prefix */
     if (strcmp(library,"bbcp-kernel")) return 0;
 #define ENTRY(fn) if (!strcmp(symbol,#fn)) return (long long)(uintptr_t)&fn;
+    ENTRY(bbcp_platform_file_open)
+    ENTRY(bbcp_platform_file_new)
+    ENTRY(bbcp_platform_file_write)
+    ENTRY(bbcp_platform_file_sync)
+    ENTRY(bbcp_platform_file_delete)
+    ENTRY(bbcp_platform_file_move)
+    ENTRY(bbcp_platform_file_same)
+    ENTRY(bbcp_platform_dir_open)
+    ENTRY(bbcp_platform_dir_next)
+    ENTRY(bbcp_platform_dir_close)
     ENTRY(bbcp_platform_open_read)
     ENTRY(bbcp_platform_read_at)
     ENTRY(bbcp_platform_close_read)

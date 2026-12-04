@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+"$repo/Dev/Arm64/build-native-image" "$work/image" "$tests/NativeFiles.cp"
+"$tests/run-native-image" "$work/image" NativeFiles
+test -d "$work/image/files-test/child"
+# No leaked named temporary files or registered test files.
+test -z "$(find "$work/image/files-test" -type f -print)"
+echo "Native Files integration: OK"

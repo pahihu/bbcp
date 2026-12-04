@@ -112,3 +112,9 @@ temporary C structs) when changing metadata. For the currently selected
   The Kernel boot and dynamic-loader tests also verify two independent
   mappings of the same relocated image. Distinguish the system-linked
   Mach-O launcher from a future direct CP Mach-O writer.
+
+- Run `sh Check/DarwinArm64/run-native-files` for the writable
+  original Files interface, including abandonment/finalization and UTF-8
+  paths. Run `sh Check/DarwinArm64/run-native-compiler-parts` to directly
+  compile and run DevCPLarm64/DevCPCarm64, write generated instruction
+  words using Files, and execute those words under AArch64/QEMU.

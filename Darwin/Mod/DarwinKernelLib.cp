@@ -7,6 +7,16 @@ MODULE DarwinKernelLib ["bbcp-kernel"];
 		TryHandler* = PROCEDURE [ccall] (a, b, c: SYSTEM.ADDRESS);
 		TrapHandler* = PROCEDURE [ccall];
 
+    PROCEDURE [ccall] FileOpen* ["bbcp_platform_file_open"] (addr: SYSTEM.ADDRESS; count,shared: INTEGER; VAR size: INTEGER): INTEGER;
+    PROCEDURE [ccall] FileNew* ["bbcp_platform_file_new"] (addr: SYSTEM.ADDRESS; count: INTEGER; out: SYSTEM.ADDRESS; cap,anonymous: INTEGER): INTEGER;
+    PROCEDURE [ccall] FileWrite* ["bbcp_platform_file_write"] (fd,pos: INTEGER; addr: SYSTEM.ADDRESS; count: INTEGER): INTEGER;
+    PROCEDURE [ccall] FileSync* ["bbcp_platform_file_sync"] (fd: INTEGER): INTEGER;
+    PROCEDURE [ccall] FileDelete* ["bbcp_platform_file_delete"] (addr: SYSTEM.ADDRESS; count: INTEGER): INTEGER;
+    PROCEDURE [ccall] FileMove* ["bbcp_platform_file_move"] (a: SYSTEM.ADDRESS; ac: INTEGER; b: SYSTEM.ADDRESS; bc,ask: INTEGER): INTEGER;
+    PROCEDURE [ccall] FileSame* ["bbcp_platform_file_same"] (a: SYSTEM.ADDRESS; ac: INTEGER; b: SYSTEM.ADDRESS; bc: INTEGER): INTEGER;
+    PROCEDURE [ccall] DirOpen* ["bbcp_platform_dir_open"] (addr: SYSTEM.ADDRESS; count: INTEGER): SYSTEM.ADDRESS;
+    PROCEDURE [ccall] DirNext* ["bbcp_platform_dir_next"] (handle,name: SYSTEM.ADDRESS; cap: INTEGER; info: SYSTEM.ADDRESS): INTEGER;
+    PROCEDURE [ccall] DirClose* ["bbcp_platform_dir_close"] (handle: SYSTEM.ADDRESS);
     PROCEDURE [ccall] OpenRead* ["bbcp_platform_open_read"] (address: SYSTEM.ADDRESS; count: INTEGER; VAR size: INTEGER): INTEGER;
     PROCEDURE [ccall] ReadAt* ["bbcp_platform_read_at"] (fd,pos: INTEGER; address: SYSTEM.ADDRESS; count: INTEGER): INTEGER;
     PROCEDURE [ccall] CloseRead* ["bbcp_platform_close_read"] (fd: INTEGER);
