@@ -80,3 +80,43 @@ Replace the fixed-address bootstrap witness with a production, ASLR-compatible i
 Implement native ARM64 Mach-O executable generation, including startup, sections, relocations and library binding.
 Compile the compiler modules themselves with DevCPVarm64.
 Perform second-generation native compiler self-hosting.
+
+
+~~~
+1	ASLR-compatible native bootstrap image linker
+2	Native ARM64 Mach-O executable generation
+3	Physical Apple Silicon execution
+4	Complete read/write Files implementation
+5	Direct compilation of the compiler modules
+6	Second-generation native compiler self-hosting
+7	Native BlackBox GUI integration
+
+
+~~~
+The most important remaining task is removing the machine-dependent AMD64 compiler dependencies from DevCPVarm64.
+Dependency	Required change
+DevCPVamd64.TypeSize	Extract architecture-neutral LP64 type layout
+DevCPVamd64.Allocate	Extract symbol and type allocation
+DevCPCamd64.ContainsIPtrs	Move into shared type-analysis code
+DevCPE.GetLongWords and related procedures	Use native DevCPEarm64 implementations
+Editor-dependent imports	Integrate the native headless source interface
+DevCPVarm64	Directly compile and execute the complete backend
+
+
+~~~
+Priority	Task	Status
+3	Recompile all compiler modules using the native compiler	Next
+4	Replace legacy LP64 symbol processor selection with native ARM64 selection	Pending
+5	Direct native Mach-O executable generation	Pending
+6	Physical Apple Silicon verification	Pending
+7	Native BlackBox GUI integration
+
+
+~~~
+- [x] Complete headless compiler self-hosting.
+- [x] Restart with the entirely regenerated compiler.
+- [x] Compile and execute fresh modules with the regenerated compiler.
+- [ ] Verification on physical Apple Silicon.
+- [ ] Native regeneration of the Kernel and remaining system modules.
+- [ ] Direct ARM64 Mach-O executable generation.
+- [ ] Native BlackBox editor and GUI integration.
