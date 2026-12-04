@@ -1482,9 +1482,8 @@ echo $?  # expected 37
 
 The executable bit is set separately because original Files.Register
 does not expose POSIX file mode. Linux verification checks generated
-bytes and code, not the Apple kernel/dyld acceptance path. Multi-module
-OCF linking, Darwin runtime import binding and a direct Mach-O compiler
-executable remain future work.
+bytes and code, not the Apple kernel/dyld acceptance path. See the
+linked image writer below for the multi-module path.
 
 ### Native multi-module OCF static linker
 
@@ -1508,8 +1507,7 @@ The linker is currently a bounded, little-endian LP64 bootstrap linker
 (up to 64 modules, one MiB per section); malformed objects assert
 before an output header is registered. Only the existing
 `$bbcp-kernel` foreign interface is accepted; symbol names are
-resolved by the launcher. It does not yet write Mach-O segments or
-dyld binding records.
+resolved by the launcher for WriteHeader or by dyld for WriteImage.
 
 ```sh
 BBCP_LINK_KEEP=1 Check/DarwinArm64/run-native-static-link
@@ -1530,6 +1528,57 @@ its entire 24-module image byte-for-byte.
 `run-native-self-host --system` also now regenerates the CP linker and
 uses the CP-linked image to reboot the native-regenerated runtime.
 Python remains the seed linker and verification oracle. The
-OS/ABI C bridge and C launcher still build/load the statically linked
-image; native dyld rebases/binds and direct Mach-O packaging of all
-OCF modules are the next stage.
+OS/ABI C bridge and C launcher still support the relocatable header
+path. The direct executable path below needs only the shared bridge.
+
+### Direct linked ARM64 Mach-O images
+
+`DevCPMachO.WriteImage(im, fileName)` consumes the sealed
+`DevCPLinkArm64.Image` directly. It compacts the four sections per
+module into RX __TEXT and RW __DATA, translating every section-relative
+image offset through the layout map. The OCF and Kernel ABI are unchanged.
+For each absolute pointer literal in code, it verifies the canonical
+LDR/B/quad sequence and replaces it in place with ADRP/LDR/NOP/NOP
+targeting a new eight-byte slot in __DATA. This preserves local branch
+offsets and avoids writable executable pages and dyld text relocations.
+Both metadata and new pointer slots receive ordinary LC_DYLD_INFO_ONLY
+pointer rebase or bind opcodes, using dylib ordinal 2 for
+`@loader_path/libbbcp-kernel.dylib`. The writer emits all segment and
+section commands, LC_MAIN, linkedit, and ad-hoc signature itself.
+
+The initial module list, init bits, and import reference counts are
+prepared in the original Kernel.Module records exactly as in native-main.c.
+A static original BootInfo (no argv yet) is attached to Kernel.bootInfo.
+LC_MAIN preserves its caller's frame and calls each module body in
+dependency order. It returns zero after the last body. For now the
+application/command to run is selected by the modules included at link time;
+a general argc/argv dispatcher and CLOSE/termination policy remain future
+work. Only the existing bbcp-kernel foreign interface is supported.
+The C bridge is linked separately once, not used to generate the executable.
+
+```sh
+BBCP_LINK_KEEP=1 Check/DarwinArm64/run-native-linked-macho
+```
+
+This builds the linker, writer and linking command using the supplied
+native compiler, links the 24 runtime/compiler modules and NativeCompiler
+witness, audits the Mach-O and all signature slots, removes all 25 OCFs
+from the execution copy, and executes the linked compiler to regenerate
+and execute three application modules. On Linux it applies the decoded
+dyld streams and runs the actual Mach-O entry under AArch64 at two
+independent slides; that is not a claim of Darwin kernel/dyld acceptance.
+
+On Apple Silicon, transfer the retained image directory, build the shared
+bridge once, and run the generated executable from the image directory:
+
+```sh
+make -C Darwin/arm64 kernel-shared BUILD=/absolute/path/to/macho-image
+cd /absolute/path/to/macho-image
+chmod +x bbcp-linked.macho
+codesign --verify --strict --verbose bbcp-linked.macho
+./bbcp-linked.macho
+```
+
+The executable runs the NativeCompiler witness and returns zero if the
+three translations and application assertions pass. Physical Apple
+Silicon execution remains to be verified.

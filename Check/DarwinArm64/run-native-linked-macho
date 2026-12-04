@@ -1,0 +1,63 @@
+#!/bin/sh
+# Produce the complete linked image entirely with the existing native compiler.
+# The original native-macho archive is the bootstrap seed (six linked runtime modules).
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+[ "$#" -le 1 ] || { echo "Usage: $0 [native-macho-image.tar.gz]" >&2; exit 2; }
+archive=${1:-$repo/Check/bbcp-arm64-native-macho-image.tar.gz}
+work=$(mktemp -d)
+trap 'if [ "${BBCP_LINK_KEEP:-0}" = 1 ]; then echo "Linked Mach-O work: $work"; else rm -rf "$work"; fi' EXIT
+tar -xzf "$archive" -C "$work"
+image="$work/macho-image"
+compile() {
+    cp "$1" "$image/CPMachO.cp"
+    "$tests/run-native-image" "$image" NativeMachORecompile > "$work/compile.log" 2>&1 || {
+        cat "$work/compile.log"; exit 1;
+    }
+    cat "$work/compile.log"
+    test "$(grep -c 'arm64 OCF translation complete' "$work/compile.log" || :)" -eq 1
+}
+compile "$repo/Dev/Arm64/CPLinkArm64.cp"
+compile "$repo/Dev/Arm64/CPMachO.cp"
+compile "$tests/NativeLinkMachO.cp"
+cp "$repo/Dev/Arm64/CPMachO.cp" "$image/"
+cp "$repo/Dev/Arm64/CPLinkArm64.cp" "$image/"
+"$tests/run-native-image" "$image" NativeLinkMachO
+python3 "$tests/check-linked-macho.py" "$image/bbcp-linked.macho" "$work/audit"
+# Keep the link inputs for distribution, but test a separate execution
+# tree without any of the statically linked OCFs.
+run="$work/run"
+cp -R "$image" "$run"
+sed -n 's/.*L.Add(im,"\([^"]*\)");/\1/p' "$tests/NativeLinkMachO.cp" > "$work/modules"
+test "$(wc -l < "$work/modules")" -eq 25
+while IFS= read -r m; do rm "$run/$m"; done < "$work/modules"
+for m in Parsed Dep Dyn; do rm -f "$run/Native/Code/$m.ocf" "$run/Native/Sym/$m.osf"; done
+case "$(uname -s):$(uname -m)" in
+    Darwin:arm64)
+        make -C "$repo/Darwin/arm64" kernel-shared BUILD="$run"
+        chmod +x "$run/bbcp-linked.macho"
+        codesign --verify --strict --verbose "$run/bbcp-linked.macho"
+        (cd "$run"; ./bbcp-linked.macho)
+        ;;
+    Linux:*)
+        cc=${AARCH64_CC:-aarch64-linux-gnu-gcc}
+        if [ "$(uname -m)" = aarch64 ]; then cc=${AARCH64_CC:-cc}; fi
+        "$cc" -O2 -fno-omit-frame-pointer -I"$repo/Darwin/arm64" -I"$work/audit" \
+            "$tests/linked-macho-run.c" "$repo/Darwin/arm64/bootimage.c" \
+            "$repo/Darwin/arm64/kernel.c" "$repo/Darwin/arm64/platform.c" \
+            "$repo/Darwin/arm64/foreign.c" "$repo/Darwin/arm64/bootstrap.c" \
+            -lffi -ldl -lm -pthread -o "$work/audit/run"
+        if [ "$(uname -m)" = aarch64 ]; then
+            (cd "$run"; "$work/audit/run" "$work/audit/mapped.bin")
+        else
+            (cd "$run"; "${QEMU_AARCH64:-qemu-aarch64}" "$work/audit/run" "$work/audit/mapped.bin")
+        fi
+        ;;
+    *) echo "Unsupported execution host" >&2; exit 1;;
+esac
+for m in Parsed Dep Dyn; do
+    test -s "$run/Native/Code/$m.ocf"
+    cmp "$image/Native/Sym/$m.osf" "$run/Native/Sym/$m.osf"
+done
+echo "Direct linked compiler generated and executed new OCF modules without its own OCFs"

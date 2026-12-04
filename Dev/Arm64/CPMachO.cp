@@ -1,14 +1,16 @@
 MODULE DevCPMachO;
 (** Direct ARM64 Mach-O executable writer, BSD-2-Clause.
-    Standalone, position-independent code, no runtime imports or fixups.
-    LC_MAIN returns the CP Main result to dyld/libSystem. *)
-IMPORT S:=SYSTEM, Files, C:=DevCPCarm64, V:=DevCPVarm64;
+    Standalone PIC modules and sealed processor-13 multi-module images.
+    Linked images use writable dyld fixups and RX ARM64 startup code. *)
+IMPORT S:=SYSTEM, Files, C:=DevCPCarm64, V:=DevCPVarm64, L:=DevCPLinkArm64, A64:=DevCPLarm64;
 CONST
  page=4000H; entry=1000H; hashPage=1000H; base=100000000L; maxCode=100000H;
  headerSize=32; commandBytes=600; nCommands=11;
 TYPE
  Buffer=POINTER TO ARRAY OF SHORTCHAR;
  Digest=ARRAY 8 OF INTEGER;
+ Layout=RECORD old: LONGINT; off,size: INTEGER; exec: BOOLEAN END;
+     Layouts=ARRAY 256 OF Layout;
 VAR k: ARRAY 64 OF INTEGER;
 
 PROCEDURE Add(a,b: INTEGER): INTEGER;
@@ -163,6 +165,189 @@ BEGIN
  f.Register(fileName,"",Files.dontAsk,res); f.Close;
  RETURN res=0
 END Write;
+
+(* Compact the sealed image into RX text and RW data. Original section
+   offsets are translated only here; the OCF representation is unchanged. *)
+
+
+PROCEDURE Translate(IN map: Layouts; count: INTEGER; old: LONGINT): INTEGER;
+ VAR i: INTEGER;
+BEGIN
+ i:=SHORT(old DIV 100000H);
+ ASSERT((i>=0)&(i<count)&(old>=map[i].old)&(old-map[i].old<=map[i].size));
+ RETURN map[i].off+SHORT(old-map[i].old)
+END Translate;
+
+PROCEDURE PutW(VAR d: ARRAY OF SHORTCHAR; p,v: INTEGER);
+BEGIN W(d,p,v) END PutW;
+PROCEDURE PutQ(VAR d: ARRAY OF SHORTCHAR; p: INTEGER; v: LONGINT);
+BEGIN Q(d,p,v) END PutQ;
+PROCEDURE GetW(IN d: ARRAY OF SHORTCHAR; p: INTEGER): INTEGER;
+ VAR v: INTEGER;
+BEGIN S.GET(S.ADR(d[p]),v); RETURN v END GetW;
+PROCEDURE GetQ(IN d: ARRAY OF SHORTCHAR; p: INTEGER): LONGINT;
+ VAR v: LONGINT;
+BEGIN S.GET(S.ADR(d[p]),v); RETURN v END GetQ;
+PROCEDURE Uleb(VAR d: ARRAY OF SHORTCHAR; VAR p: INTEGER; n: INTEGER);
+BEGIN
+ ASSERT(n>=0);
+ WHILE n>=128 DO Byte(d,p,128+n MOD 128); n:=n DIV 128 END;
+ Byte(d,p,n)
+END Uleb;
+PROCEDURE Rebase(VAR d: ARRAY OF SHORTCHAR; VAR p: INTEGER; off: INTEGER);
+BEGIN Byte(d,p,22H); Uleb(d,p,off); Byte(d,p,51H) END Rebase;
+PROCEDURE Bind(VAR d: ARRAY OF SHORTCHAR; VAR p: INTEGER; off: INTEGER; IN name: L.Name);
+ VAR i: INTEGER;
+BEGIN
+ Byte(d,p,12H); Byte(d,p,40H); Byte(d,p,ORD("_"));
+ FOR i:=0 TO LEN(name$)-1 DO Byte(d,p,ORD(name[i])) END;
+ Byte(d,p,0); Byte(d,p,51H); Byte(d,p,72H); Uleb(d,p,off); Byte(d,p,90H)
+END Bind;
+
+PROCEDURE FinishImage(body,reb,bind: Buffer; r,b,textEnd,dataEnd,rebOff,bindOff,symOff,strOff,sigOff,slots,cdSize,sigSize,total: INTEGER; fileName: Files.Name): BOOLEAN;
+ VAR data: Buffer; p,i,j,res,linkSize: INTEGER; h: Digest; f: Files.File; w: Files.Writer; loc: Files.Locator;
+BEGIN
+ NEW(data,total);
+ FOR i:=0 TO LEN(body)-1 DO data[i]:=body[i] END;
+ FOR i:=0 TO r-1 DO data[rebOff+i]:=reb[i] END;
+ FOR i:=0 TO b-1 DO data[bindOff+i]:=bind[i] END;
+ linkSize:=total-dataEnd; p:=0;
+ W(data^,p,0FEEDFACFH); W(data^,p,100000CH); W(data^,p,0); W(data^,p,2);
+ W(data^,p,13); W(data^,p,832); W(data^,p,200085H); W(data^,p,0);
+ Segment(data^,p,"__PAGEZERO",0,base,0,0,0,0);
+ Segment(data^,p,"__TEXT",base,textEnd,0,textEnd,5,1);
+ Text(data^,p,"__text",16); Text(data^,p,"__TEXT",16);
+ Q(data^,p,base+entry); Q(data^,p,textEnd-entry);
+ W(data^,p,entry); W(data^,p,2); W(data^,p,0); W(data^,p,0);
+ W(data^,p,80000400H); W(data^,p,0); W(data^,p,0); W(data^,p,0);
+ Segment(data^,p,"__DATA",base+textEnd,dataEnd-textEnd,textEnd,dataEnd-textEnd,3,1);
+ Text(data^,p,"__data",16); Text(data^,p,"__DATA",16);
+ Q(data^,p,base+textEnd); Q(data^,p,dataEnd-textEnd);
+ W(data^,p,textEnd); W(data^,p,3); INC(p,24);
+ Segment(data^,p,"__LINKEDIT",base+dataEnd,(linkSize+page-1) DIV page*page,dataEnd,linkSize,1,0);
+ Cmd(data^,p,80000022H,48); W(data^,p,rebOff); W(data^,p,r); W(data^,p,bindOff); W(data^,p,b); INC(p,24);
+ Cmd(data^,p,2,24); W(data^,p,symOff); W(data^,p,1); W(data^,p,strOff); W(data^,p,16);
+ Cmd(data^,p,0BH,80); W(data^,p,0); W(data^,p,0); W(data^,p,0); W(data^,p,1);
+ W(data^,p,1); W(data^,p,0); INC(p,48);
+ Cmd(data^,p,0EH,32); W(data^,p,12); Text(data^,p,"/usr/lib/dyld",20);
+ Cmd(data^,p,32H,24); W(data^,p,1); W(data^,p,0B0000H); W(data^,p,0B0000H); W(data^,p,0);
+ Cmd(data^,p,80000028H,24); Q(data^,p,entry); Q(data^,p,0);
+ Cmd(data^,p,0CH,56); W(data^,p,24); W(data^,p,0); W(data^,p,10000H); W(data^,p,10000H);
+ Text(data^,p,"/usr/lib/libSystem.B.dylib",32);
+ Cmd(data^,p,0CH,80); W(data^,p,24); W(data^,p,0); W(data^,p,10000H); W(data^,p,10000H);
+ Text(data^,p,"@loader_path/libbbcp-kernel.dylib",56);
+ Cmd(data^,p,1DH,16); W(data^,p,sigOff); W(data^,p,sigSize);
+ ASSERT(p=32+832);
+ p:=symOff; W(data^,p,1); Byte(data^,p,0FH); Byte(data^,p,1); LE(data^,p,0,2); Q(data^,p,base+entry);
+ INC(p); Text(data^,p,"_main",15); ASSERT(p=sigOff);
+ BE(data^,p,0FADE0CC0H); BE(data^,p,sigSize); BE(data^,p,1);
+ BE(data^,p,0); BE(data^,p,24); INC(p,4);
+ BE(data^,p,0FADE0C02H); BE(data^,p,cdSize); BE(data^,p,20400H);
+ BE(data^,p,20002H); BE(data^,p,104); BE(data^,p,88);
+ BE(data^,p,0); BE(data^,p,slots); BE(data^,p,sigOff);
+ Byte(data^,p,32); Byte(data^,p,2); Byte(data^,p,0); Byte(data^,p,12);
+ INC(p,24); (* spare2, scatter, team, spare3, codeLimit64 *)
+ BE(data^,p,0); BE(data^,p,0); (* execSegBase *)
+ BE(data^,p,0); BE(data^,p,textEnd); (* execSegLimit *)
+ BE(data^,p,0); BE(data^,p,1); (* execSegFlags *)
+ ASSERT(p=sigOff+24+88); Text(data^,p,"org.bbcp.arm64",16);
+ FOR i:=0 TO slots-1 DO
+  HashPage(data^,i*hashPage,MIN(hashPage,sigOff-i*hashPage),h);
+  FOR j:=0 TO 7 DO BE(data^,p,h[j]) END
+ END;
+ ASSERT(p=LEN(data));
+ loc:=Files.dir.This(""); f:=Files.dir.New(loc,Files.dontAsk);
+ IF f=NIL THEN RETURN FALSE END;
+ w:=f.NewWriter(NIL);
+ FOR i:=0 TO LEN(data)-1 DO w.WriteByte(S.VAL(BYTE,data[i])) END;
+ f.Register(fileName,"",Files.dontAsk,res); f.Close;
+ RETURN res=0
+END FinishImage;
+
+PROCEDURE WriteImage*(im: L.Image; fileName: Files.Name): BOOLEAN;
+ VAR map: Layouts; data,reb,bind: Buffer; tmp: POINTER TO ARRAY OF BYTE;
+     name: L.Name; h: Digest; f: Files.File; w: Files.Writer; loc: Files.Locator;
+     n,i,j,k,p,q,r,b,idx,rd,site,slot,textEnd,dataEnd,got,boot,head,desc,target,
+     imports,refs,linkOff,rebOff,bindOff,symOff,strOff,sigOff,slots,cdSize,sigSize,
+     total,res,commands: INTEGER; old,value: LONGINT; executable: BOOLEAN;
+BEGIN
+ L.Seal(im); n:=L.SegmentCount(im); ASSERT((n>0)&(n<=LEN(map)));
+ p:=entry+1024; (* entry stub, at most 64 calls *)
+ FOR i:=0 TO n-1 DO
+  L.SegmentInfo(im,i,map[i].old,map[i].size,map[i].exec);
+  IF map[i].exec THEN map[i].off:=p; p:=(p+map[i].size+15) DIV 16*16 END
+ END;
+ textEnd:=(p+page-1) DIV page*page; p:=textEnd;
+ FOR i:=0 TO n-1 DO
+  IF ~map[i].exec THEN map[i].off:=p; p:=(p+map[i].size+15) DIV 16*16 END
+ END;
+ boot:=p; got:=boot+32; slot:=got; k:=0; j:=0;
+ WHILE L.NextFixup(im,k,old,name) DO
+  IF map[SHORT(old DIV 100000H)].exec THEN INC(slot,8) END;
+  INC(j)
+ END;
+ dataEnd:=(slot+page-1) DIV page*page;
+ NEW(data,dataEnd); NEW(reb,(j+n*2+8)*12); NEW(bind,(j+1)*280);
+ FOR i:=0 TO n-1 DO
+  NEW(tmp,MAX(1,map[i].size)); L.ReadSegment(im,i,0,map[i].size,tmp^);
+  FOR j:=0 TO map[i].size-1 DO data[map[i].off+j]:=SHORT(CHR(tmp[j] MOD 256)) END
+ END;
+ r:=0; b:=0; Byte(reb^,r,11H); k:=0; slot:=got;
+ WHILE L.NextFixup(im,k,old,name) DO
+  idx:=SHORT(old DIV 100000H); site:=Translate(map,n,old); value:=GetQ(data^,site);
+  IF map[idx].exec THEN
+   (* Only the canonical LDR literal; B; .quad sequence is accepted. *)
+   IF site-map[idx].off<8 THEN RETURN FALSE END;
+   rd:=GetW(data^,site-8) MOD 32;
+   IF (rd=31) OR (GetW(data^,site-8)#A64.Literal(FALSE,8,rd,8)) OR
+      (GetW(data^,site-4)#A64.Branch(FALSE,12)) THEN RETURN FALSE END;
+   PutW(data^,site-8,A64.PageAddress(rd,slot DIV 4096-(site-8) DIV 4096));
+   PutW(data^,site-4,A64.LoadStore(TRUE,FALSE,8,rd,rd,slot MOD 4096));
+   PutW(data^,site,A64.Nop()); PutW(data^,site+4,A64.Nop()); site:=slot; INC(slot,8)
+  END;
+  IF name="" THEN
+   PutQ(data^,site,base+Translate(map,n,value)); Rebase(reb^,r,site-textEnd)
+  ELSE
+   PutQ(data^,site,0); Bind(bind^,b,site-textEnd,name)
+  END
+ END;
+ (* Prelink original Kernel.Module list and import reference counts.
+    BootInfo is a static untagged record, with no command line for now. *)
+ head:=0;
+ FOR i:=0 TO n DIV 4-1 DO
+  desc:=map[4*i+1].off;
+  IF head#0 THEN PutQ(data^,desc,base+head); Rebase(reb^,r,desc-textEnd) END;
+  head:=desc;
+  PutW(data^,desc+8,ORD(S.VAL(SET,GetW(data^,desc+8))+{16}));
+  refs:=GetW(data^,desc+56);
+  IF refs>0 THEN
+   imports:=SHORT(GetQ(data^,desc+136)-base);
+   FOR j:=0 TO refs-1 DO
+    value:=GetQ(data^,imports+j*8);
+    IF value#0 THEN target:=SHORT(value-base); PutW(data^,target+12,GetW(data^,target+12)+1) END
+   END
+  END
+ END;
+ PutQ(data^,boot,base+head); Rebase(reb^,r,boot-textEnd);
+ site:=Translate(map,n,L.ExportOffset(im,"Kernel","bootInfo"));
+ PutQ(data^,site,base+boot); Rebase(reb^,r,site-textEnd);
+ Byte(reb^,r,0); Byte(bind^,b,0);
+ (* LC_MAIN preserves its caller's frame and invokes module bodies in
+    dependency order, just like the original bootstrap launcher. *)
+ p:=entry; W(data^,p,0A9BF7BFDH); W(data^,p,910003FDH);
+ FOR i:=0 TO n DIV 4-1 DO
+  target:=map[4*i+2].off; W(data^,p,A64.Branch(TRUE,target-p))
+ END;
+ W(data^,p,52800000H); W(data^,p,0A8C17BFDH); W(data^,p,0D65F03C0H);
+ (* Linkedit and signature are constructed after all pointer slots. *)
+ linkOff:=dataEnd; rebOff:=linkOff; bindOff:=rebOff+r;
+ symOff:=(bindOff+b+7) DIV 8*8; strOff:=symOff+16;
+ sigOff:=strOff+16; slots:=(sigOff+hashPage-1) DIV hashPage;
+ cdSize:=104+slots*32; sigSize:=24+cdSize; total:=sigOff+sigSize;
+ (* The initial data buffer contains the mapped sections. Extend it
+    into the final file without changing any VM/file offsets. *)
+ RETURN FinishImage(data,reb,bind,r,b,textEnd,dataEnd,rebOff,bindOff,symOff,strOff,sigOff,slots,cdSize,sigSize,total,fileName)
+END WriteImage;
 
 PROCEDURE Compile*(sourceName,outputName: Files.Name): BOOLEAN;
  VAR code: C.Code; loc: Files.Locator;

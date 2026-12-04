@@ -182,3 +182,14 @@ temporary C structs) when changing metadata. For the currently selected
   offsets and fixups for a future direct Mach-O backend. The initial
   cross-bootstrap and test oracle still use Python; the C launcher
   still maps the image and supplies the platform/foreign bindings.
+
+
+- Run `Check/DarwinArm64/run-native-linked-macho` against the earlier
+  native Mach-O seed archive. DevCPMachO.WriteImage consumes the sealed
+  static linker API, rewrites canonical code literals into ADRP/LDR
+  references to writable data slots, emits dyld rebases/binds and native
+  startup, and signs the result. The regression removes all 25 linked
+  OCFs and executes the embedded compiler. On Linux, the test applies
+  the audited streams and executes LC_MAIN at two independent mappings;
+  on Darwin, use codesign and the real dyld loader. Keep RX and RW
+  distinct; do not introduce dyld text fixups or change Kernel metadata.

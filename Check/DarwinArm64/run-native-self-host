@@ -16,8 +16,8 @@ a="$repo/Dev/Arm64"
 set --
 if [ "$mode" = --system ]; then
     set -- "$tests/NativeSystemRecompile.cp" "$tests/NativeFiles.cp" "$tests/NativeHeap.cp" \
-        "$a/CPMachO.cp" "$tests/NativeMachORecompile.cp" "$tests/NativeMachO.cp" \
-        "$a/CPLinkArm64.cp" "$tests/NativeLinkRecompile.cp" "$tests/NativeStaticLink.cp"
+        "$a/CPLinkArm64.cp" "$a/CPMachO.cp" "$tests/NativeMachORecompile.cp" "$tests/NativeMachO.cp" \
+        "$tests/NativeLinkRecompile.cp" "$tests/NativeStaticLink.cp"
 fi
 "$a/build-native-image" "$work/image" "$repo/System/Mod/Utf.odc" \
     "$s/Librarian.cp" "$a/CompilerLog.cp" "$s/CPM.cp" "$s/CPT.cp" \

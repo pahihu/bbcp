@@ -25,7 +25,7 @@ BEGIN
  L.Add(im,"Dev/Code/CPLarm64.ocf");
  L.Add(im,"Dev/Code/CPCarm64.ocf");
  L.Add(im,"Dev/Code/CPVarm64.ocf");
- L.Add(im,"Dev/Code/CPMachO.ocf");
  L.Add(im,"Dev/Code/CPLinkArm64.ocf");
+ L.Add(im,"Dev/Code/CPMachO.ocf");
  ASSERT(L.WriteHeader(im,"system-image.h"))
 END NativeLinkSystem.

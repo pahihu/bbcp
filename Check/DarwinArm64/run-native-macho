@@ -13,5 +13,5 @@ s="$work/source"
     "$s/Librarian.cp" "$a/CompilerLog.cp" "$s/CPM.cp" "$s/CPT.cp" \
     "$s/ScannerMath.cp" "$s/ScannerChars.cp" "$s/CPS.cp" "$s/CPB.cp" "$s/CPP.cp" \
     "$a/CompilerDates.cp" "$s/CPEarm64.cp" "$a/CPLP64.cp" "$a/CPLarm64.cp" "$a/CPCarm64.cp" \
-    "$s/CPVarm64.cp" "$a/CPMachO.cp" "$tests/NativeMachORecompile.cp" "$tests/NativeMachO.cp"
+    "$s/CPVarm64.cp" "$a/CPLinkArm64.cp" "$a/CPMachO.cp" "$tests/NativeMachORecompile.cp" "$tests/NativeMachO.cp"
 "$tests/check-native-macho-image" "$work/image"
