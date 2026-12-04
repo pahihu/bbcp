@@ -54,7 +54,7 @@ temporary C structs) when changing metadata. For the currently selected
 
 - Install the host test dependencies before running the ARM64 suites. On
   Debian/Ubuntu use `apt-get install clang lld llvm libffi-dev pkg-config
-  qemu-user` (with administrator privileges if needed); on macOS use the
+  qemu-user python3-unicorn` (with administrator privileges if needed); on macOS use the
   Apple command-line tools and install libffi/pkg-config if not provided.
   Clang must support both arm64-apple-macos and aarch64-linux-gnu; LLD
   links the freestanding Linux test and llvm-objcopy extracts code bytes.
@@ -83,6 +83,10 @@ temporary C structs) when changing metadata. For the currently selected
   OCF emission, LP64 bootstrap relocation, and real AArch64 allocation,
   collection, finalization and linked-module logical unload. The latter
   is a Linux/QEMU witness, not a production Mach-O loader.
+- Run `Check/DarwinArm64/run-native-dynamic-loader` for real file-backed
+  processor-13 OCF loading through original Files/StdLoader/Kernel,
+  dependency references, foreign calls, GC/finalization, CLOSE, physical
+  code/meta/data release, reload and malformed-object rejection.
 - Preserve the original ODC files and their variants. A source conversion
   script or text export must be clearly distinguished from an ODC that has
   been compiled.

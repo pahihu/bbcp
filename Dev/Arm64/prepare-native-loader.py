@@ -212,5 +212,45 @@ start = loader.index("\t\t\t\t\t\t\tELSIF x = mTyp THEN", loader.index("ELSE\t(*
 end = loader.index("\n\t\t\t\t\t\t\tEND\n", start)
 loader = loader[:start] + "\t\t\t\t\t\t\tELSE Error(syntaxError,mod,NIL)" + loader[end:]
 loader = change(loader, "\t\t\t\t\t\tRNum(x)\n\t\t\t\t\tEND;", "\t\t\t\t\t\tIF res <= done THEN RNum(x) END\n\t\t\t\t\tEND;")
+# The disk reader reports EOF rather than trapping. Reject truncated object
+# input and stop the existing relocation/deallocation path on read failure.
+loader = change(loader, "inp.ReadByte(b); x := y + 1000000H * b",
+                "inp.ReadByte(b); x := y + 1000000H * b; IF inp.eof THEN res := syntaxError END")
+loader = change(loader, "WHILE b < 0 DO INC(y, ASH(b + 128, s)); INC(s, 7); inp.ReadByte(b) END;",
+                """WHILE (b < 0) & ~inp.eof DO
+            IF s >= 28 THEN res := syntaxError; x := 0; RETURN END;
+            INC(y, ASH(b + 128, s)); INC(s, 7); inp.ReadByte(b)
+        END;
+        IF inp.eof OR ((s = 28) & (b > 7) & (b < 120)) THEN res := syntaxError; x := 0; RETURN END;""")
+loader = change(loader, "WHILE (i < n) & (b # 0) DO",
+                "WHILE (i < n) & (b # 0) & ~inp.eof DO")
+loader = change(loader, "WHILE b # 0 DO inp.ReadByte(b) END;",
+                "IF (b # 0) OR inp.eof THEN BadInput; name[0] := 0X; RETURN END;")
+loader = change(loader, "Utf8ToString(s, name, res); ASSERT(res = 0)",
+                "Utf8ToString(s, name, res); IF res # 0 THEN BadInput END")
+# RName has a local res variable; report through a separate procedure.
+loader = change(loader, "\tPROCEDURE RName (VAR name: ARRAY OF CHAR);",
+                "\tPROCEDURE BadInput; BEGIN res := syntaxError END BadInput;\n\n\tPROCEDURE RName (VAR name: ARRAY OF CHAR);")
+loader = change(loader, "IF (n = OFtag) & (p = Kernel.processor) THEN",
+                "IF (res = done) & (n = OFtag) & (p = Kernel.processor) THEN")
+loader = change(loader, "IF (mod.hs < 32) OR (mod.hs MOD 16 # 0) OR",
+                "IF (res # done) OR (mod.hs < 32) OR (mod.hs MOD 16 # 0) OR")
+loader = change(loader, "IF name = mod.name THEN", "IF (res = done) & (name = mod.name) THEN")
+loader = change(loader, "WHILE n > 0 DO", "WHILE (n > 0) & (res = done) DO")
+loader = change(loader, "inp.ReadBytes(cp^, 0, mod.cs);",
+                "inp.ReadBytes(cp^, 0, mod.cs); IF inp.eof THEN Error(syntaxError,mod,NIL) END;")
+loader = change(loader, "RNum(offset);", "RNum(offset); IF res # done THEN RETURN END;")
+loader = change(loader, "RName(name); RNum(fp); opt := 0;",
+                "RName(name); RNum(fp); opt := 0; IF res <= done THEN")
+loader = change(loader, "IF res <= done THEN RNum(x) END",
+                "END; IF res <= done THEN RNum(x) END")
+loader = change(loader, "i := 0; n := LEN(name) - 1; inp.ReadByte(b);",
+                "i := 0; n := MIN(LEN(name), LEN(s)) - 1; inp.ReadByte(b);")
+# Retain the syntax result instead of converting a failed name read into
+# fileNotFound. Only close an importing file that is still open.
+loader = change(loader, "ELSE Error(fileNotFound, mod, NIL)\n\t\t\t\t\tEND",
+                "ELSIF res = done THEN Error(fileNotFound, mod, NIL)\n\t\t\t\t\tEND")
+loader = change(loader, "mod.link.file.Close; mod.link.file := NIL;",
+                "IF mod.link.file # NIL THEN mod.link.file.Close; mod.link.file := NIL END;")
 (root / "Kernel.cp").write_text(kernel)
 (root / "Loader.cp").write_text(loader)

@@ -7,6 +7,10 @@ MODULE DarwinKernelLib ["bbcp-kernel"];
 		TryHandler* = PROCEDURE [ccall] (a, b, c: SYSTEM.ADDRESS);
 		TrapHandler* = PROCEDURE [ccall];
 
+    PROCEDURE [ccall] OpenRead* ["bbcp_platform_open_read"] (address: SYSTEM.ADDRESS; count: INTEGER; VAR size: INTEGER): INTEGER;
+    PROCEDURE [ccall] ReadAt* ["bbcp_platform_read_at"] (fd,pos: INTEGER; address: SYSTEM.ADDRESS; count: INTEGER): INTEGER;
+    PROCEDURE [ccall] CloseRead* ["bbcp_platform_close_read"] (fd: INTEGER);
+
     PROCEDURE [ccall] PageSize* ["bbcp_platform_page_size"] (): INTEGER;
     PROCEDURE [ccall] Map* ["bbcp_platform_map"] (size: SYSTEM.ADDRESS): SYSTEM.ADDRESS;
     PROCEDURE [ccall] Protect* ["bbcp_platform_protect"] (addr,size: SYSTEM.ADDRESS; executable: INTEGER): INTEGER;

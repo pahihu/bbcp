@@ -611,7 +611,9 @@ MODULE DevCPVarm64;
 			IF OpenView(formal.typ) THEN
 				rank := formal.typ.n+1; rt := ArrayElement(formal.typ,rank);
 				IF i+rank >= maxArgs THEN Error("too many open array arguments"); RETURN -1 END;
-				IF (rank = 1) & (formal.vis = inPar) & (StringNode(arg).class = nConst) &
+				(* A value formal receives SnapshotOpen below, never writes inline
+				   literal bytes. IN formals can borrow the literal directly. *)
+				IF (rank = 1) & ((formal.vis = inPar) OR (formal.mode = var)) & (StringNode(arg).class = nConst) &
 					(((rt.form = T.Char8) & (StringWidth(arg) = 1)) OR ((rt.form = T.Char16) & (StringWidth(arg) = 2))) THEN
 					StringLiteral(StringNode(arg),id,lens[0]); IF failed THEN RETURN -1 END
 				ELSIF (rank = 1) & (formal.vis = inPar) & (arg.class = nDeref) & (arg.subcl = 1) &
@@ -1673,7 +1675,9 @@ MODULE DevCPVarm64;
 				IF DevCPM.noerr THEN
 					IF T.libName = "" THEN EmitObject END
 				ELSE Error("symbol export failed") END;
-				IF ~failed & DevCPM.noerr & (ext OR new) THEN DevCPM.RegisterNewSym
+				(* Even an unchanged interface must be present in the isolated
+				   target tree: never depend on the host's symbol file path. *)
+				IF ~failed & DevCPM.noerr THEN DevCPM.RegisterNewSym
 				ELSE DevCPM.DeleteNewSym END
 			END
 		ELSE Error("parse or type error")

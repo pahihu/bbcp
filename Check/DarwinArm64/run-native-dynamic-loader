@@ -1,0 +1,60 @@
+#!/bin/sh
+# Real OCF files, original Files/StdLoader/Kernel, Linux AArch64 or QEMU.
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+[ "$(uname -s)" = Linux ] || { echo "Linux AArch64 witness only" >&2; exit 1; }
+runner=$(realpath "${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInterp}")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+"$repo/Dev/Arm64/prepare-native-loader" "$runner" "$work/source"
+"$repo/Dev/Arm64/emit-ocf" "$work/out" "$work/source/Kernel.cp" \
+    "$repo/Darwin/Mod/DarwinKernelLib.cp" "$repo/Darwin/Mod/DarwinPlatformHooks.cp" \
+    "$repo/Darwin/Mod/DarwinPlatform.cp" "$repo/System/Mod/Files.odc" \
+    "$repo/Darwin/Mod/DarwinBootFiles.cp" "$work/source/Loader.cp" \
+    "$tests/NativeHeap.cp" "$tests/NativeDep.cp" "$tests/NativeDyn.cp"
+# Deliberately do not link the two dynamic test modules into image.h.
+bridge="$repo/Darwin/arm64"
+python3 "$tests/check-kernel-relocations.py" "$work/out" "$bridge/bootstrap.c" "$work/image.h"
+python3 - "$work/out/Native/Code" <<'PY'
+from pathlib import Path
+import struct, sys
+p=Path(sys.argv[1])
+b=bytearray((p/"Dyn.ocf").read_bytes())
+struct.pack_into("<I", b, 4, 12)
+(p/"Bad.ocf").write_bytes(b)
+(p/"Truncated.ocf").write_bytes(b[:7])
+valid=bytearray((p/"Dyn.ocf").read_bytes())
+leb=bytearray(valid)
+leb[28:33]=b"\x80"*5
+(p/"Leb.ocf").write_bytes(leb)
+bad=bytearray(valid)
+hs,ms,ds,cs=struct.unpack_from("<4I",bad,8)
+pos=hs+ms+ds+cs
+def num():
+    global pos
+    v=shift=0
+    while True:
+        c=bad[pos]; pos+=1
+        v|=(c&127)<<shift
+        shift+=7
+        if not c&128:
+            return v-(1<<shift) if c&64 else v
+link=num()
+assert link!=0, "fixture must contain allocation fixup"
+site=hs+ms+ds+link if link>0 else hs-link
+assert struct.unpack_from("<I",bad,site+4)[0]==0x11223344
+bad[site+4]^=1
+start=bad.index(b"NativeDyn\0",28,hs)
+bad[start:start+9]=b"NativeFix"
+(p/"Fix.ocf").write_bytes(bad)
+PY
+"${AARCH64_CC:-aarch64-linux-gnu-gcc}" -std=c11 -O2 -Wall -Wextra -Werror \
+    -I"$bridge" -I"$work" "$bridge/kernel.c" "$bridge/foreign.c" \
+    "$bridge/platform.c" "$bridge/bootstrap.c" "$tests/native-kernel-boot.c" \
+    -lffi -lm -pthread -ldl -o "$work/boot"
+ulimit -c 0
+case "$(uname -m)" in
+    aarch64|arm64) "$work/boot" "$work/out";;
+    *) "${QEMU_AARCH64:-qemu-aarch64}" "$work/boot" "$work/out";;
+esac

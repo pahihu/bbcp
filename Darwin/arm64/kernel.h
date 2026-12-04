@@ -5,6 +5,9 @@
 long long bbcp_bootstrap_symbol(const char *library, const char *symbol);
 
 /* Concrete Kernel.Platform OS bridge. */
+int bbcp_platform_open_read(long long address, int count, int *size);
+int bbcp_platform_read_at(int fd, int pos, long long address, int count);
+void bbcp_platform_close_read(int fd);
 int bbcp_platform_page_size(void);
 long long bbcp_platform_map(long long size);
 int bbcp_platform_protect(long long addr, long long size, int executable);

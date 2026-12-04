@@ -1,7 +1,9 @@
+#define _POSIX_C_SOURCE 200809L
 #include "kernel.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/wait.h>
@@ -53,6 +55,26 @@ int main(void)
         (long long)(uintptr_t)&bbcp_platform_map);
     assert(!bbcp_bootstrap_symbol("other","bbcp_platform_map"));
     assert(!bbcp_bootstrap_symbol("bbcp-kernel","not_exported"));
+    char file[]="/tmp/bbcp-read-XXXXXX";
+    int fd=mkstemp(file); assert(fd>=0);
+    assert(write(fd,"abcdef",6)==6 && close(fd)==0);
+    uint16_t path[sizeof file];
+    for (size_t i=0;i<sizeof file;i++) path[i]=(unsigned char)file[i];
+    int size=-1;
+    fd=bbcp_platform_open_read((long long)(uintptr_t)path,sizeof file,&size);
+    assert(fd>=0 && size==6);
+    char bytes[8]={0};
+    assert(bbcp_platform_read_at(fd,2,(long long)(uintptr_t)bytes,4)==4);
+    assert(!memcmp(bytes,"cdef",4));
+    assert(bbcp_platform_read_at(fd,5,(long long)(uintptr_t)bytes,4)==1 && bytes[0]=='f');
+    assert(bbcp_platform_read_at(fd,6,(long long)(uintptr_t)bytes,1)==0);
+    assert(bbcp_platform_read_at(fd,-1,(long long)(uintptr_t)bytes,1)==-1);
+    bbcp_platform_close_read(fd);
+    assert(unlink(file)==0);
+    assert(bbcp_platform_open_read((long long)(uintptr_t)path,sizeof file,&size)<0);
+    const uint16_t invalid[]={0xd800,0};
+    assert(bbcp_platform_open_read((long long)(uintptr_t)invalid,2,&size)<0);
+    assert(bbcp_platform_open_read((long long)(uintptr_t)path,sizeof file-1,&size)<0);
     int fds[2];
     assert(pipe(fds)==0);
     int saved=dup(STDERR_FILENO);
@@ -72,6 +94,6 @@ int main(void)
     if (!child) bbcp_platform_exit(37);
     int status;
     assert(waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==37);
-    puts("Platform mapping, W^X, read checks, time, bootstrap symbols, exit: OK");
+    puts("Platform mapping, W^X, read checks, time, read-only files, bootstrap symbols, exit: OK");
     return 0;
 }

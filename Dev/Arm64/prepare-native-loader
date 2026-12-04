@@ -12,7 +12,7 @@ cp "$dir/ExportCP.cp" "$work/"
 cd "$work"
 printf "%s\n" "ConsCompiler.Compile('', 'ExportCP.cp')" | "$runner" > build.log
 if grep -Eq 'TRAP REPORT|error\(s\) detected|^failed$|^command error:' build.log; then cat build.log >&2; exit 1; fi
-for entry in System/Mod64/Kernel Std/Mod64/Loader; do
+for entry in System/Mod64/Kernel Std/Mod64/Loader System/Mod/Files; do
     cp "$repo/$entry.odc" Input.odc
     echo "DevExportCP.Run" | "$runner" > export.log
     if [ ! -s Output.cp ] || grep -Eq 'TRAP REPORT|error\(s\) detected|^failed$|^command error:' export.log; then cat export.log >&2; exit 1; fi
@@ -20,4 +20,4 @@ for entry in System/Mod64/Kernel Std/Mod64/Loader; do
 done
 python3 "$dir/prepare-native-loader.py" "$work"
 mkdir -p "$out"
-cp Kernel.cp Loader.cp "$out/"
+cp Kernel.cp Loader.cp Files.cp "$out/"

@@ -167,8 +167,11 @@ class Module:
         print(f"{self.name}: {len(self.patched)} audited LP64 fixup sites")
 
 
-for i, path in enumerate(("System/Code/Kernel.ocf", "Darwin/Code/PlatformHooks.ocf",
-                          "Darwin/Code/Platform.ocf", "Native/Code/Heap.ocf")):
+paths = ["System/Code/Kernel.ocf", "Darwin/Code/PlatformHooks.ocf",
+         "Darwin/Code/Platform.ocf", "Native/Code/Heap.ocf"]
+if (root/"Std/Code/Loader.ocf").exists():
+    paths += ["System/Code/Files.ocf", "Darwin/Code/BootFiles.ocf", "Std/Code/Loader.ocf"]
+for i, path in enumerate(paths):
     m = Module(root/path, 0x100000000+0x400000*i)
     m.bind()
 print("Bootstrap relocation audit passed (fixed witness addresses)")
@@ -203,7 +206,7 @@ if len(sys.argv) == 4:
         for name in ("Main", "Finalized"):
             emit(f"#define NATIVEHEAP_{name.upper()} 0x{h.code+h.named[name][1]:x}ULL")
         k = modules["Kernel"]
-        for name in ("bootInfo", "modList", "Collect", "UnloadMod"):
+        for name in ("bootInfo", "modList", "Collect", "UnloadMod", "ThisMod", "ThisObject", "GetLoaderResult"):
             _, off, kind, _ = k.named[name]
             addr = (k.code if kind & 15 == 4 else k.vars)+off
             emit(f"#define KERNEL_{name.upper()} 0x{addr:x}ULL")

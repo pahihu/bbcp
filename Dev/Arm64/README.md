@@ -1111,3 +1111,58 @@ libffi 3.4.8 and AArch64 QEMU 10.0.13:
 run-direct, run-native-loader-source, run-platform, run-native-kernel-build,
 and run-native-kernel-boot. The 32-bit seed cannot execute directly in this
 environment; no second-generation AMD64 rebuild is claimed in this stage.
+
+
+### Original StdLoader and file-backed dynamic native modules
+
+The original prepared StdLoader and the original Files module now emit
+processor-13 OCF directly with DevCPVarm64. Value open-array string arguments
+take a writable snapshot rather than borrowing read-only inline code literals.
+Even an unchanged symbol interface is published to the isolated target tree;
+the dependency closure check continues to reject an omitted native module.
+
+DarwinBootFiles is an intentionally read-only bootstrap Files.Directory
+implementation. It uses the process working directory as the OCF root,
+with the original StdLoader subsystem/Code/name.ocf convention. It provides
+locators, open, independent reader positions, byte/bulk reads, length,
+file-name construction, idempotent explicit close and finalizer close.
+The OS bridge takes bounded UTF-16 paths, validates surrogate pairs,
+converts to UTF-8, opens regular files read-only, returns a native scalar
+descriptor and size, and uses pread and close. These are native OS calls,
+not a second loader or a second heap. Write, rename, delete, directory
+enumeration and the general Files backend remain unsupported (explicit
+traps, no silent success). There is no filesystem sandbox; use trusted
+OCF roots.
+
+The prepared original StdLoader now detects EOF/short bulk reads,
+out-of-range signed variable-length integers, and malformed names;
+fixup error paths deallocate the partially allocated module instead of
+proceeding to protection or initialization. The original object format,
+type descriptors, Kernel memory management and assertions are retained.
+This does not make the OCF loader a validator/sandbox for hostile code.
+
+`Check/DarwinArm64/run-native-dynamic-loader` builds and executes Kernel,
+DarwinPlatformHooks, DarwinPlatform, Files, DarwinBootFiles and StdLoader
+in the fixed-address Linux AArch64 bootstrap witness. NativeDep and
+NativeDyn are deliberately NOT linked into the bootstrap image. The
+original StdLoader reads their OCF files from disk, allocates module
+memory, applies original fixup groups, binds CP imports and the built-in
+foreign library, applies RO/RX protections and registers/initializes them.
+The test verifies result 37, global GC roots, a dynamic finalizer exactly
+once, CLOSE, refusal to unload a referenced dependency, physical removal
+of code/meta/variable mappings, dependency refcount decrement, and reload
+with fresh state. It also rejects missing, truncated, wrong-processor,
+malformed-number and damaged-fixup OCF files.
+
+Validation: run-native-dynamic-loader, run-native-kernel-boot, run-direct,
+run-native-loader-source, run-platform (host and AArch64), run-ocf-emulated,
+run-native-bridge, run-foreign-resolver (restored its original missing
+foreign-resolver.c fixture), run-machine, run-native-trap, run, run-backend,
+run-runtime and run-modules passed. Linux AMD64 release 2.0-a1 was used as
+host compiler; Clang/LLD 19.1.7, QEMU 10.0.13, libffi 3.4.8 and Debian
+Unicorn 2.1.1 package. No AMD64 second-generation rebuild or physical
+Darwin execution is claimed in this stage.
+
+Next: replace the fixed-address bootstrap witness with an ASLR-compatible
+native Mach-O startup/linker; provide the remaining writable Files services
+needed by the compiler and GUI, then compile and self-host the system.

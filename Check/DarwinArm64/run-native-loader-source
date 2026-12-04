@@ -8,10 +8,10 @@ runner=$(realpath "${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInte
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 "$repo/Dev/Arm64/prepare-native-loader" "$runner" "$work/source"
-cp "$repo/Darwin/Mod/DarwinKernelLib.cp" "$repo/Darwin/Mod/DarwinPlatformHooks.cp" "$repo/Darwin/Mod/DarwinPlatform.cp" "$work/source/"
+cp "$repo/Darwin/Mod/DarwinKernelLib.cp" "$repo/Darwin/Mod/DarwinPlatformHooks.cp" "$repo/Darwin/Mod/DarwinPlatform.cp" "$repo/Darwin/Mod/DarwinBootFiles.cp" "$work/source/"
 cd "$work/source"
-printf "%s\n" "ConsCompiler.Compile('', 'Kernel.cp')" "ConsCompiler.Compile('', 'Loader.cp')" "ConsCompiler.Compile('', 'DarwinKernelLib.cp')" "ConsCompiler.Compile('', 'DarwinPlatformHooks.cp')" "ConsCompiler.Compile('', 'DarwinPlatform.cp')" | "$runner" > compile.log 2>&1
+printf "%s\n" "ConsCompiler.Compile('', 'Kernel.cp')" "ConsCompiler.Compile('', 'Files.cp')" "ConsCompiler.Compile('', 'Loader.cp')" "ConsCompiler.Compile('', 'DarwinKernelLib.cp')" "ConsCompiler.Compile('', 'DarwinPlatformHooks.cp')" "ConsCompiler.Compile('', 'DarwinPlatform.cp')" "ConsCompiler.Compile('', 'DarwinBootFiles.cp')" | "$runner" > compile.log 2>&1
 cat compile.log
 if grep -Eq 'TRAP REPORT|error\(s\) detected|errors detected|^failed$|^command error:' compile.log; then exit 1; fi
-[ -s System/Code/Kernel.ocf ] && [ -s Std/Code/Loader.ocf ] && [ -s Darwin/Code/PlatformHooks.ocf ] && [ -s Darwin/Code/Platform.ocf ]
+[ -s System/Code/Kernel.ocf ] && [ -s Std/Code/Loader.ocf ] && [ -s Darwin/Code/PlatformHooks.ocf ] && [ -s Darwin/Code/Platform.ocf ] && [ -s Darwin/Code/BootFiles.ocf ]
 echo "Prepared native loader/Kernel and Darwin concrete Platform passed AMD64 compiler type checking (not ARM64 execution)"

@@ -3,6 +3,9 @@
 #define _DARWIN_C_SOURCE
 #include "kernel.h"
 #include <stdint.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
@@ -144,3 +147,62 @@ void bbcp_platform_string(long long address, int count)
 
 void bbcp_platform_ln(void) { fputc('\n', stderr); fflush(stderr); }
 _Noreturn void bbcp_platform_exit(int code) { exit(code); }
+
+/* Read-only OCF bootstrap file services. UTF-16 CP names are bounded and
+ * converted strictly; a file descriptor is a native scalar, never a root. */
+int bbcp_platform_open_read(long long address, int count, int *size)
+{
+    char path[1025];
+    size_t n=0;
+    if (!address || !size || count<1 || count>256) return -1;
+    *size=0;
+    const uint16_t *p=(const uint16_t *)(uintptr_t)address;
+    int i;
+    for (i=0; i<count && p[i]; ++i) {
+        unsigned c=p[i];
+        if (c>=0xd800 && c<=0xdbff) {
+            if (i+1>=count || p[i+1]<0xdc00 || p[i+1]>0xdfff) return -1;
+            c=0x10000+((c-0xd800)<<10)+(p[++i]-0xdc00);
+        } else if (c>=0xdc00 && c<=0xdfff) return -1;
+        if (c<0x80) path[n++]=(char)c;
+        else {
+            if (c>=0x10000) {
+                path[n++]=(char)(0xf0|(c>>18));
+                path[n++]=(char)(0x80|((c>>12)&63));
+            } else if (c>=0x800) path[n++]=(char)(0xe0|(c>>12));
+            else path[n++]=(char)(0xc0|(c>>6));
+            if (c>=0x800) path[n++]=(char)(0x80|((c>>6)&63));
+            path[n++]=(char)(0x80|(c&63));
+        }
+    }
+    if (i==count || !n) return -1;
+    path[n]=0;
+    int fd=open(path,O_RDONLY|O_CLOEXEC|O_NONBLOCK);
+    if (fd<0) return -1;
+    struct stat st;
+    if (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_size<0 || st.st_size>INT32_MAX) {
+        close(fd); return -1;
+    }
+    *size=(int)st.st_size;
+    return fd;
+}
+
+int bbcp_platform_read_at(int fd, int pos, long long address, int count)
+{
+    if (fd<0 || pos<0 || count<0 || count>INT32_MAX-pos || (!address && count)) return -1;
+    unsigned char *p=(unsigned char *)(uintptr_t)address;
+    int total=0;
+    while (total<count) {
+        ssize_t n=pread(fd,p+total,(size_t)(count-total),(off_t)pos+total);
+        if (n<0 && errno==EINTR) continue;
+        if (n<0) return -1;
+        if (!n) break;
+        total+=(int)n;
+    }
+    return total;
+}
+
+void bbcp_platform_close_read(int fd)
+{
+    if (fd>=0) (void)close(fd);
+}
