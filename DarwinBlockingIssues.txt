@@ -120,3 +120,8 @@ Priority	Task	Status
 - [ ] Native regeneration of the Kernel and remaining system modules.
 - [ ] Direct ARM64 Mach-O executable generation.
 - [ ] Native BlackBox editor and GUI integration.
+
+~~~
+Current: headless second-generation direct Mach-O self-hosting under ARM64 emulation complete.
+Initial native GTK2 foreign interface and callback/event-loop witness complete under emulation.
+Remaining: physical Apple Silicon/dyld/GTK execution, complete BlackBox editor and platform GUI integration.

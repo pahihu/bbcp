@@ -1635,3 +1635,44 @@ it calls the real executable directly, using the separately built
 required. The initial CP command driver links the fixed headless
 system module set; general user-defined link manifests remain future
 work.
+
+### Native GTK2 bootstrap (first GUI integration stage)
+
+The directly linked compiler can now compile a module-level `[ccall]`
+callback and take its address using SYSTEM.ADR. The supported subset
+is deliberately restricted to void callbacks with at most eight
+64-bit integer/address value parameters. These occupy the same x0–x7
+registers in both the CP and platform calling conventions. Nested,
+stack-argument, aggregate, non-void and narrower signatures remain
+rejected. This does not add arbitrary foreign procedure-value calls.
+
+`DarwinGtk2Native` and `DarwinGObjectNative` are minimal foreign
+interfaces with opaque LP64 handles. `DarwinGuiNative.Run` creates a
+window and button on the process main thread, connects native CP
+callbacks and runs GTK's event loop. Closing the window or clicking
+Close destroys it and exits the loop before Kernel.Quit. Failed
+display initialization returns process status 1. The existing
+temporary C launcher and its module format are not used.
+
+On macOS, using the retained GUI image archive:
+
+    tar xzf bbcp-arm64-native-gui-image.tar.gz
+    export BBCP_GTK2_LIBRARY=/absolute/path/to/libgtk-quartz-2.0.0.dylib
+    export BBCP_GOBJECT_LIBRARY=/absolute/path/to/libgobject-2.0.0.dylib
+    Check/DarwinArm64/run-native-gui "$PWD/gui-image"
+
+Set the two paths to the actual installed ARM64 GTK2/GObject libraries.
+The default names are the Quartz GTK2 and GObject dylibs; Linux uses
+libgtk-x11-2.0.so.0 and libgobject-2.0.so.0. No installation location is
+assumed. The test builds the existing shared kernel bridge on Darwin,
+verifies the Mach-O signature, compiles the CP interfaces and GUI
+command, then launches the window. Close it to finish the test.
+
+On Linux, the same script uses an ARM64 shared-library ABI fixture,
+not a GTK implementation. It exercises real dlopen/dlsym through the
+original loader, verifies argument values and the native callbacks
+through the emitted machine instructions, rejects an unsupported
+callback signature, and tests display initialization failure. Neither
+physical Darwin operation nor GTK rendering is established by this
+fixture. The original BlackBox Ports, Windows, Views, Stores, Text
+and editor integration are still outstanding.

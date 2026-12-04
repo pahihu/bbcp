@@ -42,6 +42,27 @@ int bbcp_kernel_load_library(long long address, int count)
     if (!strcmp(name,"bbcp-kernel")) return 1;
     if (find(name)) return 1;
     const char *path = name;
+    /* GTK2 and GObject use different sonames on Quartz and ELF. Explicit
+       full paths also support nonstandard installations and test fixtures. */
+    if (!strcmp(name, "gtk2")) {
+        path = getenv("BBCP_GTK2_LIBRARY");
+        if (!path || !*path) {
+#ifdef __APPLE__
+            path = "libgtk-quartz-2.0.0.dylib";
+#else
+            path = "libgtk-x11-2.0.so.0";
+#endif
+        }
+    } else if (!strcmp(name, "gobject2")) {
+        path = getenv("BBCP_GOBJECT_LIBRARY");
+        if (!path || !*path) {
+#ifdef __APPLE__
+            path = "libgobject-2.0.0.dylib";
+#else
+            path = "libgobject-2.0.so.0";
+#endif
+        }
+    }
 #ifdef __APPLE__
     /* Darwin's libm entry points are exported by libSystem. */
     if (!strcmp(name, "libSystem") || !strcmp(name, "libm"))

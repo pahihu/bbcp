@@ -602,6 +602,22 @@ MODULE DevCPVarm64;
 		RETURN TRUE
 	END ForeignSignature;
 
+	(* Native C callbacks: module-level, void, at most eight 64-bit
+	   integer/address value parameters. The CP and Apple AAPCS64
+	   register conventions coincide exactly for this subset. *)
+	PROCEDURE CallbackSignature(p: T.Object): BOOLEAN;
+		VAR f: T.Object; n: INTEGER;
+	BEGIN
+		IF ~objectMode OR (p.sysflag # ccall) OR (p.mnolev # 0) OR
+			~(p.mode IN {localProc,exportedProc}) OR (p.typ.form # T.NoTyp) THEN RETURN FALSE END;
+		f:=p.link; n:=0;
+		WHILE f#NIL DO
+			IF (f.mode # var) OR (f.sysflag # 0) OR (f.typ.form # T.Int64) THEN RETURN FALSE END;
+			INC(n); f:=f.link
+		END;
+		RETURN n<=8
+	END CallbackSignature;
+
 	(* A string constant passed by value to a fixed CHAR array has the
 	   formal array's capacity, not the literal's storage extent. *)
 	PROCEDURE FixedStringParameter(formal: T.Object; arg: T.Node): BOOLEAN;
@@ -1041,7 +1057,12 @@ MODULE DevCPVarm64;
 			C.Unpin(alloc,id); RETURN id
 		| nMon:
 			IF n.subcl = adr THEN
-				IF n.left.class = nProc THEN RETURN Expr(n.left)
+				IF n.left.class = nProc THEN
+					IF CallbackSignature(n.left.obj) THEN
+						id:=AddressValue(); r:=C.WriteValue(alloc,id);
+						LiteralAddress(n.left.obj,0,r); C.Unpin(alloc,id); RETURN id
+					END;
+					RETURN Expr(n.left)
 				ELSIF n.left.class = nType THEN
 					IF ~objectMode OR n.left.obj.typ.untagged THEN Error("unsupported descriptor address"); RETURN -1 END;
 					id := Make(n.typ); r := C.WriteValue(alloc,id);
@@ -1497,7 +1518,7 @@ MODULE DevCPVarm64;
 		WHILE (n # NIL) & ~failed DO
 			IF n.class = nEnter THEN
 				p := n.obj;
-				IF (p = NIL) OR ~((p.mode IN {localProc,exportedProc}) OR (objectMode & (p.mode = method))) OR (p.mnolev < 0) OR (p.sysflag # 0) OR
+				IF (p = NIL) OR ~((p.mode IN {localProc,exportedProc}) OR (objectMode & (p.mode = method))) OR (p.mnolev < 0) OR ((p.sysflag # 0) & ~CallbackSignature(p)) OR
 					(~Scalar(p.typ) & (p.typ.form # T.NoTyp)) THEN
 					Error("unsupported procedure"); RETURN
 				END;

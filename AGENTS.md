@@ -202,3 +202,13 @@ temporary C structs) when changing metadata. For the currently selected
   calls; do not mistake C argv for the CP BootInfo string array. The
   Linux mapper must only decode and apply signed Mach-O fixups, not
   substitute code or the original C launcher after the bootstrap.
+
+- Run `Check/DarwinArm64/run-native-gui /path/to/gui-image` with the
+  direct command Mach-O rebuilt with CallbackSignature. The test verifies
+  processor-13 dynamic foreign imports and actual ARM64 callbacks through
+  a freestanding GTK2-shaped ABI fixture on Linux, and uses the actual
+  GTK2 dylibs on Apple Silicon. Do not confuse the fixture with GTK
+  rendering or the complete BlackBox GUI. Callback procedures currently
+  support only module-level void signatures with <=8 64-bit value
+  arguments. Do not pass CP-managed heap pointers as foreign userdata
+  or let signal callbacks outlive their dynamically loaded module.

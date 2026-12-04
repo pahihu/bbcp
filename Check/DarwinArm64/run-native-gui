@@ -1,0 +1,67 @@
+#!/bin/sh
+# Test a native GUI command using a directly linked compiler that includes
+# CallbackSignature. Linux uses a small ABI fixture, never a display server.
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+[ "$#" -eq 1 ] || { echo "Usage: $0 /path/to/gui-image-directory" >&2; exit 2; }
+image=$(CDPATH= cd -- "$1" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for m in Gtk2Native GObjectNative GuiNative; do cp "$repo/Darwin/Mod/$m.cp" "$image/"; done
+python3 "$tests/check-linked-macho.py" "$image/bbcp-command.macho" "$work/audit"
+case "$(uname -s):$(uname -m)" in
+ Darwin:arm64)
+    make -C "$repo/Darwin/arm64" kernel-shared BUILD="$image"
+    chmod +x "$image/bbcp-command.macho"
+    codesign --verify --strict "$image/bbcp-command.macho"
+    run() ( cd "$image"; ./bbcp-command.macho "$@" );;
+ Linux:*)
+    cc=${AARCH64_CC:-aarch64-linux-gnu-gcc}
+    [ "$(uname -m)" != aarch64 ] || cc=${AARCH64_CC:-cc}
+    "$cc" -O2 -fno-omit-frame-pointer -I"$repo/Darwin/arm64" -I"$work/audit" \
+        "$tests/command-macho-run.c" "$repo/Darwin/arm64/bootimage.c" \
+        "$repo/Darwin/arm64/kernel.c" "$repo/Darwin/arm64/platform.c" \
+        "$repo/Darwin/arm64/foreign.c" "$repo/Darwin/arm64/bootstrap.c" \
+        -lffi -ldl -lm -pthread -o "$work/audit/run"
+    "${CLANG:-clang}" --target=aarch64-linux-gnu -fuse-ld=lld -shared -nostdlib -fPIC \
+        -fno-stack-protector "$tests/gtk2-fixture.c" -o "$work/libgtk-fixture.so"
+    export BBCP_GTK2_LIBRARY="$work/libgtk-fixture.so" BBCP_GOBJECT_LIBRARY="$work/libgtk-fixture.so"
+    run() (
+        cd "$image"
+        if [ "$(uname -m)" = aarch64 ]; then
+            "$work/audit/run" "$work/audit/mapped.bin" 0 "$@"
+        else
+            "${QEMU_AARCH64:-qemu-aarch64}" "$work/audit/run" "$work/audit/mapped.bin" 0 "$@"
+        fi
+    );;
+ *) echo "Unsupported host" >&2; exit 1;;
+esac
+run compile Gtk2Native.cp GObjectNative.cp GuiNative.cp
+cat > "$image/NativeBadCallback.cp" <<'CP'
+MODULE NativeBadCallback;
+IMPORT SYSTEM;
+VAR address: SYSTEM.ADDRESS;
+PROCEDURE [ccall] Bad(x: INTEGER);
+BEGIN END Bad;
+BEGIN address:=SYSTEM.ADR(Bad)
+END NativeBadCallback.
+CP
+if run compile NativeBadCallback.cp > "$work/bad.log" 2>&1; then
+    cat "$work/bad.log"; echo "Unsupported callback signature accepted" >&2; exit 1
+fi
+grep -q 'unsupported procedure' "$work/bad.log"
+rm -f "$image/NativeBadCallback.cp"
+run DarwinGuiNative Run > "$work/log" 2>&1 || { cat "$work/log"; exit 1; }
+cat "$work/log"
+grep -q 'Native GTK2 event loop closed' "$work/log"
+if [ "$(uname -s)" = Linux ]; then
+    "${CLANG:-clang}" --target=aarch64-linux-gnu -fuse-ld=lld -shared -nostdlib -fPIC \
+        -fno-stack-protector -DBBCP_NO_DISPLAY "$tests/gtk2-fixture.c" -o "$work/libgtk-no-display.so"
+    export BBCP_GTK2_LIBRARY="$work/libgtk-no-display.so" BBCP_GOBJECT_LIBRARY="$work/libgtk-no-display.so"
+    rc=0
+    run DarwinGuiNative Run > "$work/no-display.log" 2>&1 || rc=$?
+    cat "$work/no-display.log"
+    test "$rc" -eq 1
+    grep -q 'GTK2 display initialization failed' "$work/no-display.log"
+fi
