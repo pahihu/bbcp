@@ -1,0 +1,30 @@
+#!/bin/sh
+# Extend install-debian-deps with real target Pango/Cairo/font libraries.
+# No system package state is changed.
+set -eu
+cross="$HOME/bbcp-cross"
+[ -f "$cross/apt.conf" ] || { echo "Run install-debian-deps first" >&2; exit 2; }
+cd "$cross/apt/archives"
+apt-get -c "$cross/apt.conf" download \
+    libpangocairo-1.0-0:arm64 libpangoft2-1.0-0:arm64 libpango-1.0-0:arm64 \
+    libfontconfig1:arm64 libfreetype6:arm64 libglib2.0-0t64:arm64 libharfbuzz0b:arm64 \
+    libfribidi0:arm64 libthai0:arm64 libdatrie1:arm64 libexpat1:arm64 libgraphite2-3:arm64 \
+    libbrotli1:arm64 libbz2-1.0:arm64 libpng16-16t64:arm64 zlib1g:arm64 libatomic1:arm64 \
+    libmount1:arm64 libblkid1:arm64 libpcre2-8-0:arm64 libselinux1:arm64 \
+    libcairo2:arm64 libpixman-1-0:arm64 libx11-6:arm64 libxext6:arm64 libxrender1:arm64 \
+    libxcb1:arm64 libxcb-render0:arm64 libxcb-shm0:arm64 libxau6:arm64 libxdmcp6:arm64 \
+    libbsd0:arm64 libmd0:arm64 fonts-dejavu-core fonts-dejavu-mono
+for f in ./*.deb; do dpkg-deb -x "$f" "$cross/root"; done
+mkdir -p "$cross/font-cache"
+# Isolate the emulated fontconfig from host architecture-specific caches.
+cat > "$cross/fonts.conf" <<XML
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <dir>$cross/root/usr/share/fonts/truetype/dejavu</dir>
+  <cachedir>$cross/font-cache</cachedir>
+  <alias><family>sans-serif</family><prefer><family>DejaVu Sans</family></prefer></alias>
+  <alias><family>serif</family><prefer><family>DejaVu Serif</family></prefer></alias>
+  <alias><family>monospace</family><prefer><family>DejaVu Sans Mono</family></prefer></alias>
+</fontconfig>
+XML

@@ -1,0 +1,22 @@
+MODULE DarwinCairoNative ["cairo"];
+IMPORT SYSTEM;
+CONST argb32* = 0;
+PROCEDURE [ccall] ImageSurface* ["cairo_image_surface_create"] (format,w,h: INTEGER): SYSTEM.ADDRESS;
+PROCEDURE [ccall] SurfaceDestroy* ["cairo_surface_destroy"] (surface: SYSTEM.ADDRESS);
+PROCEDURE [ccall] SurfaceStatus* ["cairo_surface_status"] (surface: SYSTEM.ADDRESS): INTEGER;
+PROCEDURE [ccall] SurfaceFlush* ["cairo_surface_flush"] (surface: SYSTEM.ADDRESS);
+PROCEDURE [ccall] ImageData* ["cairo_image_surface_get_data"] (surface: SYSTEM.ADDRESS): SYSTEM.ADDRESS;
+PROCEDURE [ccall] ImageStride* ["cairo_image_surface_get_stride"] (surface: SYSTEM.ADDRESS): INTEGER;
+PROCEDURE [ccall] WritePNG* ["cairo_surface_write_to_png"] (surface,path: SYSTEM.ADDRESS): INTEGER;
+PROCEDURE [ccall] Create* ["cairo_create"] (surface: SYSTEM.ADDRESS): SYSTEM.ADDRESS;
+PROCEDURE [ccall] Destroy* ["cairo_destroy"] (cr: SYSTEM.ADDRESS);
+PROCEDURE [ccall] Status* ["cairo_status"] (cr: SYSTEM.ADDRESS): INTEGER;
+PROCEDURE [ccall] Save* ["cairo_save"] (cr: SYSTEM.ADDRESS);
+PROCEDURE [ccall] Restore* ["cairo_restore"] (cr: SYSTEM.ADDRESS);
+PROCEDURE [ccall] SourceRGB* ["cairo_set_source_rgb"] (cr: SYSTEM.ADDRESS; r,g,b: REAL);
+PROCEDURE [ccall] Paint* ["cairo_paint"] (cr: SYSTEM.ADDRESS);
+PROCEDURE [ccall] MoveTo* ["cairo_move_to"] (cr: SYSTEM.ADDRESS; x,y: REAL);
+PROCEDURE [ccall] Rectangle* ["cairo_rectangle"] (cr: SYSTEM.ADDRESS; x,y,w,h: REAL);
+PROCEDURE [ccall] Clip* ["cairo_clip"] (cr: SYSTEM.ADDRESS);
+PROCEDURE [ccall] Fill* ["cairo_fill"] (cr: SYSTEM.ADDRESS);
+END DarwinCairoNative.

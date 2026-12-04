@@ -293,3 +293,31 @@ temporary C structs) when changing metadata. For the currently selected
   The original ODC is byte-identical after the test. Both Mach-O
   mappings pass under Linux/AArch64. Physical macOS, actual drawing,
   keyboard/mouse event delivery and GTK2/Pango fonts remain unverified.
+
+- Run `Check/DarwinArm64/run-native-pango /path/to/text-image` to
+  exercise real native PangoCairo/GLib/GObject/Cairo libraries and the
+  original text framework. On a fresh Debian 13 cross workspace first
+  run install-debian-deps and install-debian-pango-deps; the latter
+  extracts signed arm64 libraries and DejaVu fonts locally and writes
+  an isolated fontconfig configuration. Do not substitute ABI fixtures
+  for the Pango/Cairo regression. For Darwin use actual arm64 dylibs,
+  with BBCP_GLIB_LIBRARY, BBCP_GOBJECT_LIBRARY, BBCP_PANGO_LIBRARY,
+  BBCP_PANGOCAIRO_LIBRARY and BBCP_CAIRO_LIBRARY full-path overrides if
+  necessary; rebuild kernel-shared from the new foreign.c.
+  DarwinHostFonts uses a 72-point-DPI Pango context and converts
+  Pango units to the original 12700-units-per-point coordinates.
+  It interns fonts to preserve reference identity in Attributes.Equals;
+  the strong cache retains distinct fonts until exit (Kernel.Identifier.typ
+  is still 32-bit, so do not pretend ThisFinObj is a safe LP64 weak cache).
+  Foreign descriptions are released by finalization; contexts/layouts
+  and GLib allocations have explicit ownership. Latin-1 short strings,
+  valid UTF-16 pairs, and replacement glyphs for isolated surrogates are
+  measured without changing the model or serialized text.
+  DarwinHostDrawing supplies initial rectangular fill and baseline-aware
+  PangoCairo text primitives on a borrowed Cairo context in point units.
+  It is not yet a complete Ports.Port/Rider, a screen renderer or a
+  GTK widget. The test checks actual ARGB32 pixels and saves a PNG,
+  repeats the original editing/layout/ODC tests with real fonts at two
+  Linux/AArch64 mappings, and uses a separate reflective Dialog.Call
+  test hook. Physical Apple Silicon, actual desktop window/event
+  integration, and a production Dialog.Call service remain pending.

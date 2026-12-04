@@ -62,6 +62,42 @@ int bbcp_kernel_load_library(long long address, int count)
             path = "libgobject-2.0.so.0";
 #endif
         }
+    } else if (!strcmp(name, "glib2")) {
+        path = getenv("BBCP_GLIB_LIBRARY");
+        if (!path || !*path) {
+#ifdef __APPLE__
+            path = "libglib-2.0.0.dylib";
+#else
+            path = "libglib-2.0.so.0";
+#endif
+        }
+    } else if (!strcmp(name, "pango")) {
+        path = getenv("BBCP_PANGO_LIBRARY");
+        if (!path || !*path) {
+#ifdef __APPLE__
+            path = "libpango-1.0.0.dylib";
+#else
+            path = "libpango-1.0.so.0";
+#endif
+        }
+    } else if (!strcmp(name, "cairo")) {
+        path = getenv("BBCP_CAIRO_LIBRARY");
+        if (!path || !*path) {
+#ifdef __APPLE__
+            path = "libcairo.2.dylib";
+#else
+            path = "libcairo.so.2";
+#endif
+        }
+    } else if (!strcmp(name, "pangocairo")) {
+        path = getenv("BBCP_PANGOCAIRO_LIBRARY");
+        if (!path || !*path) {
+#ifdef __APPLE__
+            path = "libpangocairo-1.0.0.dylib";
+#else
+            path = "libpangocairo-1.0.so.0";
+#endif
+        }
     }
 #ifdef __APPLE__
     /* Darwin's libm entry points are exported by libSystem. */

@@ -1,0 +1,66 @@
+#!/bin/sh
+# Use real Pango/Cairo with the original native text subsystem.
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+[ "$#" -eq 1 ] || { echo "Usage: $0 /path/to/text-image" >&2; exit 2; }
+image=$(CDPATH= cd -- "$1" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for m in GLibNative GObjectNative PangoNative PangoCairoNative CairoNative HostFonts HostDrawing; do
+    cp "$repo/Darwin/Mod/$m.cp" "$image/"
+done
+cp "$tests/NativeTestCall.cp" "$tests/NativePangoFonts.cp" "$tests/NativePangoDrawing.cp" "$image/"
+for n in Models Views; do
+    sed 's/MODULE NativeText/MODULE NativePangoText/;s/IMPORT NativeTestFonts,/IMPORT DarwinHostFonts, NativeTestCall,/;s/END NativeText/END NativePangoText/' \
+        "$tests/NativeText$n.cp" > "$image/NativePangoText$n.cp"
+done
+cp "$repo/Text/Mod/Mappers.odc" "$image/NativeOriginal.odc"
+case "$(uname -s):$(uname -m)" in
+ Darwin:arm64)
+    make -C "$repo/Darwin/arm64" kernel-shared BUILD="$image"
+    prepare() { chmod +x "$image/bbcp-command.macho"; codesign --verify --strict "$image/bbcp-command.macho"; }
+    run() ( shift; cd "$image"; ./bbcp-command.macho "$@" );;
+ Linux:*)
+    if [ -z "${FONTCONFIG_FILE:-}" ] && [ -f "$HOME/bbcp-cross/fonts.conf" ]; then
+        export FONTCONFIG_FILE="$HOME/bbcp-cross/fonts.conf"
+    fi
+    cc=${AARCH64_DYNAMIC_CC:-aarch64-linux-gnu-gcc}
+    if [ -z "${AARCH64_DYNAMIC_CC:-}" ] && [ -x "$HOME/bbcp-cross/cc-dynamic" ]; then
+        cc="$HOME/bbcp-cross/cc-dynamic"
+        QEMU_AARCH64=${QEMU_AARCH64:-$HOME/bbcp-cross/qemu-dynamic}
+    fi
+    [ "$(uname -m)" != aarch64 ] || cc=${AARCH64_DYNAMIC_CC:-cc}
+    prepare() {
+    rm -rf "$work/audit"
+    python3 "$tests/check-linked-macho.py" "$image/bbcp-command.macho" "$work/audit"
+    "$cc" -O2 -fno-omit-frame-pointer -I"$repo/Darwin/arm64" -I"$work/audit" \
+        "$tests/command-macho-run.c" "$repo/Darwin/arm64/bootimage.c" \
+        "$repo/Darwin/arm64/kernel.c" "$repo/Darwin/arm64/platform.c" \
+        "$repo/Darwin/arm64/foreign.c" "$repo/Darwin/arm64/bootstrap.c" \
+        -lffi -ldl -lm -pthread -o "$work/audit/run"
+    }
+    run() (
+        cd "$image"
+        if [ "$(uname -m)" = aarch64 ]; then
+            "$work/audit/run" "$work/audit/mapped.bin" "$@"
+        else
+            "${QEMU_AARCH64:-qemu-aarch64}" "$work/audit/run" "$work/audit/mapped.bin" "$@"
+        fi
+    );;
+ *) echo "Unsupported host" >&2; exit 1;;
+esac
+prepare
+run 0 compile GLibNative.cp GObjectNative.cp PangoNative.cp PangoCairoNative.cp CairoNative.cp HostFonts.cp HostDrawing.cp
+run 0 compile NativeTestCall.cp NativePangoFonts.cp NativePangoTextModels.cp NativePangoTextViews.cp NativePangoDrawing.cp
+verify() {
+    run "$1" NativePangoFonts Run
+    run "$1" NativePangoTextModels Run
+    run "$1" NativePangoTextViews Run
+    run "$1" NativePangoTextViews Original
+    run "$1" NativePangoDrawing Run
+}
+verify 0
+if [ "$(uname -s)" = Linux ]; then verify 1; fi
+cmp "$repo/Text/Mod/Mappers.odc" "$image/NativeOriginal.odc"
+echo "Real native Pango/Cairo font, text, ODC and drawing regressions passed"
