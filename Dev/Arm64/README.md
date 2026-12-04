@@ -1166,3 +1166,55 @@ Darwin execution is claimed in this stage.
 Next: replace the fixed-address bootstrap witness with an ASLR-compatible
 native Mach-O startup/linker; provide the remaining writable Files services
 needed by the compiler and GUI, then compile and self-host the system.
+
+### Relocatable native startup and executable launcher
+
+The previous fixed-address witness has now been superseded. The host-side
+`Dev/Arm64/link-bootstrap.py` resolves processor-13 OCF chains in dependency
+order and emits an image header containing section-relative pointer values,
+explicit internal relocation sites and foreign symbol names. Synthetic
+addresses are only used in the linker; they are never requested from mmap.
+The original Kernel.Module and descriptor layouts and OCF format are unchanged.
+Empty OCF sections retain a mapped placeholder so their base pointers remain
+valid. The current linker reserves 1 MiB per section (4 MiB per module);
+larger sections are rejected. The unused virtual address gaps are PROT_NONE.
+This is a trusted build-input linker, not an untrusted OCF parser.
+
+The target-side bootimage.c reserves an OS-selected range, copies the image,
+rebases the recorded pointers, binds the closed bootstrap foreign symbol
+table, and applies RX protection and instruction-cache synchronization.
+It does not leave writable executable pages. The generated ARM64 instructions
+come directly from the CP backend. The native-main launcher initializes the
+linked modules with the original Kernel.BootInfo and import refcounts, then
+loads a requested module using original Kernel.ThisMod and StdLoader.
+
+On the Linux AMD64 cross compiler host:
+
+    export BBCP_AMD64_INTERP=/path/to/run-BlackBoxInterp
+    Dev/Arm64/build-native-image /tmp/bbcp-image \
+        Check/DarwinArm64/NativeDep.cp Check/DarwinArm64/NativeDyn.cp
+
+Transfer the entire /tmp/bbcp-image tree to the Apple Silicon machine, then
+from the same repository revision on macOS with Xcode command-line tools:
+
+    make -C Darwin/arm64 native IMAGE=/path/to/bbcp-image
+    file Darwin/arm64/build/bbcp-native
+    otool -hv Darwin/arm64/build/bbcp-native
+    Darwin/arm64/build/bbcp-native /path/to/bbcp-image NativeDyn
+
+Or run `Check/DarwinArm64/run-native-image /path/to/bbcp-image` for the smoke
+test. If necessary configure FFI_CFLAGS and FFI_LIBS for the installed libffi.
+This executable uses Apple's system linker to generate a PIE Mach-O launcher
+with the CP bootstrap payload embedded as data; it is not yet a standalone CP
+Mach-O writer with CP code in the executable's __TEXT segment. The launcher
+is intended for ordinary local non-hardened execution; hardened-runtime
+signing and executable-memory entitlements have not been tested.
+
+Validation for this stage: run-native-kernel-boot and
+run-native-dynamic-loader both passed under AArch64 QEMU, including two
+simultaneous image mappings and equality of all rebased internal pointers.
+run-native-image also compiled and executed the standalone launcher under
+AArch64 QEMU and loaded NativeDyn from disk. This environment lacks the
+macOS SDK and physical Apple Silicon, so Mach-O linking and execution remain
+unverified. The read-only Files backend is unchanged, as are the remaining
+compiler/self-hosting and GUI tasks.

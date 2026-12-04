@@ -12,7 +12,7 @@ bridge="$repo/Darwin/arm64"
 python3 "$tests/check-kernel-relocations.py" "$work/out" "$bridge/bootstrap.c" "$work/image.h"
 "${AARCH64_CC:-aarch64-linux-gnu-gcc}" -std=c11 -O2 -Wall -Wextra -Werror \
     -I"$bridge" -I"$work" "$bridge/kernel.c" "$bridge/foreign.c" \
-    "$bridge/platform.c" "$bridge/bootstrap.c" "$tests/native-kernel-boot.c" \
+    "$bridge/platform.c" "$bridge/bootstrap.c" "$bridge/bootimage.c" "$tests/native-kernel-boot.c" \
     -lffi -lm -pthread -ldl -o "$work/boot"
 ulimit -c 0
 case "$(uname -m)" in

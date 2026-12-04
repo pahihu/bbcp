@@ -1,5 +1,6 @@
-/* Test-only Linux AArch64 fixed-address bootstrap witness, not a Darwin loader. */
+/* Execute the original Kernel using the relocatable bootstrap image. */
 #define _GNU_SOURCE
+#undef NDEBUG
 #include <assert.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -10,8 +11,8 @@
 #include <unistd.h>
 #include "kernel.h"
 
-struct segment { uintptr_t address; size_t size; const unsigned char *data; int executable; };
-struct foreign_fix { uintptr_t address; const char *name; };
+#include "bootimage.h"
+static uintptr_t image_base;
 #include "image.h"
 
 struct boot_info { uint64_t mod_list, argv; int32_t argc; };
@@ -130,18 +131,24 @@ static void dynamic_test(void)
 
 int main(int argc, char **argv)
 {
-    for (size_t i=0; i<sizeof segments/sizeof *segments; ++i) {
-        const struct segment *s=&segments[i];
-        void *address=mmap((void *)s->address,s->size,PROT_READ|PROT_WRITE,
-                           MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
-        assert(address==(void *)s->address);
-        memcpy(address,s->data,s->size);
+    image_base=bbcp_boot_image(IMAGE_SIZE,segments,sizeof segments/sizeof *segments,
+        internal_fixes,sizeof internal_fixes/sizeof *internal_fixes,
+        foreign_fixes,sizeof foreign_fixes/sizeof *foreign_fixes);
+    assert(image_base);
+    /* Two simultaneous mappings force different bases even without OS ASLR. */
+    uintptr_t second=bbcp_boot_image(IMAGE_SIZE,segments,sizeof segments/sizeof *segments,
+        internal_fixes,sizeof internal_fixes/sizeof *internal_fixes,
+        foreign_fixes,sizeof foreign_fixes/sizeof *foreign_fixes);
+    assert(second && second!=image_base);
+    for (size_t i=0;i<sizeof internal_fixes/sizeof *internal_fixes;++i) {
+        uintptr_t a,b;
+        memcpy(&a,(void *)(image_base+internal_fixes[i]),sizeof a);
+        memcpy(&b,(void *)(second+internal_fixes[i]),sizeof b);
+        assert(a-image_base==b-second);
     }
-    for (size_t i=0; i<sizeof foreign_fixes/sizeof *foreign_fixes; ++i) {
-        long long addr=bbcp_bootstrap_symbol("$bbcp-kernel",foreign_fixes[i].name);
-        assert(addr);
-        setptr(foreign_fixes[i].address,(uint64_t)addr);
-    }
+    assert(munmap((void *)second,IMAGE_SIZE)==0);
+    fprintf(stderr,"Independent image rebasing verified\n");
+    fprintf(stderr,"Bootstrap image base: %p\n",(void *)image_base);
     /* Original Module.next and opts fields. The test invokes bodies itself
        in dependency order, so mark the static modules initialized. */
     #ifdef DARWINBOOTFILES_CODE
@@ -181,12 +188,6 @@ int main(int argc, char **argv)
     }
     struct boot_info info={head,0,0};
     setptr(KERNEL_BOOTINFO,(uintptr_t)&info);
-    for (size_t i=0; i<sizeof segments/sizeof *segments; ++i)
-        if (segments[i].executable) {
-            size_t page=(size_t)bbcp_platform_page_size();
-            assert(page && !(page&(page-1)));
-            assert(bbcp_platform_protect(segments[i].address, (segments[i].size+page-1)&~(page-1),1));
-        }
     init(KERNEL_CODE,"Kernel");
     assert(*(uint64_t *)KERNEL_MODLIST==head);
     init(DARWINPLATFORMHOOKS_CODE,"DarwinPlatformHooks");

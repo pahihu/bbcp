@@ -1,0 +1,19 @@
+#!/bin/sh
+# Compile the original CP bootstrap and loader, plus optional dynamic modules.
+# Run on the cross-compiler host; transfer the entire output tree to Darwin.
+set -eu
+[ "$#" -ge 1 ] || { echo "Usage: $0 output-directory [dynamic-source.cp ...]" >&2; exit 2; }
+out=$1; shift
+module=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$module/../.." && pwd)
+runner=$(realpath "${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInterp}")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+"$module/prepare-native-loader" "$runner" "$work/source"
+"$module/emit-ocf" "$out" "$work/source/Kernel.cp" \
+    "$repo/Darwin/Mod/DarwinKernelLib.cp" "$repo/Darwin/Mod/DarwinPlatformHooks.cp" \
+    "$repo/Darwin/Mod/DarwinPlatform.cp" "$repo/System/Mod/Files.odc" \
+    "$repo/Darwin/Mod/DarwinBootFiles.cp" "$work/source/Loader.cp" "$@"
+python3 "$module/link-bootstrap.py" "$out" "$repo/Darwin/arm64/bootstrap.c" "$out/image.h" \
+    System/Code/Kernel.ocf Darwin/Code/PlatformHooks.ocf Darwin/Code/Platform.ocf \
+    System/Code/Files.ocf Darwin/Code/BootFiles.ocf Std/Code/Loader.ocf

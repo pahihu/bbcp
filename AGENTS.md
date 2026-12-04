@@ -105,3 +105,10 @@ temporary C structs) when changing metadata. For the currently selected
 - End a porting stage with a reproducible patch or commit and test status.
   Do not push changes to a remote unless asked. Document outstanding
   blockers and unsupported cases explicitly.
+
+- The bootstrap linker is now `Dev/Arm64/link-bootstrap.py`; no target
+  address is fixed. Run `Check/DarwinArm64/run-native-image` for the
+  standalone launcher, or pass the cross-built image directory on macOS.
+  The Kernel boot and dynamic-loader tests also verify two independent
+  mappings of the same relocated image. Distinguish the system-linked
+  Mach-O launcher from a future direct CP Mach-O writer.
