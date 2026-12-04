@@ -120,7 +120,9 @@ def read(path):
 def main():
     repo = pathlib.Path(__file__).resolve().parents[2]
     out = pathlib.Path(sys.argv[1])
-    for name in ("Dates", "Fonts", "Log", "Ports", "Services", "Strings", "Dialog", "Stores", "Sequencers", "Models"):
+    for name in ("Dates", "Fonts", "Log", "Ports", "Services", "Strings", "Dialog", "Stores", "Sequencers", "Models", "Meta",
+                 "Converters", "Views", "Controllers", "Properties", "Mechanisms",
+                 "Containers", "Printers", "Printing", "Documents"):
         source = read(repo / "System" / "Mod" / (name+".odc"))
         if name == "Services":
             # The shared LP64 frontend types SYSTEM.TYP as INTEGER.
@@ -195,7 +197,74 @@ def main():
                 if source.count(old) != 1:
                     raise ValueError("Stores source changed: " + old)
                 source = source.replace(old, new)
+        if name == "Meta":
+            # The raw pointer has no array length header. The original
+            # capacity and termination checks already establish i as the
+            # valid NUL index. Copy exactly those elements including NUL.
+            old = "THEN p^ := x$; ok := TRUE"
+            if source.count(old) != 2:
+                raise ValueError("Meta string assignment changed")
+            for ptr in ("StringPtr", "SStringPtr"):
+                decl = f"VAR i: INTEGER; p: {ptr};"
+                if source.count(decl) != 1:
+                    raise ValueError("Meta string declaration changed: " + ptr)
+                source = source.replace(decl, f"VAR i, j: INTEGER; p: {ptr};")
+            source = source.replace(old,
+                "THEN FOR j := 0 TO i DO p[j] := x[j] END; ok := TRUE")
+        if name == "Properties":
+            # Property lists sort by complete descriptor address, not
+            # the low 32 bits of the LP64 SYSTEM.TYP frontend result.
+            for old, new in (
+                ("q: Property; ta: INTEGER;", "q: Property; ta: SYSTEM.ADDRESS;"),
+                ("tp, tr: INTEGER;", "tp, tr: SYSTEM.ADDRESS;"),
+                ("plen, rlen, ta: INTEGER;", "plen, rlen: INTEGER; ta: SYSTEM.ADDRESS;"),
+            ):
+                source = source.replace(old, new)
+            for v in ("x", "p", "r"):
+                old = f"SYSTEM.TYP({v}^)"
+                source = source.replace(old, f"SYSTEM.VAL(SYSTEM.ADDRESS, {old})")
+        if name == "Views":
+            for v in ("View", "v"):
+                old = f"SYSTEM.TYP({v})"
+                source = source.replace(old, f"SYSTEM.VAL(SYSTEM.ADDRESS, {old})")
+        if name == "Printing":
+            # In-place append with the original array bounds checks.
+            # The suffix is a separate local buffer, so no aliasing.
+            helper = """	PROCEDURE AppendDate (VAR dst: ARRAY OF CHAR; sep: CHAR; IN suffix: ARRAY OF CHAR);
+		VAR i, j, n: INTEGER;
+	BEGIN
+		i := LEN(dst$); n := LEN(suffix$);
+		ASSERT(i + n + 2 <= LEN(dst));
+		dst[i] := sep; INC(i);
+		FOR j := 0 TO n DO dst[i+j] := suffix[j] END
+	END AppendDate;
+
+"""
+            source = source.replace("\tPROCEDURE GetDateAndTime", helper + "\tPROCEDURE GetDateAndTime", 1)
+            source = source.replace('d := d + "-" + s', 'AppendDate(d, "-", s)')
+            source = source.replace('t := t + ":" + s', 'AppendDate(t, ":", s)')
+        if name == "Documents":
+            helper = """	PROCEDURE DefaultTitle (OUT title: Views.Title);
+		VAR i, n: INTEGER;
+	BEGIN
+		n := LEN(Dialog.appName$); ASSERT(n + 3 <= LEN(title));
+		title[0] := "(";
+		FOR i := 0 TO n-1 DO title[i+1] := Dialog.appName[i] END;
+		title[n+1] := ")"; title[n+2] := 0X
+	END DefaultTitle;
+
+"""
+            old = 'title := "(" + Dialog.appName + ")"'
+            if source.count(old) != 2:
+                raise ValueError("Documents print title changed")
+            source = source.replace(old, "DefaultTitle(title)")
+            source = source.replace("\tPROCEDURE Print*", helper + "\tPROCEDURE Print*", 1)
         (out / (name+".cp")).write_text(source, encoding="utf-8")
+
+    # TextModels compiles now; later text modules are exported for probes.
+    for name in ("Models", "Rulers", "Setters", "Views", "Controllers", "Mappers"):
+        source = read(repo / "Text" / "Mod" / (name+".odc"))
+        (out / ("Text"+name+".cp")).write_text(source, encoding="utf-8")
 
 if __name__ == "__main__":
     main()

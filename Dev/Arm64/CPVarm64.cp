@@ -683,7 +683,7 @@ MODULE DevCPVarm64;
 
 	PROCEDURE Call (n: T.Node; discard: BOOLEAN): INTEGER;
 		VAR p, formal: T.Object; arg: T.Node; a: C.ArgState; list: Arguments;
-			i,j,id,r,bytes, copies, size, dest, length, savedSP, callee, tag, rank,k,count,rc,rl: INTEGER; rt: T.Struct; lens: ARRAY 16 OF INTEGER;
+			i,j,id,r,bytes, copies, size, dest, length, savedSP, callee, tag, rank,k,count,rc,rl: INTEGER; rt,at: T.Struct; lens: ARRAY 16 OF INTEGER;
 	BEGIN
 		IF n.left = NIL THEN Error("missing call designator"); RETURN -1 END;
 		p := NIL; callee := -1;
@@ -730,7 +730,8 @@ MODULE DevCPVarm64;
 					(rt.form IN {T.Char8,T.Char16}) THEN
 					StringView(arg,id,lens[0],size); IF failed THEN RETURN -1 END
 				ELSE
-					IF ArrayElement(arg.typ,rank) # rt THEN
+					at := ArrayElement(arg.typ,rank);
+					IF (at # rt) & ~((at # NIL) & Integral(at) & Integral(rt) & (at.form = rt.form) & (Bytes(at) = Bytes(rt))) THEN
                         StdLog.String("open array formal "); StdLog.String(LONG(formal.name^));
                         StdLog.String(" actual form "); StdLog.Int(arg.typ.form);
                         StdLog.String(" class "); StdLog.Int(arg.class); StdLog.Ln;

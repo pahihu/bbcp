@@ -258,3 +258,18 @@ temporary C structs) when changing metadata. For the currently selected
   not implemented by this change. The next probe is Meta.PutSStringVal:
   copying to an untagged string requires its explicit runtime bound rather
   than a fabricated heap array length.
+
+- Run `Check/DarwinArm64/run-native-meta /path/to/stores-image` to
+  regenerate the backend, compare its OSF, relink the direct command
+  Mach-O, compile original Meta and the document framework, and execute
+  NativeMeta and NativeDocuments at independent mappings. Raw string
+  writes in Meta must retain its explicit prevalidated capacity; never
+  infer a heap header from an untagged address. The LP64 open-array
+  compatibility correction admits only identical integral form and size
+  after frontend checking; record/pointer compatibility remains strict.
+  Properties and Views must retain full descriptor addresses. Documents
+  export/import is exercised with the original store format. Printing is
+  compiled, not tested against a real printer. TextModels compiles, but
+  its initialization needs an installed Fonts directory; TextRulers has
+  frontend diagnostics 192 and 38, and TextViews is not yet compiled.
+  Physical Darwin and GTK2 rendering remain unverified.
