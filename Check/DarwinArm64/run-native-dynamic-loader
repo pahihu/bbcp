@@ -4,15 +4,22 @@ set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
 [ "$(uname -s)" = Linux ] || { echo "Linux AArch64 witness only" >&2; exit 1; }
-runner=$(realpath "${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInterp}")
+[ "$#" -le 1 ] || { echo "Usage: $0 [prepared-image]" >&2; exit 2; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-"$repo/Dev/Arm64/prepare-native-loader" "$runner" "$work/source"
-"$repo/Dev/Arm64/emit-ocf" "$work/out" "$work/source/Kernel.cp" \
-    "$repo/Darwin/Mod/DarwinKernelLib.cp" "$repo/Darwin/Mod/DarwinPlatformHooks.cp" \
-    "$repo/Darwin/Mod/DarwinPlatform.cp" "$repo/System/Mod/Files.odc" \
-    "$repo/Darwin/Mod/DarwinBootFiles.cp" "$work/source/Loader.cp" \
-    "$tests/NativeHeap.cp" "$tests/NativeDep.cp" "$tests/NativeDyn.cp"
+if [ "$#" = 1 ]; then
+    # Copy the already regenerated modules; never invoke the cross compiler.
+    mkdir "$work/out"
+    cp -R "$1/." "$work/out/"
+else
+    runner=$(realpath "${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInterp}")
+    "$repo/Dev/Arm64/prepare-native-loader" "$runner" "$work/source"
+    "$repo/Dev/Arm64/emit-ocf" "$work/out" "$work/source/Kernel.cp" \
+        "$repo/Darwin/Mod/DarwinKernelLib.cp" "$repo/Darwin/Mod/DarwinPlatformHooks.cp" \
+        "$repo/Darwin/Mod/DarwinPlatform.cp" "$repo/System/Mod/Files.odc" \
+        "$repo/Darwin/Mod/DarwinBootFiles.cp" "$work/source/Loader.cp" \
+        "$tests/NativeHeap.cp" "$tests/NativeDep.cp" "$tests/NativeDyn.cp"
+fi
 # Deliberately do not link the two dynamic test modules into image.h.
 bridge="$repo/Darwin/arm64"
 python3 "$tests/check-kernel-relocations.py" "$work/out" "$bridge/bootstrap.c" "$work/image.h"

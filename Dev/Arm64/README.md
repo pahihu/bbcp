@@ -1401,3 +1401,36 @@ AMD64 release interpreter, Clang/LLD 19 and QEMU 10.0.13.
 The headless adaptations and bootstrap Kernel/platform/loader remain
 in use; GUI self-hosting and physical Apple Silicon verification are
 separate milestones.
+
+### Native regeneration of the complete headless runtime
+
+```sh
+BBCP_SELF_HOST_KEEP=1 Check/DarwinArm64/run-native-self-host --system
+```
+
+After the two compiler passes, the regenerated compiler translates
+Kernel, DarwinPlatformHooks, DarwinPlatform, Files, DarwinBootFiles,
+StdLoader, Utf, Librarian, DevCompilerLog, DevScannerMath,
+DevScannerChars and DevCompilerDates; it also regenerates the
+DarwinKernelLib foreign interface. All twelve OCFs must be newly
+written and all thirteen OSFs must match the cross compiler oracle.
+The bootstrap linker then reconstructs image.h from the new Kernel,
+platform, Files and Loader objects. Fresh execution checks the writable
+Files implementation and compiles and executes three application
+modules under the regenerated Kernel and compiler support modules.
+On Linux the existing loader suite additionally verifies independent
+rebasing, GC, finalization, reference counts, memory release, unload,
+reload and malformed OCF rejection using that regenerated runtime.
+
+The retained image directory can be transferred to an Apple Silicon
+Mac and tested from a checkout containing this patch:
+
+```sh
+Check/DarwinArm64/run-native-image /absolute/path/to/image NativeFiles
+Check/DarwinArm64/run-native-image /absolute/path/to/image NativeCompiler
+```
+
+Verified under Linux/AArch64 QEMU. The launcher still uses the host
+C OS/ABI bridge and the bootstrap linker is still Python. The image
+is a headless runtime; this is not a full GUI or direct Mach-O linker,
+and no physical Darwin execution has yet been performed.

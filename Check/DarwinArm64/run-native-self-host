@@ -1,6 +1,9 @@
 #!/bin/sh
 # Regenerate the complete headless compiler twice, restarting between passes.
 set -eu
+mode=${1:-}
+[ "$#" -le 1 ] || { echo "Usage: $0 [--system]" >&2; exit 2; }
+case "$mode" in ""|--system) ;; *) echo "Usage: $0 [--system]" >&2; exit 2;; esac
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
 work=$(mktemp -d)
@@ -10,11 +13,15 @@ runner=$(realpath "${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInte
 "$repo/Dev/Arm64/prepare-native-frontend" "$runner" "$work/source"
 s="$work/source"
 a="$repo/Dev/Arm64"
+set --
+if [ "$mode" = --system ]; then
+    set -- "$tests/NativeSystemRecompile.cp" "$tests/NativeFiles.cp" "$tests/NativeHeap.cp"
+fi
 "$a/build-native-image" "$work/image" "$repo/System/Mod/Utf.odc" \
     "$s/Librarian.cp" "$a/CompilerLog.cp" "$s/CPM.cp" "$s/CPT.cp" \
     "$s/ScannerMath.cp" "$s/ScannerChars.cp" "$s/CPS.cp" "$s/CPB.cp" "$s/CPP.cp" \
     "$a/CompilerDates.cp" "$s/CPEarm64.cp" "$a/CPLP64.cp" "$a/CPLarm64.cp" "$a/CPCarm64.cp" \
-    "$s/CPVarm64.cp" "$tests/NativeSelfHost.cp" "$tests/NativeCompiler.cp" "$tests/Parsed.cp" "$tests/NativeDep.cp" "$tests/NativeDyn.cp"
+    "$s/CPVarm64.cp" "$tests/NativeSelfHost.cp" "$@" "$tests/NativeCompiler.cp" "$tests/Parsed.cp" "$tests/NativeDep.cp" "$tests/NativeDyn.cp"
 
 # The image statically links only Kernel/platform/Files/Loader. All ten
 # compiler components are dynamically loaded from the image's Dev/Code.
@@ -84,3 +91,57 @@ for m in Parsed Dep Dyn; do
     cmp "$work/$m.osf" "$image/Native/Sym/$m.osf"
 done
 echo "Complete headless compiler regeneration and fresh native OCF execution passed"
+
+if [ "$mode" = --system ]; then
+    "$a/prepare-native-loader" "$runner" "$work/runtime"
+    cp "$work/runtime/"*.cp "$image/"
+    cp "$repo/Darwin/Mod/DarwinKernelLib.cp" "$repo/Darwin/Mod/DarwinPlatformHooks.cp" \
+        "$repo/Darwin/Mod/DarwinPlatform.cp" "$repo/Darwin/Mod/DarwinBootFiles.cp" "$image/"
+    cp "$s/Utf.cp" "$s/Librarian.cp" "$s/ScannerMath.cp" "$s/ScannerChars.cp" \
+        "$a/CompilerLog.cp" "$a/CompilerDates.cp" "$image/"
+    # Native replacement of all boot OCFs and compiler support modules.
+    runtime="System/Kernel Darwin/PlatformHooks Darwin/Platform System/Files Darwin/BootFiles Std/Loader System/Utf System/Librarian Dev/CompilerLog Dev/ScannerMath Dev/ScannerChars Dev/CompilerDates"
+    mkdir "$work/runtime-oracle"
+    for m in $runtime; do
+        sub=${m%/*}; name=${m#*/}
+        mkdir -p "$work/runtime-oracle/$sub"
+        cp "$image/$sub/Sym/$name.osf" "$work/runtime-oracle/$m.osf"
+        touch -t 199901010000 "$image/$sub/Code/$name.ocf"
+    done
+    cp "$image/Darwin/Sym/KernelLib.osf" "$work/runtime-oracle/Darwin/KernelLib.osf"
+    log="$work/runtime.log"
+    if ! "$tests/run-native-image" "$image" NativeSystemRecompile > "$log" 2>&1; then
+        cat "$log" >&2; exit 1
+    fi
+    cat "$log"
+    test "$(grep -c 'arm64 OCF translation complete' "$log" || :)" -eq 12
+    test "$(grep -c 'arm64 interface translation complete DarwinKernelLib' "$log" || :)" -eq 1
+    if grep -Eq 'TRAP REPORT|error\(s\) detected|compiler diagnostic|arm64 direct:' "$log"; then exit 1; fi
+    for m in $runtime; do
+        sub=${m%/*}; name=${m#*/}
+        test "$image/$sub/Code/$name.ocf" -nt "$work/old"
+        cmp "$work/runtime-oracle/$m.osf" "$image/$sub/Sym/$name.osf"
+    done
+    cmp "$work/runtime-oracle/Darwin/KernelLib.osf" "$image/Darwin/Sym/KernelLib.osf"
+    # Replace the embedded bootstrap too: otherwise testing only OCF
+    # replacement would silently keep the cross-generated Kernel in use.
+    python3 "$a/link-bootstrap.py" "$image" "$repo/Darwin/arm64/bootstrap.c" "$image/image.h" \
+        System/Code/Kernel.ocf Darwin/Code/PlatformHooks.ocf Darwin/Code/Platform.ocf \
+        System/Code/Files.ocf Darwin/Code/BootFiles.ocf Std/Code/Loader.ocf
+    "$tests/run-native-image" "$image" NativeFiles
+    test -d "$image/files-test/child"
+    test -z "$(find "$image/files-test" -type f -print)"
+    # Recheck the regenerated compiler with the regenerated support
+    # modules and Kernel, not just with the original bootstrap.
+    for m in Parsed Dep Dyn; do
+        rm "$image/Native/Sym/$m.osf" "$image/Native/Code/$m.ocf"
+    done
+    "$tests/run-native-image" "$image" NativeCompiler
+    for m in Parsed Dep Dyn; do
+        cmp "$work/$m.osf" "$image/Native/Sym/$m.osf"
+    done
+    if [ "$(uname -s)" = Linux ]; then
+        "$tests/run-native-dynamic-loader" "$image"
+    fi
+    echo "Native runtime regeneration and reboot passed"
+fi

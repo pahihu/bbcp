@@ -11,7 +11,7 @@ trap 'rm -rf "$work"' EXIT
 cp "$dir/ExportCP.cp" "$work/"
 cd "$work"
 echo "ConsCompiler.Compile('', 'ExportCP.cp')" | "$runner" > export.log
-for entry in System/Mod/Librarian Dev/Mod/CPM Dev/Mod/CPT Dev/Mod/CPS Dev/Mod/CPB Dev/Mod/CPP System/Mod64/Math System/Mod/Strings; do
+for entry in System/Mod/Librarian Dev/Mod/CPM Dev/Mod/CPT Dev/Mod/CPS Dev/Mod/CPB Dev/Mod/CPP System/Mod64/Math System/Mod/Strings System/Mod/Utf; do
     cp "$repo/$entry.odc" Input.odc
     echo DevExportCP.Run | "$runner" > export.log
     if [ ! -s Output.cp ] || grep -Eq 'TRAP REPORT|error\(s\) detected|^failed$|^command error:' export.log; then cat export.log >&2; exit 1; fi
@@ -21,4 +21,4 @@ done
 cp "$dir/CPVarm64.cp" "$work/"
 python3 "$dir/prepare-native-frontend.py" "$work"
 mkdir -p "$out"
-for m in Librarian CPM CPT CPS CPB CPP ScannerMath ScannerChars CPEarm64 CPVarm64; do cp "$m.cp" "$out/"; done
+for m in Librarian CPM CPT CPS CPB CPP ScannerMath ScannerChars CPEarm64 CPVarm64 Utf; do cp "$m.cp" "$out/"; done

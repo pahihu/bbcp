@@ -145,3 +145,12 @@ temporary C structs) when changing metadata. For the currently selected
   with the second regenerated compiler. This verifies compiler
   self-hosting under Linux/AArch64 (QEMU on amd64), not regeneration of
   the Kernel, host adapters, GUI or direct native Mach-O generation.
+
+- Run `Check/DarwinArm64/run-native-self-host --system` to regenerate
+  the six bootstrap modules, six compiler support modules and foreign
+  interface symbols after the two compiler passes. It relinks
+  `image.h` from the native OCFs and runs fresh compiler, Files, and
+  (on Linux) full loader/GC regressions on the regenerated image.
+  `BBCP_SELF_HOST_KEEP=1` retains an image suitable for transfer to
+  Apple Silicon; the host C launcher and Python bootstrap linker
+  remain build-time dependencies, not the generated CP compiler.
