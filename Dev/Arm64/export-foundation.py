@@ -261,9 +261,28 @@ def main():
             source = source.replace("\tPROCEDURE Print*", helper + "\tPROCEDURE Print*", 1)
         (out / (name+".cp")).write_text(source, encoding="utf-8")
 
-    # TextModels compiles now; later text modules are exported for probes.
+    # Original text subsystem source exports.
     for name in ("Models", "Rulers", "Setters", "Views", "Controllers", "Mappers"):
         source = read(repo / "Text" / "Mod" / (name+".odc"))
+        if name == "Models":
+            # Text storage encodes the low byte as a signed BYTE;
+            # make modulo-256 conversion explicit before checked SHORT.
+            old = "SHORT(SHORT(ORD(ch)))"
+            if source.count(old) != 1:
+                raise ValueError("TextModels wide byte encoding changed")
+            source = source.replace(old, "SHORT(SHORT((ORD(ch) + 128) MOD 256 - 128))")
+            old = "SHORT(ORD(ch))"
+            if source.count(old) != 1:
+                raise ValueError("TextModels short byte encoding changed")
+            source = source.replace(old, "SHORT(SHORT((ORD(ch) + 128) MOD 256 - 128))")
+        if name == "Rulers":
+            # The ODC embeds two decorative views around this comment,
+            # outside the comment itself. Export them as whitespace.
+            old = "￼(*property-based facade procedures *)￼"
+            if source.count(old) != 1:
+                raise ValueError("TextRulers facade marker changed")
+            source = source.replace(old, "(*property-based facade procedures *)")
+
         (out / ("Text"+name+".cp")).write_text(source, encoding="utf-8")
 
 if __name__ == "__main__":

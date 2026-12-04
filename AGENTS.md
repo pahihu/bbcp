@@ -273,3 +273,23 @@ temporary C structs) when changing metadata. For the currently selected
   its initialization needs an installed Fonts directory; TextRulers has
   frontend diagnostics 192 and 38, and TextViews is not yet compiled.
   Physical Darwin and GTK2 rendering remain unverified.
+
+- Run `Check/DarwinArm64/run-native-text /path/to/documents-image`
+  to compile TextModels, TextRulers, TextSetters, TextViews,
+  TextControllers and TextMappers from original ODC exports.
+  TextRulers has exactly two decorative embedded-view markers outside
+  its facade comment; remove only those in the export. TextModels
+  explicitly converts the low character byte modulo 256 into signed
+  BYTE range before checked narrowing, preserving the existing
+  persistent byte encoding and all compiler/runtime checks.
+  NativeTestFonts installs deterministic headless font metrics and a
+  reflective Dialog.Call hook before loading TextModels; these are
+  test fixtures, not production GTK2 font or dialog services.
+  The regression edits ASCII, Latin-1 and wide characters, inserts,
+  deletes, copies and serializes models; exercises actual TextSetters
+  layout, TextViews and TextControllers caret/selection state; opens a
+  copy of the repository Text/Mod/Mappers.odc, edits and registers a
+  separate NativeEdited.odc, reopens and compares every text character.
+  The original ODC is byte-identical after the test. Both Mach-O
+  mappings pass under Linux/AArch64. Physical macOS, actual drawing,
+  keyboard/mouse event delivery and GTK2/Pango fonts remain unverified.
