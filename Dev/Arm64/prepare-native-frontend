@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+[ "$#" = 2 ] || { echo "Usage: $0 interpreter output-directory" >&2; exit 1; }
+runner=$(realpath "$1")
+out=$(realpath -m "$2")
+[ ! -e "$out" ] || exit 1
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$dir/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp "$dir/ExportCP.cp" "$work/"
+cd "$work"
+echo "ConsCompiler.Compile('', 'ExportCP.cp')" | "$runner" > export.log
+for entry in System/Mod/Librarian Dev/Mod/CPM Dev/Mod/CPT Dev/Mod/CPS Dev/Mod/CPB Dev/Mod/CPP System/Mod64/Math System/Mod/Strings; do
+    cp "$repo/$entry.odc" Input.odc
+    echo DevExportCP.Run | "$runner" > export.log
+    if [ ! -s Output.cp ] || grep -Eq 'TRAP REPORT|error\(s\) detected|^failed$|^command error:' export.log; then cat export.log >&2; exit 1; fi
+    mv Output.cp "${entry##*/}.cp"
+done
+"$dir/make-cpe" "$runner" "$work/CPEarm64.cp"
+python3 "$dir/prepare-native-frontend.py" "$work"
+mkdir -p "$out"
+for m in Librarian CPM CPT CPS CPB CPP ScannerMath ScannerChars CPEarm64; do cp "$m.cp" "$out/"; done

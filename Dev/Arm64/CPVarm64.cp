@@ -14,11 +14,11 @@ MODULE DevCPVarm64;
 		nInitType = 14; nEnter = 18; nAssign = 19; nIf = 20; nCase = 21; nWhile = 22;
 		nRepeat = 23; nLoop = 24; nExit = 25; nReturn = 26; nWith = 27; nTrap = 28; nComp = 30;
 		times = 1; slash = 2; div = 3; mod = 4; and = 5; plus = 6; minus = 7; or = 8;
-		eql = 9; neq = 10; lss = 11; leq = 12; gtr = 13; geq = 14; conv = 20; abs = 21; min = 34; max = 35; typOf = 36;
+		eql = 9; neq = 10; lss = 11; leq = 12; gtr = 13; geq = 14; conv = 20; abs = 21; cap = 22; min = 34; max = 35; typOf = 36;
 		member = 15; is = 16; ash = 17; msk = 18; len = 19; odd = 23; adr = 24; bit = 26; lsh = 27; rot = 28; val = 29; not = 33;
 		getfn = 24; putfn = 25; getrfn = 26; movefn = 31;
 		processor* = 13;
-		maxArgs = 32; maxValues = 64; maxRoots = 4096;
+		maxArgs = 32; maxValues = 64; maxRoots = 65536; maxObjectGlobals = 1000000H;
 		union = 7; interface = 10;
 
 	TYPE
@@ -578,10 +578,20 @@ MODULE DevCPVarm64;
 	   formal array's capacity, not the literal's storage extent. *)
 	PROCEDURE FixedStringParameter(formal: T.Object; arg: T.Node): BOOLEAN;
 	BEGIN
-		RETURN (formal.mode = var) & (formal.typ.comp = arr) &
+		RETURN ((formal.mode = var) OR (formal.mode = varPar) & (formal.vis = inPar)) & (formal.typ.comp = arr) &
 			(formal.typ.BaseTyp.form IN {T.Char8,T.Char16}) &
 			(StringNode(arg).class = nConst) & (StringWidth(arg) > 0)
 	END FixedStringParameter;
+
+	PROCEDURE FixedStringView(formal: T.Object; arg: T.Node): BOOLEAN;
+		VAR n: T.Node;
+	BEGIN
+		n:=StringNode(arg);
+		RETURN (formal.mode=varPar) & (formal.vis=inPar) &
+			(formal.typ.comp=arr) & (n.typ.comp=arr) &
+			(formal.typ.n=n.typ.n) & (formal.typ.BaseTyp=n.typ.BaseTyp) &
+			(StringWidth(arg)>0)
+	END FixedStringView;
 
 	PROCEDURE FixedStringCopy(arg: T.Node; t: T.Struct; VAR copies: INTEGER): INTEGER;
 		VAR n: T.Node; c: T.Const; source,length,dest,r,j,i,b,w,size,bytes: INTEGER;
@@ -640,7 +650,7 @@ MODULE DevCPVarm64;
 			IF (i >= maxArgs) OR (formal = NIL) OR ~(formal.mode IN {var,varPar}) OR
 				~(Storage(formal.typ) OR OpenView(formal.typ)) OR ((formal.typ.form # arg.typ.form) & ~((formal.typ.form IN {T.Pointer,T.ProcTyp}) & (arg.typ.form = T.NilTyp)) &
 					~((formal.typ.form = T.ProcTyp) & (arg.class = nProc)) & ~(Integral(formal.typ) & Integral(arg.typ)) &
-					~(OpenView(formal.typ) & (StringWidth(arg) > 0)) & ~FixedStringParameter(formal,arg)) THEN
+					~(OpenView(formal.typ) & (StringWidth(arg) > 0)) & ~FixedStringParameter(formal,arg) & ~FixedStringView(formal,arg)) THEN
 				Error("unsupported parameter"); RETURN -1
 			END;
 			list[i].signed := FALSE;
@@ -682,6 +692,9 @@ MODULE DevCPVarm64;
 					list[i].floating := FALSE; list[i].signed := FALSE;
 					C.PlaceScalar(a,FALSE,4,list[i].loc)
 				END
+			ELSIF FixedStringView(formal,arg) THEN
+				id := Address(StringNode(arg)); IF failed THEN RETURN -1 END;
+				list[i].floating := FALSE; C.PlaceScalar(a,FALSE,8,list[i].loc)
 			ELSIF FixedStringParameter(formal,arg) THEN
 				id := FixedStringCopy(arg,formal.typ,copies); IF failed THEN RETURN -1 END;
 				list[i].floating := FALSE; C.PlaceScalar(a,FALSE,8,list[i].loc)
@@ -1050,6 +1063,7 @@ MODULE DevCPVarm64;
 				ELSIF t.form = T.Set THEN C.Emit(code,L.LogicalReg(32,L.orr,TRUE,r,L.zr,ra,L.lsl,0))
 				ELSE C.LoadConstant(code,w,16,0); C.CheckedAddSub(code,w,TRUE,r,16,ra)
 				END
+			| cap: C.LoadConstant(code,32,16,32); C.Emit(code,L.LogicalReg(32,L.and,TRUE,r,ra,16,L.lsl,0))
 			| bit: SetBit(ra,Width(n.left.typ),r)
 			| not,odd:
 				C.LoadConstant(code,32,16,1);
@@ -1459,13 +1473,14 @@ MODULE DevCPVarm64;
 	END Register;
 
 	PROCEDURE GlobalScope (o: T.Object);
-		VAR size: INTEGER;
+		VAR size,limit: INTEGER;
 	BEGIN
 		IF o = NIL THEN RETURN END;
+		IF objectMode THEN limit:=maxObjectGlobals ELSE limit:=30000 END;
 		GlobalScope(o.left);
 		IF o.mode = var THEN
 			size := Layout(o.typ);
-			IF ~Storage(o.typ) OR (size < 0) OR (size > 30000-globals) THEN Error("unsupported or oversized global type")
+			IF ~Storage(o.typ) OR (size < 0) OR (size > limit-globals-7) THEN Error("unsupported or oversized global type")
 			ELSE o.adr := globals; INC(globals,MAX(8,(size+7) DIV 8*8))
 			END
 		ELSIF ~(o.mode IN {con,typ,localProc,exportedProc}) & ~((o.mode = importedModule) & objectMode) THEN
@@ -1579,7 +1594,7 @@ MODULE DevCPVarm64;
 		level := 0;
 		(* Standalone module activation. x28 is preserved by the generated
 		   procedures; storage lives until CLOSE completes. *)
-		IF globals > 30000 THEN Error("global storage exceeds standalone frame"); RETURN END;
+		IF ~objectMode & (globals > 30000) THEN Error("global storage exceeds standalone frame"); RETURN END;
 		IF objectMode THEN
 			C.BeginAllocator(code,8,maxValues,alloc);
 			returnLabel := C.NewLabel(code); Statements(program.right,-1); IF failed THEN RETURN END;

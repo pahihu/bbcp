@@ -1,0 +1,37 @@
+#!/bin/sh
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+runner=$(realpath "${BBCP_AMD64_INTERP:-$repo/build/linux-amd64/run-BlackBoxInterp}")
+"$repo/Dev/Arm64/prepare-native-frontend" "$runner" "$work/source"
+s="$work/source"
+"$repo/Dev/Arm64/build-native-image" "$work/image" "$repo/System/Mod/Utf.odc" \
+    "$s/Librarian.cp" "$repo/Dev/Arm64/CompilerLog.cp" "$s/CPM.cp" "$s/CPT.cp" \
+    "$s/ScannerMath.cp" "$s/ScannerChars.cp" "$s/CPS.cp" "$s/CPB.cp" "$s/CPP.cp" "$repo/Dev/Arm64/CompilerDates.cp" "$s/CPEarm64.cp" \
+    "$repo/Dev/Arm64/CPLarm64.cp" "$tests/NativeFrontend.cp" "$tests/Parsed.cp"
+# Preserve only a host-generated symbol-file oracle, never load its OCF.
+mv "$work/image/Native/Sym/Parsed.osf" "$work/oracle.osf"
+rm "$work/image/Native/Code/Parsed.ocf"
+cp "$tests/Parsed.cp" "$work/image/Parsed.cp"
+printf 'MODULE ImportParsed; IMPORT NativeParsed; CONST value* = NativeParsed.answer + 5; END ImportParsed.\n' > "$work/image/ImportParsed.cp"
+printf 'MODULE BadParsed; CONST x = ; END BadParsed.\n' > "$work/image/BadParsed.cp"
+"$tests/run-native-image" "$work/image" NativeFrontend
+cmp "$work/oracle.osf" "$work/image/Native/Sym/Parsed.osf"
+echo "Native symbol file matches host-generated oracle byte for byte"
+python3 - "$work/image/Native/Sym/Parsed.osf" <<'PY'
+import pathlib, sys
+b=pathlib.Path(sys.argv[1]).read_bytes()
+assert b[:4]==b"FSOo" and b"NativeParsed\0" in b and b"answer\0" in b
+print("Native frontend emitted original symbol file")
+PY
+python3 - "$work/image/Native/Code/Parsed.ocf" <<'PY2'
+import pathlib, struct, sys
+b=pathlib.Path(sys.argv[1]).read_bytes()
+magic,proc,hs,ms,ds,cs,vs=struct.unpack_from("<7I",b)
+assert (magic,proc,cs,vs)==(0x6f4f4346,13,12,0)
+assert struct.unpack_from("<3I",b,hs+ms+ds)==(0xd65f03c0,0x528004a0,0xd65f03c0)
+print("Native original OCF writer emitted processor-13 module")
+PY2
+"$tests/run-native-image" "$work/image" NativeParsed

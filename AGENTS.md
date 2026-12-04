@@ -118,3 +118,11 @@ temporary C structs) when changing metadata. For the currently selected
   paths. Run `sh Check/DarwinArm64/run-native-compiler-parts` to directly
   compile and run DevCPLarm64/DevCPCarm64, write generated instruction
   words using Files, and execute those words under AArch64/QEMU.
+
+- Run `sh Check/DarwinArm64/run-native-frontend` for the prepared original
+  native frontend and object writer. It compares the native-generated OSF
+  byte-for-byte with the AMD64-hosted oracle, reimports it, loads the
+  native-generated OCF and calls a constant-return procedure. This is a
+  deliberately narrow AST lowering witness; do not claim general native
+  DevCPVarm64 compilation or self-hosting yet. Preserve original ODC
+  sources and keep headless adapters distinct from GUI/runtime modules.

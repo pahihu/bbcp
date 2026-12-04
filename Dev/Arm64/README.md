@@ -1283,3 +1283,68 @@ run-native-dynamic-loader, run-native-kernel-boot, run-native-image,
 run-direct and run-platform all passed with the AMD64 2.0-a1 host
 compiler, Clang/LLD 19.1.7, QEMU 10.0.13 and libffi 3.4.8.
 No physical Apple Silicon execution or direct Mach-O writer is claimed.
+
+### Native headless frontend and original OCF writer
+
+`prepare-native-frontend` exports the actual repository ODC sources with the
+AMD64 seed and applies explicit text transformations without modifying those
+ODC files. It prepares:
+- original Librarian with its filename construction routed through Files;
+- DevCPM with plain UTF-8 Files input, numbered diagnostics and noninteractive
+  output registration, preserving symbol/object writing and CRC algorithms;
+- original DevCPT, DevCPB and DevCPP unchanged;
+- DevCPS with the original portable Math.IntPower and Strings.IsAlpha/IsIdent
+  extracted into separately named DevScannerMath/DevScannerChars modules,
+  and scalar memory overlay/explicit wrapping for hexadecimal literals;
+- DevCPEarm64 derived by make-cpe from the original CPE, with compiler
+  date/time supplied by the OS bridge, scalar bit extraction for constants,
+  and no dependency on the x86 unwind writer.
+
+DevCompilerLog and DevCompilerDates are small CP adapters. They are not
+replacement StdLog or Dates implementations. Source input is bounded to
+less than 16 MiB, plain UTF-8 without embedded NUL, with LF accepted as a
+line break; ODC/editor input and marker rendering are not provided by this
+headless path. Invalid UTF-8 is reported; truncated or NUL source fails
+assertions. Explicit modular shifts replace the original CRC arithmetic
+that relied on unchecked signed overflow. Serialized byte/halfword
+conversion explicitly retains low bits, rather than globally disabling
+overflow or range checks.
+
+DevCPVarm64 now supports CAP using the frontend's bit-5-clear semantics
+and fixed-character-array IN parameters (including the frontend's buffered
+@str designator). Object-mode globals support up to 16 MiB with a 65,536
+entry root audit table; the standalone frame limit remains 30,000 bytes.
+The bootstrap image linker still has its separate per-section size limit;
+these compiler modules are loaded dynamically through original StdLoader.
+
+Run:
+    sh Check/DarwinArm64/run-native-frontend
+
+The test cross-compiles the frontend dependencies and OCF writer to
+processor-13 OCF and then runs them under original Kernel and StdLoader.
+It parses a source file containing an imported Files symbol interface,
+integer, real and hexadecimal constants, and a procedure returning a
+constant. It emits a symbol file that is byte-for-byte identical to the
+AMD64-hosted cross-compiler's oracle, writes a native OCF, loads that OCF
+and calls its exported Answer procedure (result 37). The native parser
+then imports the native-generated symbol file in a second source, computes
+42 and checks that invalid input produces a compiler diagnostic. Another
+process independently initializes the generated module. The host-generated
+OCF oracle is deleted before native execution so the test cannot load it
+by accident.
+
+The test's small AST-to-instruction witness is deliberately restricted to
+an empty module body and one constant-return procedure. It is NOT a general
+CPV replacement. The complete DevCPVarm64 is still hosted: its remaining
+dependencies include AMD64 TypeSize/Allocate, ContainsIPtrs and the host
+DevCPE constant extraction and editor-facing source/diagnostic path.
+Extract the architecture-neutral LP64 layout/allocation routines and
+integrate the native headless compiler before attempting general native
+OCF generation or second-generation self-hosting. Broader frontend
+language and writer cases still need regression coverage.
+
+Verification: run-native-frontend, run-direct, run-native-files,
+run-native-compiler-parts, run-native-kernel-boot, run-native-dynamic-loader,
+run-native-image and run-platform all passed under AArch64 QEMU using
+the AMD64 2.0-a1 seed, Clang/LLD 19.1.7, QEMU 10.0.13 and libffi 3.4.8.
+No physical Apple Silicon or direct Mach-O writer verification is claimed.

@@ -16,8 +16,11 @@ BEGIN
 END FixedNarrow;
 PROCEDURE FixedUnicode(text: Wide): BOOLEAN;
 BEGIN RETURN (text="árvíz")&(text[15]=0X) END FixedUnicode;
+PROCEDURE FixedIn(IN text: Narrow): BOOLEAN;
+BEGIN RETURN (text="hello")&(text[15]=0X) END FixedIn;
 PROCEDURE Main*(): INTEGER;
 BEGIN
+ ASSERT(FixedIn("hello")); a:="hello"; ASSERT(CAP(a[0])="H");
  ASSERT(FixedWide("hello")); ASSERT(FixedNarrow("hello")); ASSERT(FixedUnicode("árvíz"));
  a := greeting; b := "hello"; exact := greeting; ASSERT(exact = a);
  ASSERT(Test("hello")); ASSERT(ChangeValue("hello")); ASSERT(ChangeValue(b)); ASSERT(b="hello"); ASSERT(a = b); ASSERT(a = "hello"); ASSERT(b # "hell");
