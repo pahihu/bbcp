@@ -550,7 +550,16 @@ static void native_fault(int sig, siginfo_t *info, void *raw_context)
             }
         }
     }
-    if (!end || !info || info->si_code <= 0 || native_pending) {
+    int synchronous = info && info->si_code > 0;
+
+    #ifdef __APPLE__
+    if (sig == SIGTRAP && info) {
+        uint32_t esr = uc->uc_mcontext->__es.__esr;
+        synchronous = ((esr >> 26) == 0x3c);
+    }
+    #endif
+
+    if (!end || !synchronous || native_pending) {
         forward_fault(sig, info, raw_context);
         return;
     }
