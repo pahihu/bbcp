@@ -585,3 +585,22 @@ temporary C structs) when changing metadata. For the currently selected
   sizes and both pixel APIs, independent of the CP ABI. The headless
   test verifies actual GdkPixbuf byte values and foreign lookup, but
   native Quartz readback remains unverified.
+
+- Apple Silicon user confirmed offscreen pixmap white=16777215 and black=0
+  for both APIs; direct window reads remained zero in both CP and native
+  C with equal 160x120 allocation/drawable sizes and depth 24. The normal
+  GTK expose-event reference visibly presents both direct and pixmap black
+  squares. This is not evidence that the compiler is broken. Keep window
+  presentation separate from pixel assertions.
+- LinPorts now has an optional caller-owned same-depth GdkDrawable
+  target, selected only while testing the original drawing methods.
+  With NIL target the original GtkDrawingArea path, paint begin/end,
+  save/restore GC, invalidation and cursor/input behavior remain. The
+  pixmap path uses the same drawing/Bezier/XOR/save/restore/scroll
+  implementation, skips window-only paint and invalidation, and uses
+  its own saved GC for restoring. Detach before releasing the pixmap;
+  do not switch targets while a saved rectangle exists. The GDK Cairo
+  declaration now takes GdkDrawable, matching the C API. Consumers must
+  be rebuilt for the changed LinPorts type. The combined headless suite
+  and real-display regression compilation passed; actual pixmap Rider
+  pixel tests await Apple Silicon verification.

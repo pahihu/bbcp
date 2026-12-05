@@ -41,6 +41,8 @@ for name, variant, soname, alias in interfaces:
             source = source.replace(old, f"PROCEDURE [ccall] {proc}*(")
         assert source.count("PROCEDURE [ccall] gdk_flush;") == 1
         source = source.replace("PROCEDURE [ccall] gdk_flush;", "PROCEDURE [ccall] gdk_flush*;")
+        assert source.count("gdk_cairo_create* (window: GdkWindow)") == 1
+        source = source.replace("gdk_cairo_create* (window: GdkWindow)", "gdk_cairo_create* (drawable: GdkDrawable)")
         # Pixel readback through GdkPixbuf, rather than backend-specific GdkImage.
         old = "gdk_pixbuf_get_from_drawable(dest:GdkPixbuf ; src: GdkBitmap;"
         assert source.count(old) == 1

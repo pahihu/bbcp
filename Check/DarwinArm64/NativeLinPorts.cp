@@ -27,10 +27,10 @@ BEGIN
  RETURN result
 END RGBPixel;
 
-PROCEDURE Pixel(da: Gtk.GtkDrawingArea; x,y: INTEGER): INTEGER;
+PROCEDURE Pixel(drawable: Gdk.GdkDrawable; x,y: INTEGER): INTEGER;
  VAR result: INTEGER;
 BEGIN
- result:=RGBPixel(da.window,x,y);
+ result:=RGBPixel(drawable,x,y);
  ASSERT(result>=0,20);
  RETURN result
 END Pixel;
@@ -73,7 +73,7 @@ BEGIN
 END PixmapProbe;
 PROCEDURE Run*;
  VAR win: Gtk.GtkWindow; da: Gtk.GtkDrawingArea; p: LinPorts.Port; rd: LinPorts.Rider;
- pts: ARRAY 4 OF Ports.Point; f: Fonts.Font; w,h,i,j,res,white,black,mark,x: INTEGER;
+ target: Gdk.GdkPixmap; pts: ARRAY 4 OF Ports.Point; f: Fonts.Font; w,h,i,j,res,white,black,mark,x: INTEGER;
 BEGIN
  win:=Gtk.gtk_window_new(Gtk.GTK_WINDOW_TOPLEVEL);
  ASSERT(win#NIL);
@@ -88,59 +88,47 @@ BEGIN
  NEW(p); p.Init(LinFonts.pixel,FALSE); p.SetDA(da); p.SetSize(160,120);
  p.GetSize(w,h); ASSERT((w=160)&(h=120));
  rd:=p.NewRider(); ASSERT(rd.Base()=p); rd.SetRect(0,0,160,120);
+ target:=Gdk.gdk_pixmap_new(da.window,160,120,-1); ASSERT(target#NIL);
+ p.SetDrawable(target); ASSERT(p.Drawable()=target);
  p.OpenBuffer(0,0,160,120);
  rd.DrawRect(0,0,160,120,Ports.fill,Ports.white);
  p.CloseBuffer;
- white:=RGBPixel(da.window,10,10);
- ReportPixel("LinPorts buffered white RGB: ",white);
- ReportPixel("LinPorts buffered white GdkImage: ",RawPixel(da.window,10,10));
+ white:=Pixel(target,10,10); ReportPixel("LinPorts pixmap white RGB: ",white);
  rd.DrawRect(10,10,40,40,Ports.fill,Ports.black);
- black:=RGBPixel(da.window,20,20);
- ReportPixel("LinPorts unbuffered black RGB: ",black);
- ReportPixel("LinPorts unbuffered black GdkImage: ",RawPixel(da.window,20,20));
- IF black=white THEN
-  (* Quartz may defer direct window drawing. Test the normal paint
-     lifecycle explicitly, without accepting identical pixel values. *)
-  p.OpenBuffer(10,10,40,40);
-  rd.DrawRect(10,10,40,40,Ports.fill,Ports.black);
-  p.CloseBuffer;
-  black:=RGBPixel(da.window,20,20);
-  ReportPixel("LinPorts buffered black RGB: ",black);
-  ReportPixel("LinPorts buffered black GdkImage: ",RawPixel(da.window,20,20))
- END;
- ASSERT((black>=0)&(white>=0)&(black#white),21);
- ASSERT(Pixel(da,5,5)=white);
+ black:=Pixel(target,20,20); ReportPixel("LinPorts pixmap black RGB: ",black);
+ ASSERT((white=16777215)&(black=0),21);
+ ASSERT(Pixel(target,5,5)=white);
  Log.String("LinPorts clipping"); Log.Ln;
  rd.SetRect(10,10,40,40);
  rd.DrawRect(0,0,60,60,Ports.fill,Ports.black);
- ASSERT(Pixel(da,5,5)=white);
- ASSERT(Pixel(da,20,20)=black);
+ ASSERT(Pixel(target,5,5)=white);
+ ASSERT(Pixel(target,20,20)=black);
  rd.SetRect(0,0,160,120);
  Log.String("LinPorts save/restore"); Log.Ln;
  rd.SaveRect(10,10,40,40,res); ASSERT(res=0);
  rd.DrawRect(10,10,40,40,Ports.fill,Ports.white);
- ASSERT(Pixel(da,20,20)=white);
- rd.RestoreRect(10,10,40,40,FALSE); ASSERT(Pixel(da,20,20)=black);
+ ASSERT(Pixel(target,20,20)=white);
+ rd.RestoreRect(10,10,40,40,FALSE); ASSERT(Pixel(target,20,20)=black);
  rd.DrawRect(10,10,40,40,Ports.fill,Ports.white);
- rd.RestoreRect(10,10,40,40,TRUE); ASSERT(Pixel(da,20,20)=black);
+ rd.RestoreRect(10,10,40,40,TRUE); ASSERT(Pixel(target,20,20)=black);
  Log.String("LinPorts invert"); Log.Ln;
  rd.MarkRect(10,10,40,40,Ports.fill,Ports.invert,TRUE);
- mark:=Pixel(da,20,20); ASSERT(mark#black);
+ mark:=Pixel(target,20,20); ASSERT(mark#black);
  rd.MarkRect(10,10,40,40,Ports.fill,Ports.invert,FALSE);
- ASSERT(Pixel(da,20,20)=black);
+ ASSERT(Pixel(target,20,20)=black);
  rd.DrawRect(0,0,160,120,Ports.fill,Ports.white);
  Log.String("LinPorts shapes"); Log.Ln;
  rd.DrawOval(10,10,50,50,Ports.fill,Ports.black);
- ASSERT(Pixel(da,30,30)=black);
+ ASSERT(Pixel(target,30,30)=black);
  pts[0].x:=60; pts[0].y:=10; pts[1].x:=90; pts[1].y:=10;
  pts[2].x:=90; pts[2].y:=40; pts[3].x:=60; pts[3].y:=40;
  rd.DrawPath(pts,4,Ports.fill,Ports.black,Ports.closedPoly);
- ASSERT(Pixel(da,75,25)=black);
+ ASSERT(Pixel(target,75,25)=black);
  pts[0].x:=5; pts[0].y:=70; pts[1].x:=20; pts[1].y:=55;
  pts[2].x:=35; pts[2].y:=85; pts[3].x:=50; pts[3].y:=70;
  rd.DrawPath(pts,4,2,Ports.black,Ports.openBezier);
  rd.DrawLine(100,60,140,60,2,Ports.black);
- ASSERT(Pixel(da,120,60)=black);
+ ASSERT(Pixel(target,120,60)=black);
  Log.String("LinPorts text"); Log.Ln;
  f:=Fonts.dir.Default(); ASSERT(f#NIL);
  rd.DrawString(4,100,Ports.black,"árvíz",f);
@@ -152,11 +140,13 @@ BEGIN
  rd.DrawRect(10,10,40,40,Ports.fill,Ports.black);
  Log.String("LinPorts scroll"); Log.Ln;
  rd.SetRect(0,0,100,100); rd.Scroll(20,20);
- ASSERT(Pixel(da,55,55)=black);
- ASSERT(Pixel(da,120,110)=white);
+ ASSERT(Pixel(target,55,55)=black);
+ ASSERT(Pixel(target,120,110)=white);
+ p.SetDrawable(NIL); ASSERT(p.Drawable()=da.window);
+ GObject.g_object_unref(target);
  rd.SetCursor(Ports.arrowCursor);
  Kernel.Collect;
  Gtk.gtk_widget_destroy(win);
- Log.String("Original LinPorts: clipping, line, rectangle, oval, polygon, Bezier, text, mark, save/restore and scroll OK"); Log.Ln
+ Log.String("Original LinPorts pixmap: clipping, line, rectangle, oval, polygon, Bezier, text, mark, save/restore and scroll OK"); Log.Ln
 END Run;
 END NativeLinPorts.
