@@ -3,15 +3,17 @@
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
-[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts]" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports]" >&2; exit 2; }
 image=$(CDPATH= cd -- "$1" && pwd)
 shift
-rebuild=no; fonts=no
+rebuild=no; fonts=no; ports=no
 for opt in "$@"; do
     case "$opt" in
         --rebuild) rebuild=yes;;
         --fonts) fonts=gtk;;
         --headless-fonts) fonts=headless;;
+        --ports) fonts=gtk; ports=yes;;
+        --headless-ports) fonts=headless; ports=yes;;
         *) echo "Unknown option: $opt" >&2; exit 2;;
     esac
 done
@@ -82,12 +84,24 @@ if [ "$fonts" != no ]; then
     cp "$repo/Darwin/Mod/Gtk2Native.cp" "$image/"
     python3 "$repo/Dev/Arm64/export-lin-fonts.py" "$image"
     run 0 compile LinFonts.cp NativeLinFonts.cp Gtk2Native.cp NativeLinFontsStart.cp
+    if [ "$ports" = yes ]; then
+        cp "$tests/NativeLinPorts.cp" "$tests/NativeLinPortsHeadless.cp" "$image/"
+        python3 "$repo/Dev/Arm64/export-lin-ports.py" "$image"
+        run 0 compile LinPorts.cp NativeLinPorts.cp NativeLinPortsHeadless.cp
+    fi
     if [ "$fonts" = headless ]; then
         python3 "$repo/Dev/Arm64/export-lin-fonts.py" "$image" --headless-fixture
         run 0 compile LinFonts.cp
         run 0 NativeLinFonts Run
         if [ "$(uname -s)" = Linux ]; then run 1 NativeLinFonts Run; fi
+        if [ "$ports" = yes ]; then
+            python3 "$repo/Dev/Arm64/export-lin-ports.py" "$image" --headless-fixture
+            run 0 compile LinPorts.cp
+            run 0 NativeLinPortsHeadless Run
+            if [ "$(uname -s)" = Linux ]; then run 1 NativeLinPortsHeadless Run; fi
+        fi
     else
         run 0 NativeLinFontsStart Run
+        if [ "$ports" = yes ]; then run 0 NativeLinFontsStart Ports; fi
     fi
 fi

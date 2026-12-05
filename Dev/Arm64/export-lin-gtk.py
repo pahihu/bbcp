@@ -30,6 +30,20 @@ for name, variant, soname, alias in interfaces:
         anchor = "TYPE\tGdkEventKey*="
         assert source.count(anchor) == 1
         source = source.replace(anchor, declaration + "\n\n" + anchor)
+        assert source.count("TYPE\tGdkRegion =") == 1
+        source = source.replace("TYPE\tGdkRegion =", "TYPE\tGdkRegion* =")
+        assert source.count("TYPE\tGdkImage =") == 1
+        source = source.replace("TYPE\tGdkImage =", "TYPE\tGdkImage* =")
+        # Readback functions used by the real-display LinPorts witness.
+        for proc in ("gdk_drawable_get_image", "gdk_image_get_pixel", "gdk_image_unref"):
+            old = f"PROCEDURE [ccall] {proc}("
+            assert source.count(old) == 1, proc
+            source = source.replace(old, f"PROCEDURE [ccall] {proc}*(")
+        # Pure region geometry functions are useful for displayless ABI tests.
+        for proc in ("gdk_region_rectangle", "gdk_region_get_clipbox", "gdk_region_destroy", "gdk_region_polygon"):
+            old = f"PROCEDURE [ccall] {proc}("
+            assert source.count(old) == 1, proc
+            source = source.replace(old, f"PROCEDURE [ccall] {proc}*(")
         # Decorative embedded views in the interface text export.
         source = source.replace("\ufffc", "")
     if name == "Gtk2GLib":
@@ -63,12 +77,16 @@ for name, variant, soname, alias in interfaces:
                       "layout_get_pixel_size", "layout_get_line", "layout_line_get_pixel_extents",
                       "font_description_from_string", "attr_list_new", "attr_list_insert",
                       "attr_list_unref", "attr_underline_new", "pango_attr_strikethrough_new",
-                      "layout_set_attributes"),
+                      "layout_set_attributes", "layout_line_index_to_x", "layout_line_x_to_index"),
         "CairoPango": ("pango_cairo_create_layout", "pango_cairo_show_layout",
                        "pango_cairo_show_layout_line"),
         "Cairo": ("cairo_image_surface_create", "cairo_surface_status",
                   "cairo_create", "cairo_translate", "cairo_status",
-                  "cairo_destroy", "cairo_surface_destroy"),
+                  "cairo_destroy", "cairo_surface_destroy", "cairo_save", "cairo_restore",
+                  "cairo_scale", "cairo_rectangle", "cairo_arc", "cairo_clip",
+                  "cairo_set_source_rgb", "cairo_move_to", "cairo_line_to",
+                  "cairo_close_path", "cairo_new_path", "cairo_set_line_width",
+                  "cairo_set_line_cap", "cairo_set_line_join", "cairo_stroke", "cairo_fill"),
     }
     for proc in fixed.get(name, ()):
         old = f"PROCEDURE [ccall16] {proc}*"

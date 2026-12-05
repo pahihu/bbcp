@@ -633,6 +633,21 @@ MODULE DevCPVarm64;
 			(StringWidth(arg) = Bytes(f.typ.BaseTyp.BaseTyp))
 	END CStringPointer;
 
+	(* The frontend permits ADR of an untagged record for a pointer to
+	   that record. Retain the exact type check and never narrow the address. *)
+	PROCEDURE RecordAddress(f: T.Object; arg: T.Node): BOOLEAN;
+	BEGIN
+		RETURN (f.mode = var) & (f.typ.form = T.Pointer) & f.typ.untagged &
+			(f.typ.BaseTyp.comp = rec) & (arg.class = nMon) & (arg.subcl = adr) &
+			(arg.left.typ = f.typ.BaseTyp)
+	END RecordAddress;
+
+	PROCEDURE ForeignArray(f: T.Object): BOOLEAN;
+	BEGIN
+		RETURN (f.mode = varPar) & (f.vis = inPar) & RawView(f.typ) &
+			(ForeignScalar(f.typ.BaseTyp) OR ((f.typ.BaseTyp.comp = rec) & f.typ.BaseTyp.untagged))
+	END ForeignArray;
+
 	PROCEDURE ForeignSignature(p: T.Object): BOOLEAN;
 		VAR f: T.Object;
 	BEGIN
@@ -640,7 +655,7 @@ MODULE DevCPVarm64;
 		f := p.link;
 		WHILE f # NIL DO
 			IF ~((f.mode = var) & (f.sysflag = 0) & ForeignScalar(f.typ)) &
-				~((f.sysflag = 0) & ForeignString(f)) & ~ForeignReference(f) THEN RETURN FALSE END;
+				~((f.sysflag = 0) & ForeignArray(f)) & ~ForeignReference(f) THEN RETURN FALSE END;
 			f := f.link
 		END;
 		RETURN TRUE
@@ -744,6 +759,12 @@ MODULE DevCPVarm64;
 				list[i].id := id; list[i].floating := FALSE; list[i].signed := FALSE;
 				C.PlaceScalar(a,FALSE,8,list[i].loc);
 				INC(i); arg := arg.link; formal := formal.link
+			ELSIF (formal # NIL) & RecordAddress(formal,arg) THEN
+				IF i >= maxArgs THEN Error("too many foreign address arguments"); RETURN -1 END;
+				id := Address(arg.left); IF failed THEN RETURN -1 END;
+				list[i].id := id; list[i].floating := FALSE; list[i].signed := FALSE;
+				C.PlaceScalar(a,FALSE,8,list[i].loc);
+				INC(i); arg := arg.link; formal := formal.link
 			ELSIF (formal # NIL) & ((p # NIL) & Foreign(p) & ForeignString(formal) OR CStringPointer(formal,arg)) THEN
 				IF (i >= maxArgs) OR (~CStringPointer(formal,arg) & (StringWidth(arg) # Bytes(formal.typ.BaseTyp))) THEN
 					Error("unsupported foreign string parameter"); RETURN -1
@@ -753,6 +774,15 @@ MODULE DevCPVarm64;
 					C.FreeValue(alloc,length)
 				ELSE id := Address(StringNode(arg)); IF failed THEN RETURN -1 END
 				END;
+				list[i].id := id; list[i].floating := FALSE; list[i].signed := FALSE;
+				C.PlaceScalar(a,FALSE,8,list[i].loc);
+				INC(i); arg := arg.link; formal := formal.link
+			ELSIF (p # NIL) & Foreign(p) & (formal # NIL) & ForeignArray(formal) THEN
+				IF (i >= maxArgs) OR ~(arg.typ.comp IN {arr,openArr}) OR
+					(arg.typ.BaseTyp # formal.typ.BaseTyp) THEN
+					Error("unsupported foreign array parameter"); RETURN -1
+				END;
+				id := Address(arg); IF failed THEN RETURN -1 END;
 				list[i].id := id; list[i].floating := FALSE; list[i].signed := FALSE;
 				C.PlaceScalar(a,FALSE,8,list[i].loc);
 				INC(i); arg := arg.link; formal := formal.link

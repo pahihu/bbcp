@@ -8,6 +8,10 @@ PROCEDURE Run*;
  surface: Cairo.cairo_surface_t; context: Cairo.cairo_t;
  key: Gdk.GdkEventKeyDesc; color: Gdk.GdkColor; selection: Gtk.GtkSelectionData;
  base: SYSTEM.ADDRESS;
+ rect, clipped: Gdk.GdkRectangle; region: Gdk.GdkRegion;
+ points: ARRAY 4 OF Gdk.GdkPoint;
+ gcValues: Gdk.GdkGCValues;
+ storage: ARRAY 128 OF LONGINT; widget: Gtk.GtkWidget; stylePtr: Gtk.GtkStyle;
  layout: Pango.PangoLayout; pc: Pango.PangoContext;
  metrics: Pango.PangoFontMetrics; w,h: INTEGER;
  ink, logical: Pango.PangoRectangle; line: Pango.PangoLayoutLine;
@@ -30,6 +34,37 @@ BEGIN
  utf8:=GLib.g_locale_to_utf8(sample,-1,nread,nwritten,NIL);
  ASSERT((utf8#NIL)&(nread=3)&(nwritten=3));
  GLib.g_free(SYSTEM.VAL(GLib.gpointer,utf8));
+ rect.x:=2; rect.y:=3; rect.width:=13; rect.height:=17;
+ region:=Gdk.gdk_region_rectangle(SYSTEM.ADR(rect));
+ ASSERT(region#NIL);
+ Gdk.gdk_region_get_clipbox(region,SYSTEM.ADR(clipped));
+ ASSERT((clipped.x=2)&(clipped.y=3)&(clipped.width=13)&(clipped.height=17));
+ Gdk.gdk_region_destroy(region);
+ points[0].x:=2; points[0].y:=3;
+ points[1].x:=15; points[1].y:=3;
+ points[2].x:=15; points[2].y:=20;
+ points[3].x:=2; points[3].y:=20;
+ region:=Gdk.gdk_region_polygon(points,4,0);
+ ASSERT(region#NIL);
+ Gdk.gdk_region_get_clipbox(region,SYSTEM.ADR(clipped));
+ ASSERT((clipped.x=2)&(clipped.y=3)&(clipped.width=13)&(clipped.height=17));
+ Gdk.gdk_region_destroy(region);
+ base:=SYSTEM.ADR(gcValues);
+ ASSERT(SIZE(Gdk.GdkGCValues)=104);
+ ASSERT(SYSTEM.ADR(gcValues.foreground)-base=0);
+ ASSERT(SYSTEM.ADR(gcValues.background)-base=12);
+ ASSERT(SYSTEM.ADR(gcValues.function)-base=32);
+ ASSERT(SYSTEM.ADR(gcValues.tile)-base=40);
+ ASSERT(SYSTEM.ADR(gcValues.subwindow_mode)-base=64);
+ ASSERT(SYSTEM.ADR(gcValues.line_width)-base=88);
+ ASSERT(SYSTEM.ADR(gcValues.join_style)-base=100);
+ base:=SYSTEM.ADR(storage);
+ widget:=SYSTEM.VAL(Gtk.GtkWidget,base);
+ ASSERT(SYSTEM.ADR(widget.style)-base=48);
+ ASSERT(SYSTEM.ADR(widget.window)-base=80);
+ stylePtr:=SYSTEM.VAL(Gtk.GtkStyle,base);
+ ASSERT(SYSTEM.ADR(stylePtr.bg)-base=84);
+ ASSERT(SYSTEM.ADR(stylePtr.white_gc)-base=872);
  base:=SYSTEM.ADR(key);
  ASSERT(SYSTEM.ADR(key.window)-base=8);
  ASSERT(SYSTEM.ADR(key.time)-base=20);
@@ -106,6 +141,6 @@ BEGIN
  Pango.font_description_free(desc);
  Cairo.cairo_destroy(context);
  Cairo.cairo_surface_destroy(surface);
- Log.String("Original Lin GTK2 interfaces: LP64 offsets, GType, C strings, nullable OUT records, GLib LP64, Pango and Cairo OK"); Log.Ln
+ Log.String("Original Lin GTK2 interfaces: LP64 offsets, GType, C strings, raw point arrays, typed rectangle addresses, GLib, Pango and Cairo OK"); Log.Ln
 END Run;
 END NativeLinGtk.

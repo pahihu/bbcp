@@ -539,3 +539,37 @@ temporary C structs) when changing metadata. For the currently selected
   gdk_gc_set_clip_rectangle's typed pointer argument passed as SYSTEM.ADR
   of an untagged record; don't remove checks or substitute the Darwin
   raster witness as a production backend.
+
+- The LinPorts stage adds pointer-sized lowering for SYSTEM.ADR of a
+  matching untagged record passed to its typed pointer formal, and address-
+  only IN raw arrays of identical scalar or untagged record element type.
+  No hidden length, aggregate value, or implicit unsafe pointer cast is
+  introduced. The borrowed data must remain valid for the foreign call.
+  Pure GDK region tests verify real rectangle read/write arguments and
+  polygon arrays, including a borrowed tagged CP open array (fixed and
+  heap actuals) with explicitly checked x/y offsets and element size.
+- The original LinPorts now compiles completely; export-lin-ports.py
+  rewrites three aggregate SYSTEM.VAL point-array casts into explicit
+  address borrows and one record copy into field copies. The original
+  GDK operations, clipping, drawing, recursive Bezier, XOR, bitmap save/
+  restore and scrolling algorithms remain. The Cairo and Pango fixed
+  prototype allowlists were extended only for the calls this module uses.
+  NativeLinGtk checks selected LP64 GtkWidget, GtkStyle and GdkGCValues
+  offsets used by LinPorts in addition to previous ABI regressions.
+- Run run-native-lin-gtk IMAGE --rebuild --ports on physical macOS.
+  The test initializes GTK before loading LinFonts or LinPorts and uses
+  the original drawing-area window with GDK pixel readback. It tests
+  port/rider construction, line/rect/oval/polygon/Bezier, clipping, text,
+  XOR round trip, repeatable save/restore, and scroll overlap. Newly
+  exposed scroll pixels are intentionally not asserted. Linux/QEMU
+  compiled the complete production module and the real-display witness;
+  physical drawing and readback remain unverified because the restricted
+  workspace cannot start an X display.
+- The --headless-ports mode compiles the production modules then runs
+  only a temporary copy, using the existing real PangoCairo font fixture
+  and omitting LinPorts widget/cursor initialization. It tests actual
+  port/rider state, tagged/untagged point layout, ASCII and Unicode Pango
+  position/index round trips, and GC at two independent ARM64 mappings.
+  It does not test the window drawing operations. Next port LinBackends
+  with its original LinFileDrops, Gtk2Util, Gtk2Keysyms, StdDialog and
+  StdMenuTool dependencies and typed GTK signal callbacks.

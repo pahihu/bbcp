@@ -1,19 +1,23 @@
 MODULE NativeLinFontsStart;
 IMPORT Kernel, Gtk:=DarwinGtk2Native, Log:=DevCompilerLog;
-PROCEDURE Run*;
+PROCEDURE Start(IN name: ARRAY OF CHAR);
  VAR m: Kernel.Module; p: Kernel.Command; res: INTEGER;
  importing,imported,obj: ARRAY 256 OF CHAR;
 BEGIN
  IF Gtk.InitCheck(0,0)=0 THEN
   Log.String("GTK2 could not connect to a display"); Log.Ln; Kernel.Quit(1); RETURN
  END;
- m:=Kernel.ThisMod("NativeLinFonts");
+ m:=Kernel.ThisMod(name);
  IF m=NIL THEN
   Kernel.GetLoaderResult(res,importing,imported,obj);
-  Log.String("LinFonts loader result: "); Log.Int(res); Log.Ln;
+  Log.String(name); Log.String(" loader result: "); Log.Int(res); Log.Ln;
   Log.String(importing); Log.String(" -> "); Log.String(imported); Log.String(" "); Log.String(obj); Log.Ln;
   Kernel.Quit(1); RETURN
  END;
  p:=Kernel.ThisCommand(m,"Run"); ASSERT(p#NIL); p()
-END Run;
+END Start;
+PROCEDURE Run*;
+BEGIN Start("NativeLinFonts") END Run;
+PROCEDURE Ports*;
+BEGIN Start("NativeLinPorts") END Ports;
 END NativeLinFontsStart.
