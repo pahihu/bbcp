@@ -1,6 +1,6 @@
 MODULE NativeLinBackendsStart;
 IMPORT Kernel, Fonts, Gtk:=DarwinGtk2Native, StdWindows, StdDocuments, Log:=DevCompilerLog;
-PROCEDURE Run*;
+PROCEDURE Start(IN name: ARRAY OF CHAR);
  VAR m: Kernel.Module; p: Kernel.Command; res: INTEGER;
  importing,imported,obj: ARRAY 256 OF CHAR;
 BEGIN
@@ -13,7 +13,7 @@ BEGIN
  Log.String("LinBackends font directory installed"); Log.Ln;
  StdWindows.Init; StdDocuments.Install;
  Log.String("LinBackends window/document framework initialized"); Log.Ln;
- m:=Kernel.ThisMod("NativeLinBackends");
+ m:=Kernel.ThisMod(name);
  IF m=NIL THEN
   Kernel.GetLoaderResult(res,importing,imported,obj);
   Log.String("LinBackends loader result: "); Log.Int(res); Log.Ln;
@@ -21,5 +21,9 @@ BEGIN
   Kernel.Quit(1); RETURN
  END;
  p:=Kernel.ThisCommand(m,"Run"); ASSERT(p#NIL); p()
-END Run;
+END Start;
+PROCEDURE Run*;
+BEGIN Start("NativeLinBackends") END Run;
+PROCEDURE Clipboard*;
+BEGIN Start("NativeLinClipboard") END Clipboard;
 END NativeLinBackendsStart.

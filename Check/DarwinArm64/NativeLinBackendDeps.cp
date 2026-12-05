@@ -32,4 +32,9 @@ BEGIN
  ASSERT(Fonts.dir#NIL);
  Log.String("Original backend dependency initialization order OK"); Log.Ln
 END Run;
+PROCEDURE Clipboard*;
+ VAR m: Kernel.Module; p: Kernel.Command;
+BEGIN Run; Load("NativeLinClipboard"); m:=Kernel.ThisLoadedMod("NativeLinClipboard");
+ p:=Kernel.ThisCommand(m,"Run"); ASSERT(p#NIL); p()
+END Clipboard;
 END NativeLinBackendDeps.

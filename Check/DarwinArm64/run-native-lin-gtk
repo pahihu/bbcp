@@ -3,10 +3,10 @@
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
-[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
 image=$(CDPATH= cd -- "$1" && pwd)
 shift
-rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no
+rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no
 for opt in "$@"; do
     case "$opt" in
         --rebuild) rebuild=yes;;
@@ -16,6 +16,8 @@ for opt in "$@"; do
         --headless-ports) fonts=headless; ports=yes;;
         --mechanisms) mechanisms=yes; fonts=gtk; ports=yes;;
         --headless-mechanisms) mechanisms=yes; fonts=headless; ports=yes;;
+        --clipboard) clipboard=yes; signals=yes; signalWindow=yes; fonts=gtk; ports=yes; backends=yes;;
+        --headless-clipboard) clipboard=yes; signals=yes; signalWindow=yes; fonts=headless; ports=yes; backends=yes;;
         --loop) loop=yes;;
         --signals) signals=yes;;
         --signal-window) signals=yes; signalWindow=yes; fonts=gtk; ports=yes;;
@@ -124,6 +126,11 @@ if [ "$fonts" != no ]; then
             run 0 compile Console.cp StdDialog.cp StdApi.cp StdCmds.cp StdLinks.cp StdMenuTool.cp LinFileDrops.cp LinBackends.cp
             cp "$repo/Darwin/Mod/HostCall.cp" "$image/"
             run 0 compile HostCall.cp NativeLinBackends.cp NativeLinBackendsStart.cp NativeLinBackendDeps.cp
+            if [ "$clipboard" = yes ]; then
+                python3 "$repo/Dev/Arm64/export-lin-clipboard.py" "$image"
+                cp "$tests/NativeLinClipboard.cp" "$image/"
+                run 0 compile LinClipboard.cp NativeLinClipboard.cp
+            fi
         fi
     fi
     if [ "$fonts" = headless ]; then
@@ -144,6 +151,10 @@ if [ "$fonts" != no ]; then
         if [ "$backends" = yes ]; then
             run 0 NativeLinBackendDeps Run
             if [ "$(uname -s)" = Linux ]; then run 1 NativeLinBackendDeps Run; fi
+            if [ "$clipboard" = yes ]; then
+                run 0 NativeLinBackendDeps Clipboard
+                if [ "$(uname -s)" = Linux ]; then run 1 NativeLinBackendDeps Clipboard; fi
+            fi
         fi
 
     else
@@ -154,5 +165,6 @@ if [ "$fonts" != no ]; then
             run 0 NativeLinFontsStart Signals
         fi
         if [ "$backends" = yes ]; then run 0 NativeLinBackendsStart Run; fi
+        if [ "$clipboard" = yes ]; then run 0 NativeLinBackendsStart Clipboard; fi
     fi
 fi

@@ -690,3 +690,27 @@ temporary C structs) when changing metadata. For the currently selected
   Live border drawing, resize tracking, drag/drop and pick are compile-only;
   PopUpAndSelect is an existing unimplemented Linux GTK2 TODO, not a new
   ARM64 regression. Do not advertise the entire GUI mechanism as verified.
+
+- Always verify each ARM64 patch under QEMU before delivery, as explicitly
+  requested by the user. Rebuild the compiler where necessary and give the
+  complete CLI on the original foundation archive. Do not substitute
+  compile-only coverage for runtime evidence.
+- Keep Check/DarwinArm64/APPLE-SILICON-TESTS.md updated with pending physical
+  tests so the user can batch them when Apple Silicon is available. Do
+  not ask the user to test each intermediate patch in isolation.
+- LinClipboard is now exported from the unchanged original ODC, with
+  interned clipboard/string atoms rather than X11 constants, C gboolean
+  selection conversion and clear callback, stable guint target info
+  IDs, full-width callback data and signal IDs, explicit bounded copy of
+  foreign selection text, and exactly sized managed string adapters.
+  GtkSelectionData needs explicit padding before both pointers after
+  INTEGER fields: data offset 32, length 40, display 48, size 56.
+  NativeLinClipboard installs the original hook and exercises real
+  gtk_selection_data_set and g_free, Unicode BMP and LF/CR conversion,
+  escaped Unicode and empty strings. The same Remember/ConvertCopyData/
+  ClearSnapshot operations used by the real GTK callbacks are exercised
+  after source deletion and collection. Thin ccall entry points compile;
+  actual clipboard ownership and selection dispatch through the Quartz
+  window system remain physical checks. The original Utf module handles
+  BMP text, not full Unicode scalar/surrogate-pair conversion. Do not
+  claim interprocess clipboard paste or supplementary Unicode support.

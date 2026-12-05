@@ -86,6 +86,15 @@ END LinGtk2Gdk.""")
         assert source.count(end) == 1
         source = source.replace(end, "PROCEDURE [ccall] g_object_ref_sink* (object: GObject): GObject;\n" + end)
     if name == "Gtk2Gtk":
+        # The original LP64 declaration padded before data but not display.
+        # Explicitly align the final pointer after C int length.
+        old = "length*: INTEGER;\n\t\t\tdisplay: Gdk.GdkDisplay;"
+        assert source.count(old) == 1
+        source = source.replace(old, "length*: INTEGER;\n\t\t\tsdpad1: INTEGER;\n\t\t\tdisplay*: Gdk.GdkDisplay;")
+        # Gtk selection APIs use gboolean (C int), not CP BOOLEAN.
+        old = "gtk_selection_convert* (widget: GtkWidget; selection, target: Gdk.GdkAtom; time: INTEGER): BOOLEAN;"
+        assert source.count(old) == 1
+        source = source.replace(old, old.replace("BOOLEAN", "INTEGER"))
         # GTK2 returns gulong, not a 32-bit handler ID.
         old = "destroy_func:GtkDestroyNotify; object_signal: INTEGER; after:INTEGER): INTEGER;"
         assert source.count(old) == 1

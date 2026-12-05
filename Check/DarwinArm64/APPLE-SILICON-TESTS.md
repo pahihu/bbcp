@@ -1,0 +1,102 @@
+# BBCP ARM64 — physical Apple Silicon test runbook
+
+Target: native arm64 macOS with Homebrew GTK2/Quartz. Batch planned for Monday,
+7 December 2026. Run from the root of the BBCP 64bit checkout, after applying
+all patches through the shared clipboard stage. No new foundation archive is
+required.
+
+## Preparation
+
+- [ ] Confirm the checkout is current and `uname -m` prints `arm64`.
+- [ ] Use a logged-in graphical session, not SSH without a graphical login.
+- [ ] Ensure Homebrew GTK2/Quartz, Pango, Cairo, GLib, libffi and Apple
+  command-line tools are available. Keep the working GTK/GObject/GLib
+  environment variables if your installation requires them (the corrected
+  loader derives GDK from GTK). Do not replace Quartz with X11.
+- [ ] Capture the following commands' full stdout and stderr, including
+  compiler diagnostics, GTK warnings and any trap report.
+- [ ] Use a distinct test directory rather than overwriting a working image.
+
+## One batch run from the original foundation archive
+
+The complete prerequisite chain is needed only for a fresh extraction.
+The following shell block stops after a failed step and saves the transcript.
+The GTK test runner must use `--rebuild` because the original archive's
+compiler predates the newer ARM64 foreign ABI and callback support.
+
+```bash
+set -o pipefail
+mkdir -p apple-silicon-check
+tar xf Check/bbcp-arm64-native-foundation-image.tar.gz -C apple-silicon-check
+image=apple-silicon-check/foundation-image
+(
+  set -e
+  uname -m
+  sw_vers
+  Check/DarwinArm64/run-native-document-foundation "$image"
+  Check/DarwinArm64/run-native-stores "$image"
+  Check/DarwinArm64/run-native-meta "$image"
+  Check/DarwinArm64/run-native-text "$image"
+  Check/DarwinArm64/run-native-windows "$image"
+  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --loop --mechanisms --clipboard
+) 2>&1 | tee apple-silicon-check/monday-test.log
+```
+
+If the image already has all document, text and shared window framework OCFs,
+the shortened invocation is:
+
+```bash
+Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --loop --mechanisms --clipboard
+```
+
+## Expected results and physical observations
+
+| Test | Expected result | Status before Monday |
+| --- | --- | --- |
+| Shared GTK2 interface ABI | LP64 offsets, real GLib/Pango/Cairo calls OK | Previously passed on Apple Silicon |
+| Original Loop | Timer, immediate/scheduled actions, validation and exit OK | Previously passed on Apple Silicon |
+| GTK signal callbacks | Typed callbacks, full-width data, handler IDs, block/unblock/disconnect, GC OK | Previously passed on Apple Silicon |
+| Original LinFonts | Directory, cache, ANSI/Unicode shaping, metrics and Pango strings OK | Previously passed on Apple Silicon |
+| Original LinPorts | Offscreen pixmap clipping, shapes, drawing, text, save/restore/scroll OK | Previously passed on Apple Silicon |
+| Original LinMechanisms | Focus/selection cursor geometry, fixed-size views, GC OK | New physical check |
+| GTK window signal | Expose callback and visible drawing | Previously passed on Apple Silicon; repeat |
+| Original LinBackends | Directory, GTK window, document expose and close OK | Previously passed on Apple Silicon; repeat |
+| Original LinClipboard | Text export, UTF-8, escaped Unicode, snapshot, clear and LP64 selection data OK | New physical check |
+
+For the Quartz drawing checks, inspect the actual window presentation during
+the test. Do not treat GdkImage or pixbuf pixel reads of an on-screen Quartz
+window as proof of incorrect rendering: the earlier direct C reference also
+returned zero on the LG UltraFine screen. Offscreen pixmap reads are the
+pixel oracle. Window presentation and pixel readback are separate checks.
+
+The clipboard conversion fixture does not change the system clipboard.
+It allocates and frees a real GTK selection-data buffer, verifies the
+interface layout, invokes the original clipboard hook installation, and
+checks Unicode and line-ending conversion, then retains a deep-copy snapshot
+after deleting the source text, generates selection data and clears the snapshot.
+It does not assert cross-application
+clipboard ownership/paste (that needs a real interactive clipboard test).
+
+## Still to verify when interactive BlackBox startup is available
+
+These are not covered simply by a successful batch run:
+
+- [ ] Draw and erase actual focus/selection borders on a live document.
+- [ ] Drag all resize handles and verify minimum/maximum size constraints.
+- [ ] Drag-and-drop and pick between real documents; verify cancellation.
+- [ ] Copy and paste styled text and native embedded BlackBox views;
+  paste accented text and multiple lines from another macOS application;
+  copy native text back into that application.
+- [ ] Verify clipboard owner loss clears the local copied view, and test
+  clipboard behavior after closing the first clipboard-owner window.
+- [ ] Exercise platform dialogs, registry, menus and full application startup
+  as their ports become available.
+- [ ] Original Linux PopUpAndSelect remains a TODO; do not treat this as a
+  macOS-specific regression.
+
+## Reporting
+
+Send the complete monday-test.log. If a physical test traps, include the last
+printed stage and LLDB trap address/backtrace if available; if the display
+looks wrong, attach a screenshot. A QEMU pass verifies the native ARM64
+compiler and Linux GTK2 code paths but is not proof of Quartz presentation.
