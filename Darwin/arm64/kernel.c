@@ -10,6 +10,7 @@
 
 #include <fenv.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -695,7 +696,14 @@ static int try_native(BbTryHandler body, long long a, long long b, long long c,
         release_fault_handlers();
     }
     if (memory) {
-        if (sigaltstack(&prior, NULL) != 0) abort();
+#ifdef __APPLE__
+        if (prior.ss_size < (size_t)MINSIGSTKSZ)
+            prior.ss_size = alt.ss_size;
+#endif
+        if (sigaltstack(&prior, NULL) != 0) {
+            perror("bbcp: restoring alternate signal stack");
+            abort();
+        }
         free(memory);
     }
     return result;
