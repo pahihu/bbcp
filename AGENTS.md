@@ -361,3 +361,19 @@ temporary C structs) when changing metadata. For the currently selected
   paired toggles, as in the original XOR model; this is not an overlay
   compositor for translucent surfaces. Actual GTK input, scrolling,
   SaveRect/RestoreRect and window presentation are still pending.
+
+- Apple Silicon tests through native text interaction were reported passing
+  on 2026-12-05. The upstream Darwin SIGTRAP handler recognizes the ARM64
+  breakpoint exception class (ESR.EC = 0x3c). Keep that distinction from
+  asynchronously delivered signals and retain the alternate-stack fix.
+- The raster stage extends DarwinHostPorts with Cairo ellipses and cubic
+  Bezier paths (closed paths wrap the last endpoint to point zero), and
+  device-pixel SaveRect/RestoreRect and Scroll. Capture an independent
+  ARGB32 raster before overlapping copies, use SOURCE to preserve pixel
+  values, and clip all destination writes to the rider. The attached
+  surface must use identity pixel coordinates. Saved buffers belong to the
+  port, may not nest, survive keepBuffer, and are destroyed on dispose or
+  Detach. Newly exposed scroll pixels are undefined. The regression checks
+  exact pixels in all four diagonal scroll directions, repeated restores,
+  outside-clip preservation and filled/outlined geometry. Real GTK input,
+  cursor changes and window presentation remain pending.

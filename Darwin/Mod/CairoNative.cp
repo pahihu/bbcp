@@ -1,6 +1,6 @@
 MODULE DarwinCairoNative ["cairo"];
 IMPORT SYSTEM;
-CONST argb32* = 0; difference* = 23; antialiasNone* = 1;
+CONST argb32* = 0; source* = 1; difference* = 23; antialiasNone* = 1;
 PROCEDURE [ccall] ImageSurface* ["cairo_image_surface_create"] (format,w,h: INTEGER): SYSTEM.ADDRESS;
 PROCEDURE [ccall] SurfaceDestroy* ["cairo_surface_destroy"] (surface: SYSTEM.ADDRESS);
 PROCEDURE [ccall] SurfaceStatus* ["cairo_surface_status"] (surface: SYSTEM.ADDRESS): INTEGER;
@@ -25,4 +25,10 @@ PROCEDURE [ccall] Stroke* ["cairo_stroke"] (cr: SYSTEM.ADDRESS);
 PROCEDURE [ccall] ClosePath* ["cairo_close_path"] (cr: SYSTEM.ADDRESS);
 PROCEDURE [ccall] Operator* ["cairo_set_operator"] (cr: SYSTEM.ADDRESS; op: INTEGER);
 PROCEDURE [ccall] Antialias* ["cairo_set_antialias"] (cr: SYSTEM.ADDRESS; mode: INTEGER);
+PROCEDURE [ccall] CurveTo* ["cairo_curve_to"] (cr: SYSTEM.ADDRESS; x1,y1,x2,y2,x3,y3: REAL);
+PROCEDURE [ccall] Arc* ["cairo_arc"] (cr: SYSTEM.ADDRESS; x,y,r,a,b: REAL);
+PROCEDURE [ccall] Translate* ["cairo_translate"] (cr: SYSTEM.ADDRESS; x,y: REAL);
+PROCEDURE [ccall] Scale* ["cairo_scale"] (cr: SYSTEM.ADDRESS; x,y: REAL);
+PROCEDURE [ccall] GetTarget* ["cairo_get_target"] (cr: SYSTEM.ADDRESS): SYSTEM.ADDRESS;
+PROCEDURE [ccall] SourceSurface* ["cairo_set_source_surface"] (cr,surface: SYSTEM.ADDRESS; x,y: REAL);
 END DarwinCairoNative.

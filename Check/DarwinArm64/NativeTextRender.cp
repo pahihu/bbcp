@@ -2,6 +2,58 @@ MODULE NativeTextRender;
 IMPORT S:=SYSTEM, C:=DarwinCairoNative, P:=DarwinHostPorts, DarwinHostFonts,
  NativeTestCall, Ports, Fonts, Views, TextViews, TextModels, TextControllers, Controllers, Documents, DevCompilerLog;
 CONST width=480; height=200;
+PROCEDURE RasterTest(rd,other: Ports.Rider; surface: S.ADDRESS);
+ VAR data: S.ADDRESS; stride,x,y,res,dx,dy,sx,sy,want: INTEGER;
+ points: ARRAY 4 OF Ports.Point;
+ PROCEDURE Pixel(x,y: INTEGER): INTEGER;
+  VAR v: INTEGER;
+ BEGIN S.GET(data+LONG(stride)*y+4L*x,v); RETURN v END Pixel;
+BEGIN
+ data:=C.ImageData(surface); stride:=C.ImageStride(surface);
+ other.DrawRect(0,0,width,height,Ports.fill,Ports.white);
+ rd.SetRect(10,10,40,40);
+ rd.DrawOval(5,5,45,45,Ports.fill,Ports.red);
+ C.SurfaceFlush(surface); ASSERT(Pixel(25,25)=0FFFF0000H); ASSERT(Pixel(9,25)=-1);
+ other.DrawRect(0,0,width,height,Ports.fill,Ports.white);
+ rd.DrawOval(10,10,40,40,2,Ports.black); C.SurfaceFlush(surface);
+ ASSERT(Pixel(25,11)=0FF000000H); ASSERT(Pixel(25,25)=-1); ASSERT(Pixel(25,9)=-1);
+ points[0].x:=12; points[0].y:=30; points[1].x:=12; points[1].y:=10;
+ points[2].x:=38; points[2].y:=10; points[3].x:=38; points[3].y:=30;
+ rd.DrawPath(points,4,3,Ports.red,Ports.openBezier); C.SurfaceFlush(surface);
+ ASSERT(Pixel(25,15)=0FFFF0000H);
+ points[0].x:=10; points[0].y:=30; points[1].x:=10; points[1].y:=0;
+ points[2].x:=48; points[2].y:=0;
+ rd.DrawPath(points,3,Ports.fill,Ports.blue,Ports.closedBezier); C.SurfaceFlush(surface);
+ ASSERT(Pixel(20,15)=0FF0000FFH); ASSERT(Pixel(9,15)=-1);
+ (* A saved raster stays unchanged across repeated restores. *)
+ other.DrawRect(0,0,width,height,Ports.fill,Ports.white);
+ rd.DrawRect(10,10,25,25,Ports.fill,Ports.red);
+ rd.SaveRect(10,10,40,40,res); ASSERT(res=0);
+ other.DrawRect(0,0,width,height,Ports.fill,Ports.blue);
+ rd.RestoreRect(10,10,40,40,Ports.keepBuffer); C.SurfaceFlush(surface);
+ ASSERT(Pixel(15,15)=0FFFF0000H); ASSERT(Pixel(30,30)=-1); ASSERT(Pixel(9,15)=0FF0000FFH);
+ rd.DrawRect(10,10,40,40,Ports.fill,Ports.black);
+ rd.RestoreRect(10,10,40,40,Ports.disposeBuffer); C.SurfaceFlush(surface);
+ ASSERT(Pixel(15,15)=0FFFF0000H); ASSERT(Pixel(30,30)=-1);
+ (* Four overlapping diagonal copies, with exact source/destination checks. *)
+ FOR dx:=-3 TO 3 BY 6 DO FOR dy:=-4 TO 4 BY 8 DO
+  other.DrawRect(0,0,width,height,Ports.fill,Ports.white);
+  FOR y:=10 TO 39 DO FOR x:=10 TO 39 DO
+   rd.DrawRect(x,y,x+1,y+1,Ports.fill,(x-10)+256*(y-10))
+  END END;
+  rd.Scroll(dx,dy); C.SurfaceFlush(surface);
+  FOR y:=10 TO 39 DO FOR x:=10 TO 39 DO
+   sx:=x-dx; sy:=y-dy;
+   IF (sx>=10)&(sx<40)&(sy>=10)&(sy<40) THEN
+    want:=0FF000000H+65536*(sx-10)+256*(sy-10);
+    ASSERT(Pixel(x,y)=want)
+   END
+  END END;
+  ASSERT(Pixel(9,20)=-1); ASSERT(Pixel(40,20)=-1)
+ END END;
+ other.DrawRect(0,0,width,height,Ports.fill,Ports.white);
+ DevCompilerLog.String("Native oval, Bezier, saved raster and overlapping scroll passed"); DevCompilerLog.Ln
+END RasterTest;
 PROCEDURE Run*;
  VAR surface,cr,data: S.ADDRESS; port: P.Port; root: Views.RootFrame;
  t: TextModels.Model; v: TextViews.View; doc: Documents.Document;
@@ -13,7 +65,7 @@ BEGIN
  surface:=C.ImageSurface(C.argb32,width,height); ASSERT(C.SurfaceStatus(surface)=0);
  cr:=C.Create(surface); ASSERT(C.Status(cr)=0); C.SourceRGB(cr,1.0,1.0,1.0); C.Paint(cr);
  port:=P.Attach(cr,width,height);
- rd:=port.NewRider(); other:=port.NewRider();
+ rd:=port.NewRider(); other:=port.NewRider(); RasterTest(rd,other,surface);
  rd.SetRect(10,10,20,20); rd.Move(5,5); rd.GetRect(l,top,r,b);
  ASSERT((l=15)&(top=15)&(r=25)&(b=25));
  rd.DrawRect(0,0,width,height,Ports.fill,Ports.red);

@@ -4,7 +4,7 @@ MODULE DarwinHostPorts;
 IMPORT S:=SYSTEM, Ports, Fonts, C:=DarwinCairoNative, D:=DarwinHostDrawing, F:=DarwinHostFonts;
 TYPE
  Port* = POINTER TO RECORD (Ports.Port)
-  cr: S.ADDRESS; w,h: INTEGER; buffering: BOOLEAN
+  cr,snapshot: S.ADDRESS; w,h: INTEGER; buffering: BOOLEAN; sl,st,sr,sb: INTEGER
  END;
  Rider = POINTER TO RECORD (Ports.Rider)
   p: Port; l,t,r,b: INTEGER
@@ -54,23 +54,83 @@ BEGIN
  C.MoveTo(cr,x0+0.5,y0+0.5); C.LineTo(cr,x1+0.5,y1+0.5); C.Stroke(cr); End(cr)
 END DrawLine;
 PROCEDURE (rd: Rider) DrawPath(IN p: ARRAY OF Ports.Point; n,s: INTEGER; col: Ports.Color; path: INTEGER);
- VAR cr: S.ADDRESS; i: INTEGER;
+ VAR cr: S.ADDRESS; i,j: INTEGER;
 BEGIN
- ASSERT((n>=0)&(n<=LEN(p))); ASSERT((path=Ports.openPoly) OR (path=Ports.closedPoly));
- IF n>0 THEN
-  cr:=Begin(rd); D.Color(cr,col); C.MoveTo(cr,p[0].x,p[0].y);
-  FOR i:=1 TO n-1 DO C.LineTo(cr,p[i].x,p[i].y) END;
-  IF path=Ports.closedPoly THEN C.ClosePath(cr) END;
-  IF s=Ports.fill THEN C.Fill(cr) ELSE C.LineWidth(cr,MAX(1,s)); C.Stroke(cr) END;
+ ASSERT((n>=0)&(n<=LEN(p))); ASSERT((path>=Ports.openPoly)&(path<=Ports.closedBezier));
+ ASSERT(s>=Ports.fill); ASSERT((s#Ports.fill) OR (path=Ports.closedPoly) OR (path=Ports.closedBezier));
+ IF path=Ports.openBezier THEN ASSERT((n>=4)&(n MOD 3=1))
+ ELSIF path=Ports.closedBezier THEN ASSERT((n>=3)&(n MOD 3=0))
+ ELSE ASSERT(n>=2)
+ END;
+ cr:=Begin(rd); D.Color(cr,col); C.MoveTo(cr,p[0].x,p[0].y);
+ IF path<=Ports.closedPoly THEN
+  FOR i:=1 TO n-1 DO C.LineTo(cr,p[i].x,p[i].y) END
+ ELSE
+  i:=0;
+  WHILE i+2<n DO
+   j:=i+3; IF j=n THEN j:=0 END;
+   C.CurveTo(cr,p[i+1].x,p[i+1].y,p[i+2].x,p[i+2].y,p[j].x,p[j].y);
+   INC(i,3)
+  END
+ END;
+ IF (path=Ports.closedPoly) OR (path=Ports.closedBezier) THEN C.ClosePath(cr) END;
+ IF s=Ports.fill THEN C.Fill(cr) ELSE C.LineWidth(cr,MAX(1,s)); C.Stroke(cr) END;
+ End(cr)
+END DrawPath;
+PROCEDURE Ellipse(cr: S.ADDRESS; x,y,rx,ry: REAL);
+BEGIN
+ C.Save(cr); C.Translate(cr,x,y); C.Scale(cr,rx,ry);
+ C.Arc(cr,0.0,0.0,1.0,0.0,6.283185307179586); C.ClosePath(cr); C.Restore(cr)
+END Ellipse;
+PROCEDURE (rd: Rider) DrawOval(l,t,r,b,s: INTEGER; col: Ports.Color);
+ VAR cr: S.ADDRESS; rx,ry,sw: REAL;
+BEGIN
+ ASSERT((l<=r)&(t<=b)&(s>=Ports.fill));
+ IF (l<r)&(t<b) THEN
+  cr:=Begin(rd); D.Color(cr,col); rx:=(r-l)/2; ry:=(b-t)/2;
+  sw:=MAX(1,s);
+  IF (s=Ports.fill) OR (rx<=sw/2) OR (ry<=sw/2) THEN
+   Ellipse(cr,l+rx,t+ry,rx,ry); C.Fill(cr)
+  ELSE
+   Ellipse(cr,l+rx,t+ry,rx-sw/2,ry-sw/2); C.LineWidth(cr,sw); C.Stroke(cr)
+  END;
   End(cr)
  END
-END DrawPath;
-PROCEDURE (rd: Rider) DrawOval(l,t,r,b,s: INTEGER; col: Ports.Color);
-BEGIN ASSERT(FALSE,99) END DrawOval;
+END DrawOval;
+(* Snapshot to an independent raster before any overlapping copy.
+   The attached context uses identity pixel coordinates at 72 DPI. *)
+PROCEDURE Capture(p: Port; l,t,r,b: INTEGER): S.ADDRESS;
+ VAR image,cr: S.ADDRESS;
+BEGIN
+ image:=C.ImageSurface(C.argb32,r-l,b-t);
+ IF C.SurfaceStatus(image)#0 THEN C.SurfaceDestroy(image); RETURN 0 END;
+ cr:=C.Create(image); C.Operator(cr,C.source);
+ C.SourceSurface(cr,C.GetTarget(p.cr),-l,-t); C.Paint(cr);
+ IF C.Status(cr)#0 THEN C.Destroy(cr); C.SurfaceDestroy(image); RETURN 0 END;
+ C.Destroy(cr); RETURN image
+END Capture;
 PROCEDURE (rd: Rider) SaveRect(l,t,r,b: INTEGER; VAR res: INTEGER);
-BEGIN res:=1 END SaveRect;
+ VAR p: Port;
+BEGIN
+ p:=rd.p; ASSERT((l<=r)&(t<=b)&(p.cr#0)&~p.buffering&(p.snapshot=0));
+ res:=1;
+ l:=MAX(0,l); t:=MAX(0,t); r:=MIN(p.w,r); b:=MIN(p.h,b);
+ IF (l<r)&(t<b) THEN
+  p.snapshot:=Capture(p,l,t,r,b);
+  IF p.snapshot#0 THEN p.sl:=l; p.st:=t; p.sr:=r; p.sb:=b; res:=0 END
+ END
+END SaveRect;
 PROCEDURE (rd: Rider) RestoreRect(l,t,r,b: INTEGER; dispose: BOOLEAN);
-BEGIN ASSERT(FALSE,99) END RestoreRect;
+ VAR p: Port; cr: S.ADDRESS;
+BEGIN
+ p:=rd.p; ASSERT((l<=r)&(t<=b)&(p.snapshot#0)&~p.buffering);
+ l:=MAX(l,p.sl); t:=MAX(t,p.st); r:=MIN(r,p.sr); b:=MIN(b,p.sb);
+ IF (l<r)&(t<b) THEN
+  cr:=Begin(rd); C.Operator(cr,C.source); C.SourceSurface(cr,p.snapshot,p.sl,p.st);
+  C.Rectangle(cr,l,t,r-l,b-t); C.Fill(cr); End(cr)
+ END;
+ IF dispose THEN C.SurfaceDestroy(p.snapshot); p.snapshot:=0 END
+END RestoreRect;
 PROCEDURE (rd: Rider) MarkRect(l,t,r,b,s,mode: INTEGER; show: BOOLEAN);
  VAR cr: S.ADDRESS; x,y,step,sw,ol,ot,orr,ob: INTEGER;
 BEGIN
@@ -106,7 +166,16 @@ BEGIN
  END
 END MarkRect;
 PROCEDURE (rd: Rider) Scroll(dx,dy: INTEGER);
-BEGIN ASSERT(FALSE,99) END Scroll;
+ VAR l,t,r,b,x,y,u,v: INTEGER; image,cr: S.ADDRESS;
+BEGIN
+ l:=MAX(0,rd.l); t:=MAX(0,rd.t); r:=MIN(rd.p.w,rd.r); b:=MIN(rd.p.h,rd.b);
+ IF (l<r)&(t<b)&(dx>l-r)&(dx<r-l)&(dy>t-b)&(dy<b-t)&((dx#0) OR (dy#0)) THEN
+  x:=MAX(l,l-dx); y:=MAX(t,t-dy); u:=MIN(r,r-dx); v:=MIN(b,b-dy);
+  image:=Capture(rd.p,x,y,u,v); ASSERT(image#0);
+  cr:=Begin(rd); C.Operator(cr,C.source); C.SourceSurface(cr,image,x+dx,y+dy);
+  C.Rectangle(cr,x+dx,y+dy,u-x,v-y); C.Fill(cr); End(cr); C.SurfaceDestroy(image)
+ END
+END Scroll;
 PROCEDURE (rd: Rider) SetCursor(cursor: INTEGER);
 BEGIN ASSERT(FALSE,99) END SetCursor;
 PROCEDURE (rd: Rider) Input(OUT x,y: INTEGER; OUT modifiers: SET; OUT isDown: BOOLEAN);
@@ -156,5 +225,5 @@ BEGIN
  p.cr:=cr; p.SetSize(w,h); RETURN p
 END Attach;
 PROCEDURE Detach*(p: Port);
-BEGIN ASSERT(~p.buffering); p.cr:=0 END Detach;
+BEGIN ASSERT(~p.buffering); IF p.snapshot#0 THEN C.SurfaceDestroy(p.snapshot); p.snapshot:=0 END; p.cr:=0 END Detach;
 END DarwinHostPorts.
