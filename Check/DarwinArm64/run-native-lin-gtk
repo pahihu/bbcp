@@ -3,10 +3,10 @@
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
-[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
 image=$(CDPATH= cd -- "$1" && pwd)
 shift
-rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no
+rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no
 for opt in "$@"; do
     case "$opt" in
         --rebuild) rebuild=yes;;
@@ -14,6 +14,8 @@ for opt in "$@"; do
         --headless-fonts) fonts=headless;;
         --ports) fonts=gtk; ports=yes;;
         --headless-ports) fonts=headless; ports=yes;;
+        --mechanisms) mechanisms=yes; fonts=gtk; ports=yes;;
+        --headless-mechanisms) mechanisms=yes; fonts=headless; ports=yes;;
         --loop) loop=yes;;
         --signals) signals=yes;;
         --signal-window) signals=yes; signalWindow=yes; fonts=gtk; ports=yes;;
@@ -107,6 +109,11 @@ if [ "$fonts" != no ]; then
         cp "$tests/NativeLinPorts.cp" "$tests/NativeLinPortsHeadless.cp" "$image/"
         python3 "$repo/Dev/Arm64/export-lin-ports.py" "$image"
         run 0 compile LinPorts.cp NativeLinPorts.cp NativeLinPortsHeadless.cp
+        if [ "$mechanisms" = yes ]; then
+            python3 "$repo/Dev/Arm64/export-lin-mechanisms.py" "$image"
+            cp "$tests/NativeLinMechanisms.cp" "$image/"
+            run 0 compile LinMechanisms.cp NativeLinMechanisms.cp
+        fi
         if [ "$signalWindow" = yes ]; then
             cp "$tests/NativeLinSignalWindow.cp" "$image/"
             run 0 compile NativeLinSignalWindow.cp
@@ -129,6 +136,10 @@ if [ "$fonts" != no ]; then
             run 0 compile LinPorts.cp
             run 0 NativeLinPortsHeadless Run
             if [ "$(uname -s)" = Linux ]; then run 1 NativeLinPortsHeadless Run; fi
+            if [ "$mechanisms" = yes ]; then
+                run 0 NativeLinMechanisms Run
+                if [ "$(uname -s)" = Linux ]; then run 1 NativeLinMechanisms Run; fi
+            fi
         fi
         if [ "$backends" = yes ]; then
             run 0 NativeLinBackendDeps Run
@@ -138,6 +149,7 @@ if [ "$fonts" != no ]; then
     else
         run 0 NativeLinFontsStart Run
         if [ "$ports" = yes ]; then run 0 NativeLinFontsStart Ports; fi
+        if [ "$mechanisms" = yes ]; then run 0 NativeLinFontsStart Mechanisms; fi
         if [ "$signalWindow" = yes ]; then
             run 0 NativeLinFontsStart Signals
         fi

@@ -22,4 +22,6 @@ PROCEDURE Ports*;
 BEGIN Start("NativeLinPorts") END Ports;
 PROCEDURE Signals*;
 BEGIN Start("NativeLinSignalWindow") END Signals;
+PROCEDURE Mechanisms*;
+BEGIN Start("NativeLinMechanisms") END Mechanisms;
 END NativeLinFontsStart.

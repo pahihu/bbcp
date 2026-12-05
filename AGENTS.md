@@ -672,3 +672,21 @@ temporary C structs) when changing metadata. For the currently selected
   g_qsort_with_data; pass SYSTEM.ADR of a matching module-level ccall
   procedure. This is a displayless event-loop witness, not the complete
   LinInit startup sequence or a physical GTK event loop validation.
+
+- Physical Apple Silicon user confirmed the shared Loop regression passed
+  with --rebuild --loop. Always supply the full CLI including --rebuild
+  for the original foundation image; do not assume the user's image
+  contains a regenerated compiler or prebuilt framework modules.
+- The original Lin/Mod/Mechanisms.odc is exported unchanged except ODC
+  decoration. Run run-native-lin-gtk IMAGE --rebuild --headless-mechanisms
+  under QEMU or --rebuild --mechanisms on an Apple Silicon GTK2 display.
+  It compiles original LinMechanisms and tests the installed hook through
+  the original Mechanisms wrappers and a real document/controller plus
+  LinPorts rider. The test supplies a synthetic document root context;
+  it does not bypass Views.SetRoot preconditions. It covers four focus
+  resize cursor directions, inside/outside, selection corner/NIL-view
+  behavior, fixed resize preference, controller noCaret and GC.
+  The headless mechanism test passed at two independent AArch64 mappings.
+  Live border drawing, resize tracking, drag/drop and pick are compile-only;
+  PopUpAndSelect is an existing unimplemented Linux GTK2 TODO, not a new
+  ARM64 regression. Do not advertise the entire GUI mechanism as verified.
