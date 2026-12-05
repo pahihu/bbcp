@@ -4,6 +4,7 @@
 #include "kernel.h"
 #include <dlfcn.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -42,6 +43,7 @@ int bbcp_kernel_load_library(long long address, int count)
     if (!strcmp(name,"bbcp-kernel")) return 1;
     if (find(name)) return 1;
     const char *path = name;
+    char gdk_path[4096];
     /* GTK2 and GObject use different sonames on Quartz and ELF. Explicit
        full paths also support nonstandard installations and test fixtures. */
     if (!strcmp(name, "gtk2")) {
@@ -56,11 +58,23 @@ int bbcp_kernel_load_library(long long address, int count)
     } else if (!strcmp(name, "gdk2")) {
         path = getenv("BBCP_GDK2_LIBRARY");
         if (!path || !*path) {
+            /* Match the configured GTK2 backend and installation directory.
+               Do not combine a custom GTK with an unrelated system GDK. */
+            const char *gtk = getenv("BBCP_GTK2_LIBRARY");
+            const char *base = gtk ? strrchr(gtk, '/') : NULL;
+            base = base ? base + 1 : gtk;
+            if (base && !strncmp(base, "libgtk-", 7) &&
+                strlen(gtk) < sizeof gdk_path) {
+                memcpy(gdk_path, gtk, strlen(gtk) + 1);
+                memcpy(gdk_path + (base - gtk), "libgdk", 6);
+                path = gdk_path;
+            } else {
 #ifdef __APPLE__
-            path = "libgdk-quartz-2.0.0.dylib";
+                path = "libgdk-quartz-2.0.0.dylib";
 #else
-            path = "libgdk-x11-2.0.so.0";
+                path = "libgdk-x11-2.0.so.0";
 #endif
+            }
         }
     } else if (!strcmp(name, "gobject2")) {
         path = getenv("BBCP_GOBJECT_LIBRARY");
@@ -118,7 +132,12 @@ int bbcp_kernel_load_library(long long address, int count)
     Library *p = calloc(1, sizeof *p);
     if (!p) return 0;
     p->handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-    if (!p->handle) { free(p); return 0; }
+    if (!p->handle) {
+        const char *err = dlerror();
+        fprintf(stderr, "BBCP: cannot load foreign library %s (%s): %s\n",
+                name, path, err ? err : "unknown error");
+        free(p); return 0;
+    }
     memcpy(p->name, name, strlen(name) + 1);
     p->next = libraries;
     libraries = p;
@@ -131,12 +150,20 @@ long long bbcp_kernel_library_symbol(long long library, int library_count,
     char lib[256], name[256];
     if (!name8(lib, library, library_count) ||
         !name8(name, symbol, symbol_count)) return 0;
-    if (!strcmp(lib,"bbcp-kernel")) return bbcp_bootstrap_symbol(lib,name);
+    if (!strcmp(lib,"bbcp-kernel")) {
+        long long address = bbcp_bootstrap_symbol(lib,name);
+        if (!address) fprintf(stderr, "BBCP: missing builtin symbol %s.%s\n", lib,name);
+        return address;
+    }
     Library *p = find(lib);
     if (!p) return 0;
     dlerror();
     void *address = dlsym(p->handle, name);
-    if (dlerror() != NULL) return 0;
+    const char *err = dlerror();
+    if (err) {
+        fprintf(stderr, "BBCP: cannot resolve %s.%s: %s\n", lib,name,err);
+        return 0;
+    }
     return (long long)(uintptr_t)address;
 }
 

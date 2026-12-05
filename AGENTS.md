@@ -407,3 +407,13 @@ temporary C structs) when changing metadata. For the currently selected
   witness. The window adapter remains read-only: event routing, caret
   updates, keyboard/Unicode, mouse tracking, menus, cursor management,
   document focus/activation and multiple windows are future work.
+
+- For GTK library loading on macOS, a configured BBCP_GTK2_LIBRARY with
+  basename libgtk-* now supplies the sibling libgdk-* path automatically
+  unless BBCP_GDK2_LIBRARY explicitly overrides it. Keep matching backends;
+  never silently ignore an explicit override. The foreign resolver
+  reports dlopen/dlsym failures with the requested alias and path.
+  NativeGtkLoad reports Kernel.GetLoaderResult without rebuilding the
+  seed compiler. The GTK fixture tests sibling resolution and a deliberate
+  missing-GDK override (loader result 1 with importing/imported names).
+  The earlier native Pango archive also passes this regression.

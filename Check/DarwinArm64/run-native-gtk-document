@@ -12,6 +12,7 @@ trap 'rm -rf "$work"' EXIT
 for m in GLibNative GObjectNative PangoNative PangoCairoNative CairoNative HostFonts HostDrawing HostPorts HostCall Gtk2Native GtkDocumentNative Gdk2Native GtkBridge GtkDocument; do
  cp "$repo/Darwin/Mod/$m.cp" "$image/"
 done
+cp "$tests/NativeGtkLoad.cp" "$image/"
 case "$(uname -s):$(uname -m)" in
  Darwin:arm64)
     [ "$mode" != --fixture ] || { echo "Fixture only supported on Linux" >&2; exit 2; }
@@ -49,17 +50,28 @@ case "$(uname -s):$(uname -m)" in
 esac
 prepare
 if [ "$mode" = --fixture ]; then
- "$cc" -O2 -shared -fPIC "$tests/gtk-document-fixture.c" -Wl,--no-as-needed -l:libcairo.so.2 -l:libgobject-2.0.so.0 -o "$work/gtk-document-fixture.so"
- export BBCP_GTK2_LIBRARY="$work/gtk-document-fixture.so"
- export BBCP_GDK2_LIBRARY="$work/gtk-document-fixture.so"
- export BBCP_GOBJECT_LIBRARY="$work/gtk-document-fixture.so"
+ "$cc" -O2 -shared -fPIC "$tests/gtk-document-fixture.c" -Wl,--no-as-needed -l:libcairo.so.2 -l:libgobject-2.0.so.0 -o "$work/libgtk-fixture.so"
+ export BBCP_GTK2_LIBRARY="$work/libgtk-fixture.so"
+ ln -s libgtk-fixture.so "$work/libgdk-fixture.so"
+ unset BBCP_GDK2_LIBRARY
+ export BBCP_GOBJECT_LIBRARY="$work/libgtk-fixture.so"
  echo "GTK2 ABI fixture with real Cairo raster target (no desktop display)"
 fi
 run 0 compile GLibNative.cp GObjectNative.cp PangoNative.cp PangoCairoNative.cp CairoNative.cp HostFonts.cp HostDrawing.cp HostPorts.cp HostCall.cp
-run 0 compile Gtk2Native.cp GtkDocumentNative.cp Gdk2Native.cp GtkBridge.cp GtkDocument.cp
+run 0 compile Gtk2Native.cp GtkDocumentNative.cp Gdk2Native.cp GtkBridge.cp GtkDocument.cp NativeGtkLoad.cp
 if [ "$mode" = --interactive ]; then
- run 0 DarwinGtkDocument Run
+ run 0 NativeGtkLoad Run
 else
- run 0 DarwinGtkDocument Smoke
- if [ "$(uname -s)" = Linux ]; then run 1 DarwinGtkDocument Smoke; fi
+ run 0 NativeGtkLoad Smoke
+ if [ "$(uname -s)" = Linux ]; then run 1 NativeGtkLoad Smoke; fi
+fi
+if [ "$mode" = --fixture ]; then
+ # Explicit overrides must not silently fall back to another GDK backend.
+ rc=0
+ BBCP_GDK2_LIBRARY="$work/missing-gdk.so" run 0 NativeGtkLoad Smoke > "$work/missing.log" 2>&1 || rc=$?
+ cat "$work/missing.log"
+ [ "$rc" -eq 1 ]
+ grep -q 'cannot load foreign library gdk2' "$work/missing.log"
+ grep -q 'DarwinGtkDocument loader result: 1' "$work/missing.log"
+ grep -q 'imported:  gdk2' "$work/missing.log"
 fi
