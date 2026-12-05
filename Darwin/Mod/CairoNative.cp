@@ -19,4 +19,8 @@ PROCEDURE [ccall] MoveTo* ["cairo_move_to"] (cr: SYSTEM.ADDRESS; x,y: REAL);
 PROCEDURE [ccall] Rectangle* ["cairo_rectangle"] (cr: SYSTEM.ADDRESS; x,y,w,h: REAL);
 PROCEDURE [ccall] Clip* ["cairo_clip"] (cr: SYSTEM.ADDRESS);
 PROCEDURE [ccall] Fill* ["cairo_fill"] (cr: SYSTEM.ADDRESS);
+PROCEDURE [ccall] LineTo* ["cairo_line_to"] (cr: SYSTEM.ADDRESS; x,y: REAL);
+PROCEDURE [ccall] LineWidth* ["cairo_set_line_width"] (cr: SYSTEM.ADDRESS; w: REAL);
+PROCEDURE [ccall] Stroke* ["cairo_stroke"] (cr: SYSTEM.ADDRESS);
+PROCEDURE [ccall] ClosePath* ["cairo_close_path"] (cr: SYSTEM.ADDRESS);
 END DarwinCairoNative.

@@ -321,3 +321,22 @@ temporary C structs) when changing metadata. For the currently selected
   Linux/AArch64 mappings, and uses a separate reflective Dialog.Call
   test hook. Physical Apple Silicon, actual desktop window/event
   integration, and a production Dialog.Call service remain pending.
+
+- Run `Check/DarwinArm64/run-native-text-render /path/to/pango-image`
+  for the first original TextView raster rendering on ARM64. The
+  DarwinHostPorts adapter implements a 72-DPI offscreen screen port
+  (one port coordinate = one point = 12700 BlackBox units). Cairo
+  contexts are borrowed; detach the port before destroying the context.
+  Each rider holds its own absolute clip rectangle, applied with Cairo
+  save/clip/restore around each operation; Move shifts the clip, not the
+  drawing coordinates already converted by Ports.Frame. Use the
+  original Views.SetRoot, AdaptRoot and RestoreRoot pipeline. The test
+  checks clipped red pixels, independent riders, actual black glyph
+  pixels and exports NativeTextRender.png, in addition to the existing
+  Pango text and ODC regression at two independent mappings.
+  OpenBuffer/CloseBuffer currently bracket direct offscreen drawing,
+  not GTK double-buffer presentation. SaveRect reports failure.
+  Oval/Bezier drawing, mark overlays, scrolling, input, cursor changes
+  and shaped character hit testing remain explicitly unsupported.
+  Space decorations are preliminary. Do not claim the complete GTK2
+  desktop/editor or physical macOS execution from this witness.

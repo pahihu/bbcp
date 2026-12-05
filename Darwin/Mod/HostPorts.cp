@@ -1,0 +1,126 @@
+MODULE DarwinHostPorts;
+(* Offscreen screen port, 72 DPI. The caller owns the Cairo context.
+   Detach before destroying it. All riders share the port, not clip state. *)
+IMPORT S:=SYSTEM, Ports, Fonts, C:=DarwinCairoNative, D:=DarwinHostDrawing;
+TYPE
+ Port* = POINTER TO RECORD (Ports.Port)
+  cr: S.ADDRESS; w,h: INTEGER; buffering: BOOLEAN
+ END;
+ Rider = POINTER TO RECORD (Ports.Rider)
+  p: Port; l,t,r,b: INTEGER
+ END;
+ Wide = POINTER TO ARRAY OF CHAR;
+
+PROCEDURE (p: Port) GetSize*(OUT w,h: INTEGER);
+BEGIN w:=p.w; h:=p.h END GetSize;
+PROCEDURE (p: Port) SetSize*(w,h: INTEGER);
+BEGIN ASSERT((w>=0)&(h>=0)); p.w:=w; p.h:=h END SetSize;
+
+PROCEDURE (rd: Rider) SetRect(l,t,r,b: INTEGER);
+BEGIN ASSERT((l<=r)&(t<=b)); rd.l:=l; rd.t:=t; rd.r:=r; rd.b:=b END SetRect;
+PROCEDURE (rd: Rider) GetRect(OUT l,t,r,b: INTEGER);
+BEGIN l:=rd.l; t:=rd.t; r:=rd.r; b:=rd.b END GetRect;
+PROCEDURE (rd: Rider) Base(): Ports.Port;
+BEGIN RETURN rd.p END Base;
+PROCEDURE (rd: Rider) Move(dx,dy: INTEGER);
+BEGIN INC(rd.l,dx); INC(rd.r,dx); INC(rd.t,dy); INC(rd.b,dy) END Move;
+PROCEDURE Begin(rd: Rider): S.ADDRESS;
+ VAR cr: S.ADDRESS;
+BEGIN
+ cr:=rd.p.cr; ASSERT(cr#0); C.Save(cr);
+ C.Rectangle(cr,rd.l,rd.t,rd.r-rd.l,rd.b-rd.t); C.Clip(cr);
+ RETURN cr
+END Begin;
+PROCEDURE End(cr: S.ADDRESS);
+BEGIN C.Restore(cr); ASSERT(C.Status(cr)=0) END End;
+PROCEDURE (rd: Rider) DrawRect(l,t,r,b,s: INTEGER; col: Ports.Color);
+ VAR cr: S.ADDRESS; sw: REAL;
+BEGIN
+ ASSERT((l<=r)&(t<=b)&(s>=Ports.fill));
+ cr:=Begin(rd); D.Color(cr,col);
+ IF s=Ports.fill THEN C.Rectangle(cr,l,t,r-l,b-t); C.Fill(cr)
+ ELSE
+  sw:=MAX(1,s);
+  IF (r-l<=sw*2) OR (b-t<=sw*2) THEN C.Rectangle(cr,l,t,r-l,b-t); C.Fill(cr)
+  ELSE C.Rectangle(cr,l+sw/2,t+sw/2,r-l-sw,b-t-sw); C.LineWidth(cr,sw); C.Stroke(cr)
+  END
+ END;
+ End(cr)
+END DrawRect;
+PROCEDURE (rd: Rider) DrawLine(x0,y0,x1,y1,s: INTEGER; col: Ports.Color);
+ VAR cr: S.ADDRESS;
+BEGIN
+ cr:=Begin(rd); D.Color(cr,col); C.LineWidth(cr,MAX(1,s));
+ C.MoveTo(cr,x0+0.5,y0+0.5); C.LineTo(cr,x1+0.5,y1+0.5); C.Stroke(cr); End(cr)
+END DrawLine;
+PROCEDURE (rd: Rider) DrawPath(IN p: ARRAY OF Ports.Point; n,s: INTEGER; col: Ports.Color; path: INTEGER);
+ VAR cr: S.ADDRESS; i: INTEGER;
+BEGIN
+ ASSERT((n>=0)&(n<=LEN(p))); ASSERT((path=Ports.openPoly) OR (path=Ports.closedPoly));
+ IF n>0 THEN
+  cr:=Begin(rd); D.Color(cr,col); C.MoveTo(cr,p[0].x,p[0].y);
+  FOR i:=1 TO n-1 DO C.LineTo(cr,p[i].x,p[i].y) END;
+  IF path=Ports.closedPoly THEN C.ClosePath(cr) END;
+  IF s=Ports.fill THEN C.Fill(cr) ELSE C.LineWidth(cr,MAX(1,s)); C.Stroke(cr) END;
+  End(cr)
+ END
+END DrawPath;
+PROCEDURE (rd: Rider) DrawOval(l,t,r,b,s: INTEGER; col: Ports.Color);
+BEGIN ASSERT(FALSE,99) END DrawOval;
+PROCEDURE (rd: Rider) SaveRect(l,t,r,b: INTEGER; VAR res: INTEGER);
+BEGIN res:=1 END SaveRect;
+PROCEDURE (rd: Rider) RestoreRect(l,t,r,b: INTEGER; dispose: BOOLEAN);
+BEGIN ASSERT(FALSE,99) END RestoreRect;
+PROCEDURE (rd: Rider) MarkRect(l,t,r,b,s,mode: INTEGER; show: BOOLEAN);
+BEGIN ASSERT(FALSE,99) END MarkRect;
+PROCEDURE (rd: Rider) Scroll(dx,dy: INTEGER);
+BEGIN ASSERT(FALSE,99) END Scroll;
+PROCEDURE (rd: Rider) SetCursor(cursor: INTEGER);
+BEGIN ASSERT(FALSE,99) END SetCursor;
+PROCEDURE (rd: Rider) Input(OUT x,y: INTEGER; OUT modifiers: SET; OUT isDown: BOOLEAN);
+BEGIN ASSERT(FALSE,99) END Input;
+PROCEDURE (rd: Rider) DrawString(x,y: INTEGER; col: Ports.Color; IN s: ARRAY OF CHAR; font: Fonts.Font);
+ VAR cr: S.ADDRESS;
+BEGIN
+ cr:=Begin(rd); D.DrawString(cr,x*Ports.point,y*Ports.point,col,s,font); End(cr)
+END DrawString;
+PROCEDURE (rd: Rider) DrawSpace(x,y,w: INTEGER; col: Ports.Color; font: Fonts.Font);
+ VAR asc,dsc,fw: INTEGER;
+BEGIN
+ font.GetBounds(asc,dsc,fw);
+ IF Fonts.underline IN font.style THEN rd.DrawLine(x,y+1,x+w,y+1,0,col) END;
+ IF Fonts.strikeout IN font.style THEN rd.DrawLine(x,y-asc DIV (3*Ports.point),x+w,y-asc DIV (3*Ports.point),0,col) END
+END DrawSpace;
+PROCEDURE Widen(IN s: ARRAY OF SHORTCHAR): Wide;
+ VAR a: Wide; i,n: INTEGER;
+BEGIN
+ n:=LEN(s$); NEW(a,n+1); FOR i:=0 TO n-1 DO a[i]:=s[i] END; a[n]:=0X; RETURN a
+END Widen;
+PROCEDURE (rd: Rider) DrawSString(x,y: INTEGER; col: Ports.Color; IN s: ARRAY OF SHORTCHAR; font: Fonts.Font);
+ VAR a: Wide;
+BEGIN a:=Widen(s); rd.DrawString(x,y,col,a^,font) END DrawSString;
+(* Hit testing needs shaped Pango cluster positions, not prefix widths. *)
+PROCEDURE (rd: Rider) CharIndex(x,pos: INTEGER; IN s: ARRAY OF CHAR; font: Fonts.Font): INTEGER;
+BEGIN ASSERT(FALSE,99); RETURN 0 END CharIndex;
+PROCEDURE (rd: Rider) CharPos(x,index: INTEGER; IN s: ARRAY OF CHAR; font: Fonts.Font): INTEGER;
+BEGIN ASSERT(FALSE,99); RETURN 0 END CharPos;
+PROCEDURE (rd: Rider) SCharIndex(x,pos: INTEGER; IN s: ARRAY OF SHORTCHAR; font: Fonts.Font): INTEGER;
+BEGIN ASSERT(FALSE,99); RETURN 0 END SCharIndex;
+PROCEDURE (rd: Rider) SCharPos(x,index: INTEGER; IN s: ARRAY OF SHORTCHAR; font: Fonts.Font): INTEGER;
+BEGIN ASSERT(FALSE,99); RETURN 0 END SCharPos;
+PROCEDURE (p: Port) NewRider*(): Ports.Rider;
+ VAR rd: Rider;
+BEGIN NEW(rd); rd.p:=p; rd.SetRect(0,0,p.w,p.h); RETURN rd END NewRider;
+PROCEDURE (p: Port) OpenBuffer*(l,t,r,b: INTEGER);
+BEGIN ASSERT((p.cr#0)&~p.buffering); p.buffering:=TRUE END OpenBuffer;
+PROCEDURE (p: Port) CloseBuffer*;
+BEGIN ASSERT(p.buffering); p.buffering:=FALSE END CloseBuffer;
+PROCEDURE Attach*(cr: S.ADDRESS; w,h: INTEGER): Port;
+ VAR p: Port;
+BEGIN
+ ASSERT((cr#0)&(w>0)&(h>0)); NEW(p); p.Init(Ports.point,Ports.screen);
+ p.cr:=cr; p.SetSize(w,h); RETURN p
+END Attach;
+PROCEDURE Detach*(p: Port);
+BEGIN ASSERT(~p.buffering); p.cr:=0 END Detach;
+END DarwinHostPorts.
