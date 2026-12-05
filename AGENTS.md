@@ -733,3 +733,15 @@ temporary C structs) when changing metadata. For the currently selected
   the synthetic vector verifies the eventual GUI startup option parser.
   LinDialog's remaining modal widgets, platform file locator, status
   menu, external-process and beep hooks have not yet been ported.
+
+- LinDialogPaths is extracted from original Lin/Mod/Dialog.odc, preserving
+  SplitFileName and FindConverter as reusable file chooser helpers. It fixes
+  root directory preservation, rejects truncated directory or basename
+  rather than returning half a path, and avoids truncated converter suffix
+  matching. The original ODC is unchanged. Run run-native-lin-gtk IMAGE
+  --rebuild --dialog-paths with the document foundation OCFs present.
+  NativeLinDialogPaths passed after native compiler rebuild under QEMU at
+  two independent mappings, including actual Converters.Register and lookup
+  after collection. This is the path handling stage, not a port of the
+  complete LinDialog module: real chooser widgets, native locator hooks,
+  external process dispatch, status/menu and beep still need integration.
