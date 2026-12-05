@@ -99,7 +99,23 @@ END LinGtk2Gdk.""")
         old = "destroy_func:GtkDestroyNotify; object_signal: INTEGER; after:INTEGER): INTEGER;"
         assert source.count(old) == 1
         source = source.replace(old, "destroy_func:GtkDestroyNotify; object_signal: INTEGER; after:INTEGER): SYSTEM.ADDRESS;")
+        # AAPCS64 Darwin puts variadic arguments on the stack. Pass a NIL
+        # first button (no variadic arguments), then add buttons via fixed calls.
+        start = source.index("PROCEDURE [ccall] gtk_file_chooser_dialog_new*")
+        end = source.index("): GtkFileChooserDialog;", start) + len("): GtkFileChooserDialog;")
+        source = source[:start] + """PROCEDURE [ccall] gtk_file_chooser_dialog_new* (title: PString;
+            parent: GtkWindow; action: INTEGER; first_button: PString): GtkFileChooserDialog;
+        PROCEDURE [ccall] gtk_dialog_add_button* (dialog: GtkDialog; text: PString; response: INTEGER): GtkWidget;
+        PROCEDURE [ccall] gtk_dialog_response* (dialog: GtkDialog; response: INTEGER);
+        PROCEDURE [ccall] gtk_file_chooser_set_current_folder* (fc: GtkDialog; folder: PString): INTEGER;
+        """ + source[end:]
+        old = "gtk_file_chooser_set_filename* (fc: GtkDialog; IN filename: String);"
+        assert source.count(old) == 1
+        source = source.replace(old, "gtk_file_chooser_set_filename* (fc: GtkDialog; filename: PString): INTEGER;")
     if name == "Gtk2GLib":
+        old = "PROCEDURE [ccall16] g_filename_from_utf8 (utf8string: PString; len: INTEGER; OUT bytes_read, bytes_written: INTEGER; OUT error: GError ): PString;"
+        assert source.count(old) == 1
+        source = source.replace(old, "PROCEDURE [ccall] g_filename_from_utf8* (utf8string: PString; len: gssize; OUT [nil] bytes_read, bytes_written: gsize; OUT [nil] error: GError ): PString;")
         # Fixed-prototype event loop calls. GSourceFunc is a C callback.
         for proc in ("g_main_context_iteration", "g_source_remove"):
             old = f"PROCEDURE [ccall16] {proc} ("

@@ -764,3 +764,32 @@ temporary C structs) when changing metadata. For the currently selected
   the returned absolute path. Original GTK2 and LinDialogPaths witnesses
   also passed. A physical chooser and the other LinDialog hooks remain
   unimplemented; do not claim complete dialog startup.
+
+- LinDialogChooser now ports the original LinDialog open/save/folder flow,
+  retaining RunDialog and converter wrappers from the ODC, adapting the
+  construction, filename conversion/ownership and locator path handling.
+  Do not use the original fixed-looking 8-argument variadic GTK declaration
+  on Darwin ARM64: gtk_file_chooser_dialog_new is called with the four
+  named parameters and NIL first button, then gtk_dialog_add_button adds
+  buttons through a fixed ABI. The setter returns C gboolean and the
+  GLib g_filename_from_utf8 signature uses LP64 lengths/counters.
+  Gtk filename strings are separately owned by GLib and copied before
+  invoking tagged Utf; both allocations are freed. Cancellation and
+  rejected selections clear loc/name and never write a file.
+- Run run-native-lin-gtk IMAGE --rebuild --env --chooser --loop.
+  --chooser implies --dialog-loc and --dialog-paths. The new fixture
+  initializes actual GTK2, constructs modal open, save, accented save,
+  folder and cancel dialogs and responds with a GLib timer. It opens
+  Kernel.cp through the returned locator and verifies the file length;
+  save only checks the proposed filename. No displayless substitute
+  is used. Under Linux install host xvfb (user-local package extraction
+  also works) and run under Xvfb, e.g. xvfb-run -a with an ordinary Linux
+  environment. In this workspace Unix sockets were blocked, so Xvfb
+  ran with -listen tcp -nolisten local -nolisten unix and DISPLAY set
+  to 127.0.0.1:100; xdpyinfo verified the connection before tests.
+  The complete rebuild, native environment, locator, pathname, chooser
+  and Loop tests passed at two independently mapped QEMU ARM64 addresses.
+  Quartz execution remains pending; no physical Apple Silicon result is
+  inferred. Original Views/StdCmds GetSpecHook and Dialog.GetHook
+  installation, the SafeAction construction trap recovery, and the
+  remaining modal widgets are still pending for integrated LinDialog.
