@@ -1,0 +1,22 @@
+#!/bin/sh
+# Extend the user-local Pango/Cairo sysroot with target GTK2 and host Xvfb.
+set -eu
+host="$HOME/bbcp-deps"
+cross="$HOME/bbcp-cross"
+[ -f "$cross/fonts.conf" ] || { echo "Run install-debian-deps and install-debian-pango-deps first" >&2; exit 2; }
+(
+ cd "$cross/apt/archives"
+ apt-get -c "$cross/apt.conf" download \
+    libgtk2.0-0t64:arm64 libatk1.0-0t64:arm64 libgdk-pixbuf-2.0-0:arm64 \
+    libjbig0:arm64 liblerc4:arm64 libdeflate0:arm64 libjpeg62-turbo:arm64 \
+    libwebp7:arm64 libxcomposite1:arm64 libxcursor1:arm64 libxdamage1:arm64 \
+    libxfixes3:arm64 libxi6:arm64 libxinerama1:arm64 libxkbcommon0:arm64 \
+    libxml2:arm64 libxrandr2:arm64 libzstd1:arm64 libtiff6:arm64 liblzma5:arm64
+ for f in ./*.deb; do dpkg-deb -x "$f" "$cross/root"; done
+)
+(
+ cd "$host/apt/archives"
+ apt-get -c "$host/apt.conf" download xvfb:amd64 xserver-common xauth:amd64
+ for f in xvfb_*.deb xserver-common_*.deb xauth_*.deb; do dpkg-deb -x "$f" "$host/root"; done
+)
+ln -sf "$host/root/usr/bin/Xvfb" "$host/bin/Xvfb"

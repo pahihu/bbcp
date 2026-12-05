@@ -107,6 +107,9 @@ END LinGtk2Gdk.""")
             parent: GtkWindow; action: INTEGER; first_button: PString): GtkFileChooserDialog;
         PROCEDURE [ccall] gtk_dialog_add_button* (dialog: GtkDialog; text: PString; response: INTEGER): GtkWidget;
         PROCEDURE [ccall] gtk_dialog_response* (dialog: GtkDialog; response: INTEGER);
+        PROCEDURE [ccall] gtk_window_list_toplevels* (): GLib.GList;
+        PROCEDURE [ccall] gtk_file_chooser_get_type* (): SYSTEM.ADDRESS;
+        PROCEDURE [ccall] gtk_widget_get_visible* (widget: GtkWidget): INTEGER;
         PROCEDURE [ccall] gtk_file_chooser_set_current_folder* (fc: GtkDialog; folder: PString): INTEGER;
         """ + source[end:]
         old = "gtk_file_chooser_set_filename* (fc: GtkDialog; IN filename: String);"
@@ -154,7 +157,7 @@ END LinGtk2Gdk.""")
     fixed = {
         "Gtk2GLib": ("g_utf16_to_utf8", "g_locale_to_utf8", "g_free",
                       "g_filename_from_uri", "g_filename_to_utf8", "g_ascii_strcasecmp",
-                      "g_file_test", "g_error_free", "g_strfreev"),
+                      "g_file_test", "g_error_free", "g_strfreev", "g_list_free"),
         "Gtk2Pango": ("font_description_new", "font_description_set_size",
                       "font_description_get_size", "font_description_free",
                       "font_description_get_family", "font_description_get_weight", "font_description_get_style",

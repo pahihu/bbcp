@@ -19,9 +19,12 @@ run = procedure("RunDialog").replace("RunDialog(", "RunDialog*(")
 wrappers = procedure("GetIntSpec*") + "\n" + procedure("GetExtSpec*")
 wrappers = wrappers.replace("FindConverter(name,conv)", "LinDialogPaths.FindConverter(name,conv)")
 out = """MODULE LinDialogChooser;
-IMPORT SYSTEM, Dialog, Files, Stores, Converters, Utf,
+IMPORT SYSTEM, Dialog, Files, Stores, Converters, Utf, Services,
        Gtk:=LinGtk2Gtk, GLib:=LinGtk2GLib, LinDialogLoc, LinDialogPaths;
 CONST open*=0; save*=1; folder*=2;
+TYPE OpenAction = RECORD (Services.SafeAction)
+ mode: INTEGER; title: ARRAY 256 OF CHAR; dlg: Gtk.GtkFileChooserDialog
+END;
 VAR hist: ARRAY 4096 OF CHAR;
 
 PROCEDURE NewChooser*(mode: INTEGER; IN title: ARRAY OF CHAR): Gtk.GtkFileChooserDialog;
@@ -41,6 +44,20 @@ BEGIN
  END;
  RETURN dlg
 END NewChooser;
+
+PROCEDURE (VAR a: OpenAction) Do;
+BEGIN a.dlg:=NewChooser(a.mode,a.title) END Do;
+
+(* Preserve the original Services.Try boundary around GTK construction. *)
+PROCEDURE CreateProtected*(mode: INTEGER; IN title: ARRAY OF CHAR): Gtk.GtkFileChooserDialog;
+VAR a: OpenAction;
+BEGIN
+ IF LEN(title$)>=LEN(a.title) THEN RETURN NIL END;
+ a.mode:=mode; a.title:=title$; a.dlg:=NIL;
+ Services.Try(a);
+ IF a.trapped THEN RETURN NIL END;
+ RETURN a.dlg
+END CreateProtected;
 
 PROCEDURE NativeName(IN path: ARRAY OF CHAR): GLib.PString;
 VAR s: POINTER TO ARRAY OF SHORTCHAR; p: GLib.PString; res: INTEGER;
@@ -119,20 +136,23 @@ BEGIN
  IF loc.res#0 THEN loc:=NIL; name:="" END
 END Complete;
 """ + run + """
-PROCEDURE GetFileSpec*(mode: INTEGER; VAR loc: Files.Locator; VAR name: Files.Name);
-VAR title: ARRAY 64 OF CHAR; dlg: Gtk.GtkFileChooserDialog; response: INTEGER;
+PROCEDURE GetFileSpecTitle*(mode: INTEGER; IN supplied: ARRAY OF CHAR; VAR loc: Files.Locator; VAR name: Files.Name);
+VAR title: ARRAY 256 OF CHAR; dlg: Gtk.GtkFileChooserDialog; response: INTEGER;
 BEGIN
- CASE mode OF
+ IF supplied#"" THEN Dialog.MapString(supplied,title)
+ ELSE CASE mode OF
  | open: Dialog.MapString("#System:OpenFile",title)
  | save: Dialog.MapString("#System:SaveAs",title)
  | folder: Dialog.MapString("#System:Choose folder",title)
- END;
- dlg:=NewChooser(mode,title);
+ END END;
+ dlg:=CreateProtected(mode,title);
  IF dlg=NIL THEN loc:=NIL; name:=""; RETURN END;
  response:=Gtk.GTK_RESPONSE_CANCEL;
  IF Configure(dlg,mode,loc,name) THEN response:=RunDialog(dlg) END;
  Complete(mode,response,dlg,loc,name); Gtk.gtk_widget_destroy(dlg)
-END GetFileSpec;
+END GetFileSpecTitle;
+PROCEDURE GetFileSpec*(mode: INTEGER; VAR loc: Files.Locator; VAR name: Files.Name);
+BEGIN GetFileSpecTitle(mode,"",loc,name) END GetFileSpec;
 """ + wrappers + """
 BEGIN hist:=""; LinDialogLoc.Install
 END LinDialogChooser.

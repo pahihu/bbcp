@@ -3,10 +3,10 @@
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
-[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--dialog-loc] [--chooser] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--dialog-loc] [--chooser] [--dialog-hooks] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
 image=$(CDPATH= cd -- "$1" && pwd)
 shift
-rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no; dialogLoc=no; chooser=no
+rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no; dialogLoc=no; chooser=no; dialogHooks=no
 for opt in "$@"; do
     case "$opt" in
         --rebuild) rebuild=yes;;
@@ -22,6 +22,7 @@ for opt in "$@"; do
         --dialog-paths) dialogPaths=yes;;
         --dialog-loc) dialogLoc=yes;;
         --chooser) chooser=yes; dialogLoc=yes; dialogPaths=yes;;
+        --dialog-hooks) dialogHooks=yes; chooser=yes; dialogLoc=yes; dialogPaths=yes; fonts=gtk;;
         --loop) loop=yes;;
         --signals) signals=yes;;
         --signal-window) signals=yes; signalWindow=yes; fonts=gtk; ports=yes;;
@@ -150,6 +151,14 @@ if [ "$fonts" != no ]; then
     cp "$repo/Darwin/Mod/Gtk2Native.cp" "$image/"
     python3 "$repo/Dev/Arm64/export-lin-fonts.py" "$image"
     run 0 compile LinFonts.cp NativeLinFonts.cp Gtk2Native.cp NativeLinFontsStart.cp
+    if [ "$dialogHooks" = yes ]; then
+        python3 "$repo/Dev/Arm64/export-lin-backends.py" "$image"
+        python3 "$repo/Dev/Arm64/export-lin-dialog-hooks.py" "$image"
+        cp "$repo/Darwin/Mod/HostCall.cp" "$tests/NativeLinDialogHooks.cp" "$tests/NativeLinDialogHooksStart.cp" "$image/"
+        run 0 compile Console.cp StdDialog.cp StdApi.cp StdCmds.cp HostCall.cp LinDialogHooks.cp NativeLinDialogHooks.cp NativeLinDialogHooksStart.cp
+        run 0 NativeLinDialogHooksStart Run
+        if [ "$(uname -s)" = Linux ]; then run 1 NativeLinDialogHooksStart Run; fi
+    fi
     if [ "$ports" = yes ]; then
         cp "$tests/NativeLinPorts.cp" "$tests/NativeLinPortsHeadless.cp" "$image/"
         python3 "$repo/Dev/Arm64/export-lin-ports.py" "$image"

@@ -793,3 +793,37 @@ temporary C structs) when changing metadata. For the currently selected
   inferred. Original Views/StdCmds GetSpecHook and Dialog.GetHook
   installation, the SafeAction construction trap recovery, and the
   remaining modal widgets are still pending for integrated LinDialog.
+
+- LinDialogHooks extracts the original Views.GetSpecHook methods and installs
+  the same hook in Views and StdCmds. StdCmds.OpenDialog on non-Windows
+  dispatches Dialog.StdGetHook rather than GetSpecHook, so the adapter also
+  installs a StdGetHook: run the native modal chooser, set cancel and the
+  native locator/name, and defer the GetAction.Do callback through the
+  original Services queue. Never execute the completion while the dialog
+  is still open. The supplied title is mapped; the default converter
+  name is preserved. Type filtering and an interactive converter selector
+  are not yet implemented.
+- Restore the original Services.SafeAction boundary for chooser
+  construction. CreateProtected returns NIL on a caught trap; GetFileSpec
+  consequently cancels. NativeLinDialogHooks deliberately triggers a CP
+  assertion inside that boundary, verifies the trap viewer and recovery,
+  then opens more real dialogs. The original fatal message UI is still
+  pending. Do not infer recovery from arbitrary GTK native faults from
+  this synthetic assertion witness.
+- Run run-native-lin-gtk IMAGE --rebuild --env --dialog-hooks --loop on a
+  graphical GTK2 display. --dialog-hooks implies chooser, locator, path
+  and fonts. Load DarwinHostCall and LinFonts before StdCmds/TextModels.
+  The fixture calls the original Views.Old/Register (with a test ViewHook
+  that reads Kernel.cp and validates register arguments without writing),
+  checks converter lookup and cancellation, then validates accepted and
+  canceled deferred GetAction callbacks after collection and actual
+  StdCmds.OpenDialog cancellation through the non-Windows path. It does
+  not yet verify opening/saving a complete document via StdCmds.
+  The Debian 13 user-local environment can be restored using
+  install-debian-deps, install-debian-pango-deps, and the new
+  install-debian-gtk-deps. The last script installs the target GTK2
+  dependencies and host Xvfb; its package list is verified on Debian 13
+  only. A real display is required; in the sandbox use TCP Xvfb as above.
+  The complete rebuild and LinEnv, chooser, Loop, and framework-hook
+  regressions passed under ARM64 QEMU with real GTK2/Xvfb at two
+  independent mappings (font directory witness also passed).
