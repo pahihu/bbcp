@@ -1,0 +1,65 @@
+#!/bin/sh
+# Native original BlackBox text document in real GTK2, not an ABI fixture.
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+[ "$#" -ge 1 ] && [ "$#" -le 2 ] || { echo "Usage: $0 /path/to/text-interaction-image [--interactive|--fixture]" >&2; exit 2; }
+image=$(CDPATH= cd -- "$1" && pwd)
+mode=${2:-}
+case "$mode" in ""|--interactive|--fixture) ;; *) exit 2;; esac
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for m in GLibNative GObjectNative PangoNative PangoCairoNative CairoNative HostFonts HostDrawing HostPorts HostCall Gtk2Native GtkDocumentNative Gdk2Native GtkBridge GtkDocument; do
+ cp "$repo/Darwin/Mod/$m.cp" "$image/"
+done
+case "$(uname -s):$(uname -m)" in
+ Darwin:arm64)
+    [ "$mode" != --fixture ] || { echo "Fixture only supported on Linux" >&2; exit 2; }
+    make -C "$repo/Darwin/arm64" kernel-shared BUILD="$image"
+    prepare() { chmod +x "$image/bbcp-command.macho"; codesign --verify --strict "$image/bbcp-command.macho"; }
+    run() ( shift; cd "$image"; ./bbcp-command.macho "$@" );;
+ Linux:*)
+    if [ -z "${FONTCONFIG_FILE:-}" ] && [ -f "$HOME/bbcp-cross/fonts.conf" ]; then
+        export FONTCONFIG_FILE="$HOME/bbcp-cross/fonts.conf"
+    fi
+    cc=${AARCH64_DYNAMIC_CC:-aarch64-linux-gnu-gcc}
+    if [ -z "${AARCH64_DYNAMIC_CC:-}" ] && [ -x "$HOME/bbcp-cross/cc-dynamic" ]; then
+        cc="$HOME/bbcp-cross/cc-dynamic"
+        QEMU_AARCH64=${QEMU_AARCH64:-$HOME/bbcp-cross/qemu-dynamic}
+    fi
+    [ "$(uname -m)" != aarch64 ] || cc=${AARCH64_DYNAMIC_CC:-cc}
+    prepare() {
+    rm -rf "$work/audit"
+    python3 "$tests/check-linked-macho.py" "$image/bbcp-command.macho" "$work/audit"
+    "$cc" -O2 -fno-omit-frame-pointer -I"$repo/Darwin/arm64" -I"$work/audit" \
+        "$tests/command-macho-run.c" "$repo/Darwin/arm64/bootimage.c" \
+        "$repo/Darwin/arm64/kernel.c" "$repo/Darwin/arm64/platform.c" \
+        "$repo/Darwin/arm64/foreign.c" "$repo/Darwin/arm64/bootstrap.c" \
+        -lffi -ldl -lm -pthread -o "$work/audit/run"
+    }
+    run() (
+        cd "$image"
+        if [ "$(uname -m)" = aarch64 ]; then
+            "$work/audit/run" "$work/audit/mapped.bin" "$@"
+        else
+            "${QEMU_AARCH64:-qemu-aarch64}" "$work/audit/run" "$work/audit/mapped.bin" "$@"
+        fi
+    );;
+ *) echo "Unsupported host" >&2; exit 1;;
+esac
+prepare
+if [ "$mode" = --fixture ]; then
+ "$cc" -O2 -shared -fPIC "$tests/gtk-document-fixture.c" -Wl,--no-as-needed -l:libcairo.so.2 -l:libgobject-2.0.so.0 -o "$work/gtk-document-fixture.so"
+ export BBCP_GTK2_LIBRARY="$work/gtk-document-fixture.so"
+ export BBCP_GDK2_LIBRARY="$work/gtk-document-fixture.so"
+ export BBCP_GOBJECT_LIBRARY="$work/gtk-document-fixture.so"
+ echo "GTK2 ABI fixture with real Cairo raster target (no desktop display)"
+fi
+run 0 compile GLibNative.cp GObjectNative.cp PangoNative.cp PangoCairoNative.cp CairoNative.cp HostFonts.cp HostDrawing.cp HostPorts.cp HostCall.cp
+run 0 compile Gtk2Native.cp GtkDocumentNative.cp Gdk2Native.cp GtkBridge.cp GtkDocument.cp
+if [ "$mode" = --interactive ]; then
+ run 0 DarwinGtkDocument Run
+else
+ run 0 DarwinGtkDocument Smoke
+ if [ "$(uname -s)" = Linux ]; then run 1 DarwinGtkDocument Smoke; fi
+fi

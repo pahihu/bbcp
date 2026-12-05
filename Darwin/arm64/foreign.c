@@ -53,6 +53,15 @@ int bbcp_kernel_load_library(long long address, int count)
             path = "libgtk-x11-2.0.so.0";
 #endif
         }
+    } else if (!strcmp(name, "gdk2")) {
+        path = getenv("BBCP_GDK2_LIBRARY");
+        if (!path || !*path) {
+#ifdef __APPLE__
+            path = "libgdk-quartz-2.0.0.dylib";
+#else
+            path = "libgdk-x11-2.0.so.0";
+#endif
+        }
     } else if (!strcmp(name, "gobject2")) {
         path = getenv("BBCP_GOBJECT_LIBRARY");
         if (!path || !*path) {
@@ -129,4 +138,29 @@ long long bbcp_kernel_library_symbol(long long library, int library_count,
     void *address = dlsym(p->handle, name);
     if (dlerror() != NULL) return 0;
     return (long long)(uintptr_t)address;
+}
+
+/* GTK2 expose-event returns gboolean, whereas the native CP callback
+ * subset currently supports only void with pointer-sized parameters.
+ * Adapt exactly this signature, without storing a managed CP pointer.
+ * The widget owns the connection; destroy it before unloading CP code. */
+typedef void (*ExposeCallback)(void *, void *, void *);
+static int gtk_expose(void *widget, void *event, void *data)
+{
+    ((ExposeCallback)data)(widget, event, NULL);
+    return 1;
+}
+
+long long bbcp_gtk_connect_expose(long long widget, long long callback)
+{
+    Library *p = find("gobject2");
+    if (!p || !widget || !callback) return 0;
+    typedef void (*GCallback)(void);
+    typedef void (*GClosureNotify)(void *, void *);
+    typedef unsigned long (*Connect)(void *, const char *, GCallback,
+                                    void *, GClosureNotify, int);
+    Connect connect = (Connect)dlsym(p->handle, "g_signal_connect_data");
+    if (!connect) return 0;
+    return (long long)connect((void *)(uintptr_t)widget, "expose-event", (GCallback)gtk_expose,
+                              (void *)(uintptr_t)callback, NULL, 0);
 }

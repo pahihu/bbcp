@@ -377,3 +377,33 @@ temporary C structs) when changing metadata. For the currently selected
   exact pixels in all four diagonal scroll directions, repeated restores,
   outside-clip preservation and filled/outlined geometry. Real GTK input,
   cursor changes and window presentation remain pending.
+
+- The raster stage was reported passing on physical Apple Silicon. The
+  following GTK2 document stage uses DarwinGtkDocument, an original
+  TextModels/Views/Documents model and a GTK2 drawing area. The Cairo image
+  backing store uses 72-DPI pixel coordinates and is replaced on resize;
+  HostPorts.Rebind preserves the original root and rider references.
+  A narrowly typed C expose-event adapter translates GTK's gboolean
+  result to the existing CP void/pointer callback convention. No managed
+  CP reference crosses the GObject boundary. Destroy the widget before
+  releasing the document or unloading its callback module.
+- Run Check/DarwinArm64/run-native-gtk-document /path/to/text-interaction-image
+  on Apple Silicon with GTK2/Quartz available and an interactive desktop.
+  It compiles with the existing image, checks expose, native text pixels,
+  window resize and destroy, and closes automatically. Add --interactive
+  to keep the original TextView displayed until the window is closed.
+  BBCP_GTK2_LIBRARY and BBCP_GDK2_LIBRARY override Quartz/X11 sonames.
+  On Linux use a real GTK2 target library and an accessible X server.
+  Explicit --fixture uses a GTK/GDK ABI witness with a real Cairo image
+  target, verifies actual presented pixels and boolean callback return,
+  and runs under QEMU at two independent slides. It is not a real window
+  or proof of Quartz rendering. The restricted workspace loaded actual
+  GTK2 but could not connect to a display server.
+- DarwinHostCall is the initial reflective Dialog.Call hook for exported
+  parameterless CP commands, including TextControllers.Install during
+  TextViews initialization. It returns failure for invalid targets and
+  does not implement StdInterpreter parameter syntax or GUI error dialogs.
+  Native text-controller installation is asserted by the GTK document
+  witness. The window adapter remains read-only: event routing, caret
+  updates, keyboard/Unicode, mouse tracking, menus, cursor management,
+  document focus/activation and multiple windows are future work.

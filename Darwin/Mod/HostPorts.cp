@@ -224,6 +224,12 @@ BEGIN
  ASSERT((cr#0)&(w>0)&(h>0)); NEW(p); p.Init(Ports.point,Ports.screen);
  p.cr:=cr; p.SetSize(w,h); RETURN p
 END Attach;
+PROCEDURE Rebind*(p: Port; cr: S.ADDRESS; w,h: INTEGER);
+(* Replace the borrowed raster without invalidating existing riders. *)
+BEGIN
+ ASSERT((p.cr#0)&(cr#0)&(w>0)&(h>0)&~p.buffering&(p.snapshot=0));
+ p.cr:=cr; p.SetSize(w,h)
+END Rebind;
 PROCEDURE Detach*(p: Port);
 BEGIN ASSERT(~p.buffering); IF p.snapshot#0 THEN C.SurfaceDestroy(p.snapshot); p.snapshot:=0 END; p.cr:=0 END Detach;
 END DarwinHostPorts.
