@@ -1590,8 +1590,11 @@ The new `DevCPCommand` module supplies the typed entry
 `DevCPMachO.WriteCommandImage(im, fileName, "DevCPCommand")`.
 The entry stub preserves the native C argument registers across all
 statically linked module initializers and calls this CP procedure.
-The old `WriteImage` witness entry remains unchanged. The raw C vector
-is not installed into the incompatible CP `Kernel.BootInfo.argv` field.
+The old `WriteImage` witness entry remains unchanged. The command startup now also writes argc and the raw C argv vector into
+the original untagged Kernel.BootInfo record before module initialization
+(argv at byte 8, argc at byte 16). The native LinEnv adapter explicitly
+reads the raw pointer array and copies NUL-terminated bytes into managed
+arrays before calling Utf; no managed-array descriptor is assumed.
 
 The headless executable accepts:
 

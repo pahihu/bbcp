@@ -1,0 +1,47 @@
+MODULE NativeLinEnv;
+IMPORT SYSTEM, Kernel, LinEnv, Dialog, Log:=DevCompilerLog;
+TYPE GetParHook=POINTER TO RECORD (Dialog.GetParHook) END;
+PROCEDURE (h: GetParHook) GetPar(IN key: ARRAY OF CHAR; OUT val: ARRAY OF CHAR; OUT res: INTEGER);
+BEGIN LinEnv.GetPar(key,val,res) END GetPar;
+PROCEDURE Run*;
+ VAR argv: ARRAY 7 OF SYSTEM.ADDRESS;
+ prog,a,b,c,d,e,f: ARRAY 64 OF SHORTCHAR;
+ value: ARRAY 128 OF CHAR; tiny: ARRAY 4 OF CHAR; res: INTEGER; h: GetParHook; ptr: SYSTEM.ADDRESS; ch: SHORTCHAR;
+BEGIN
+ prog:="bbcp"; a:="-BBCP_ENV_WITNESS"; b:="command"; c:="--count=42";
+ d:="-flag"; e:="--empty="; f:="--accent=  ";
+ f[9]:=0C3X; f[10]:=0A1X; f[11]:=0X;
+ argv[0]:=SYSTEM.ADR(prog[0]); argv[1]:=SYSTEM.ADR(a[0]); argv[2]:=SYSTEM.ADR(b[0]);
+ argv[3]:=SYSTEM.ADR(c[0]); argv[4]:=SYSTEM.ADR(d[0]); argv[5]:=SYSTEM.ADR(e[0]); argv[6]:=SYSTEM.ADR(f[0]);
+ Log.String("LinEnv command"); Log.Ln;
+ LinEnv.GetParFrom(7,SYSTEM.ADR(argv),"BBCP_ENV_WITNESS",value,res);
+ ASSERT((res=0)&(value="command"));
+ Log.String("LinEnv count"); Log.Ln;
+ LinEnv.GetParFrom(7,SYSTEM.ADR(argv),"count",value,res); ASSERT((res=0)&(value="42"));
+ Log.String("LinEnv flag"); Log.Ln;
+ LinEnv.GetParFrom(7,SYSTEM.ADR(argv),"flag",value,res); ASSERT((res=0)&(value=""));
+ Log.String("LinEnv empty"); Log.Ln;
+ LinEnv.GetParFrom(7,SYSTEM.ADR(argv),"empty",value,res); ASSERT((res=0)&(value=""));
+ Log.String("LinEnv accent"); Log.Ln;
+ LinEnv.GetParFrom(7,SYSTEM.ADR(argv),"accent",value,res); ASSERT((res=0)&(value[0]=00E1X)&(value[1]=0X));
+ Log.String("LinEnv truncated"); Log.Ln;
+ LinEnv.GetParFrom(7,SYSTEM.ADR(argv),"BBCP_ENV_WITNESS",tiny,res); ASSERT((res=1)&(tiny="com"));
+ Log.String("LinEnv environment"); Log.Ln;
+ LinEnv.GetParFrom(0,0,"BBCP_ENV_WITNESS",value,res); ASSERT((res=0)&(value="environment"));
+ Log.String("LinEnv missing"); Log.Ln;
+ LinEnv.GetParFrom(0,0,"BBCP_ENV_WITNESS_MISSING",value,res); ASSERT((res=2)&(value=""));
+ Log.String("LinEnv boot info"); Log.Ln;
+ ASSERT(Kernel.bootInfo#NIL); Log.Int(Kernel.bootInfo.argc); Log.Ln; ASSERT(Kernel.bootInfo.argc=3);
+ ASSERT(Kernel.bootInfo.argv#NIL);
+ SYSTEM.GET(SYSTEM.VAL(SYSTEM.ADDRESS,Kernel.bootInfo.argv)+8,ptr);
+ SYSTEM.GET(ptr,ch); ASSERT(ch="N");
+ SYSTEM.GET(SYSTEM.VAL(SYSTEM.ADDRESS,Kernel.bootInfo.argv)+16,ptr);
+ SYSTEM.GET(ptr,ch); ASSERT(ch="R");
+ Log.String("LinEnv hook"); Log.Ln;
+ NEW(h); Dialog.SetGetParHook(h);
+ Dialog.GetPar("BBCP_ENV_WITNESS",value,res); ASSERT((res=0)&(value="environment"));
+ Kernel.Collect;
+ Dialog.GetPar("BBCP_ENV_WITNESS",value,res); ASSERT((res=0)&(value="environment"));
+ Log.String("Original LinEnv: native BootInfo, option precedence, Unicode, truncation and Dialog parameter hook OK"); Log.Ln
+END Run;
+END NativeLinEnv.

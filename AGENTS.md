@@ -695,7 +695,7 @@ temporary C structs) when changing metadata. For the currently selected
   requested by the user. Rebuild the compiler where necessary and give the
   complete CLI on the original foundation archive. Do not substitute
   compile-only coverage for runtime evidence.
-- Keep Check/DarwinArm64/APPLE-SILICON-TESTS.md updated with pending physical
+- Keep Check/bbcp-apple-silicon-tests.md updated with pending physical
   tests so the user can batch them when Apple Silicon is available. Do
   not ask the user to test each intermediate patch in isolation.
 - LinClipboard is now exported from the unchanged original ODC, with
@@ -714,3 +714,22 @@ temporary C structs) when changing metadata. For the currently selected
   window system remain physical checks. The original Utf module handles
   BMP text, not full Unicode scalar/surrogate-pair conversion. Do not
   claim interprocess clipboard paste or supplementary Unicode support.
+
+- Keep the cumulative Apple Silicon runbook at Check/bbcp-apple-silicon-tests.md
+  (user's chosen location), updating it in each patch. LinEnv is the first
+  LinDialog dependency port: reuse the original option parser and Utf
+  result codes, read the raw native BootInfo argv vector and resolve
+  getenv through libc (libSystem on Darwin, libc.so.6 on Linux).
+  The direct Mach-O writer now emits startup stores for argv@8, argc@16
+  before module initializers, preserving the original BootInfo layout.
+  The --rebuild path must compile CPMachO.cp and relink twice because the
+  first linker invocation still uses the statically loaded previous
+  writer. NativeLinEnv tests synthetic -key value and --key=value
+  argument vectors, flag/empty values, env fallback and precedence,
+  missing/truncated values, UTF-8 and the actual native BootInfo fields,
+  then installs a test Dialog.GetParHook using the same LinEnv delegation
+  as original LinDialog. Both real AArch64 mappings passed. The headless
+  compiler dispatcher still accepts only Module [Command] or compile;
+  the synthetic vector verifies the eventual GUI startup option parser.
+  LinDialog's remaining modal widgets, platform file locator, status
+  menu, external-process and beep hooks have not yet been ported.

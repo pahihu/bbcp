@@ -312,7 +312,7 @@ BEGIN
   END
  END;
  (* Prelink original Kernel.Module list and import reference counts.
-    BootInfo is a static untagged record, with no command line for now. *)
+    BootInfo is a static untagged record; command startup fills argc/argv. *)
  head:=0;
  FOR i:=0 TO n DIV 4-1 DO
   desc:=map[4*i+1].off;
@@ -339,7 +339,12 @@ BEGIN
  ELSE
   W(data^,p,0A9BE7BFDH); (* stp fp,lr,[sp,#-32]! *)
   W(data^,p,0A90153F3H); (* stp x19,x20,[sp,#16] *)
-  W(data^,p,0AA0003F3H); W(data^,p,0AA0103F4H) (* mov x19,x0; mov x20,x1 *)
+  W(data^,p,0AA0003F3H); W(data^,p,0AA0103F4H); (* mov x19,x0; mov x20,x1 *)
+  (* BootInfo uses untagged C string pointers, with argv@8 and argc@16.
+     Populate the native vector before the first module initializer. *)
+  W(data^,p,A64.PageAddress(9,boot DIV 4096-p DIV 4096));
+  W(data^,p,A64.LoadStore(FALSE,FALSE,8,20,9,boot MOD 4096+8));
+  W(data^,p,A64.LoadStore(FALSE,FALSE,4,19,9,boot MOD 4096+16))
  END;
  W(data^,p,910003FDH);
  FOR i:=0 TO n DIV 4-1 DO

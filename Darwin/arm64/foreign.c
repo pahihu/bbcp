@@ -125,10 +125,11 @@ int bbcp_kernel_load_library(long long address, int count)
     }
 #ifdef __APPLE__
     /* Darwin's libm entry points are exported by libSystem. */
-    if (!strcmp(name, "libSystem") || !strcmp(name, "libm"))
+    if (!strcmp(name, "libSystem") || !strcmp(name, "libm") || !strcmp(name, "libc"))
         path = "/usr/lib/libSystem.B.dylib";
 #elif defined(__linux__)
     if (!strcmp(name, "libm")) path = "libm.so.6";
+    if (!strcmp(name, "libc")) path = "libc.so.6";
 #endif
     Library *p = calloc(1, sizeof *p);
     if (!p) return 0;
