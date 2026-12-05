@@ -482,3 +482,22 @@ temporary C structs) when changing metadata. For the currently selected
   unsupported foreign call (Pango ccall16 remains a likely cause). Next
   implement the safe foreign ABI subset needed by LinFonts rather than
   replacing the font module. Physical macOS testing remains pending.
+
+- The shared GTK2 font ABI stage adds a deliberately narrow foreign
+  parameter rule in DevCPVarm64: an IN untagged one-dimensional CHAR or
+  SHORTCHAR array is a single C address, not a CP open-array pair. Character
+  widths must agree; no writable raw arrays or aggregate value parameters
+  are enabled. The ordinary tagged CP open-array ABI is unchanged.
+  The audited fixed-prototype Pango/PangoCairo export list now includes
+  font family, style, weight, absolute size, context/metrics and layout
+  operations; true variadic declarations remain untouched.
+  Run `Check/DarwinArm64/run-native-lin-gtk /path/to/text-interaction-image --rebuild`
+  to rebuild and relink the native headless backend (checking its OSF),
+  then exercise literal and variable family strings, real Pango metrics,
+  layout measurement and Cairo rendering without a display.
+  The rebuilt compiler and witness passed Linux/AArch64 at two mappings.
+  The original LinFonts probe advances from Init to SStringWidth
+  (unsupported parameter). General nullable OUT records, pointer
+  conversions, GLib conversion arguments and concatenation still need
+  work before the full original font module can run. Physical Quartz
+  remains untested.

@@ -1,12 +1,16 @@
 MODULE NativeLinGtk;
 IMPORT SYSTEM, Gdk:=LinGtk2Gdk, Gtk:=LinGtk2Gtk, GObject:=LinGtk2GObject,
- Pango:=LinGtk2Pango, Cairo:=LinCairo,
+ Pango:=LinGtk2Pango, Cairo:=LinCairo, CP:=LinCairoPango,
  Log:=DevCompilerLog;
+TYPE CString = POINTER TO ARRAY [untagged] OF SHORTCHAR;
 PROCEDURE Run*;
  VAR typ: GObject.GType; desc: Pango.PangoFontDescription;
  surface: Cairo.cairo_surface_t; context: Cairo.cairo_t;
  key: Gdk.GdkEventKeyDesc; color: Gdk.GdkColor; selection: Gtk.GtkSelectionData;
  base: SYSTEM.ADDRESS;
+ layout: Pango.PangoLayout; pc: Pango.PangoContext;
+ metrics: Pango.PangoFontMetrics; w,h: INTEGER;
+ sample: ARRAY 8 OF SHORTCHAR;
 BEGIN
  base:=SYSTEM.ADR(key);
  ASSERT(SYSTEM.ADR(key.window)-base=8);
@@ -36,8 +40,37 @@ BEGIN
  context:=Cairo.cairo_create(surface);
  Cairo.cairo_translate(context, 3.25, 4.5);
  ASSERT(Cairo.cairo_status(context)=0);
+ layout:=CP.pango_cairo_create_layout(context);
+ ASSERT(layout#NIL);
+ pc:=Pango.layout_get_context(layout);
+ ASSERT(pc#NIL);
+ desc:=Pango.font_description_new();
+ Pango.font_description_set_absolute_size(desc, 12.0 * 1024);
+ ASSERT(Pango.font_description_get_size(desc)=12288);
+ Pango.font_description_set_family(desc,"Sans");
+ ASSERT(Pango.font_description_get_family(desc)[0]="S");
+ sample:="Serif";
+ Pango.font_description_set_family(desc,sample);
+ ASSERT(Pango.font_description_get_family(desc)[2]="r");
+ Pango.font_description_set_weight(desc, 700);
+ ASSERT(Pango.font_description_get_weight(desc)=700);
+ metrics:=Pango.context_get_metrics(pc,desc,Pango.context_get_language(pc));
+ ASSERT(metrics#NIL);
+ ASSERT(Pango.font_metrics_get_ascent(metrics)>0);
+ ASSERT(Pango.font_metrics_get_descent(metrics)>=0);
+ ASSERT(Pango.font_metrics_get_approximate_char_width(metrics)>0);
+ Pango.font_metrics_unref(metrics);
+ sample:="Hello";
+ Pango.layout_set_font_description(layout,desc);
+ Pango.layout_set_text(layout,SYSTEM.VAL(CString,SYSTEM.ADR(sample)),5);
+ Pango.layout_get_pixel_size(layout,w,h);
+ ASSERT((w>0)&(h>0));
+ CP.pango_cairo_show_layout(context,layout);
+ ASSERT(Cairo.cairo_status(context)=0);
+ GObject.g_object_unref(layout);
+ Pango.font_description_free(desc);
  Cairo.cairo_destroy(context);
  Cairo.cairo_surface_destroy(surface);
- Log.String("Original Lin GTK2 interfaces: LP64 offsets, key conversion, GType, Pango and Cairo OK"); Log.Ln
+ Log.String("Original Lin GTK2 interfaces: LP64 offsets, GType, raw C strings, Pango metrics and Cairo layout OK"); Log.Ln
 END Run;
 END NativeLinGtk.

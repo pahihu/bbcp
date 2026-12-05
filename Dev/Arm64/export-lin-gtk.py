@@ -35,7 +35,17 @@ for name, variant, soname, alias in interfaces:
     # Only audited fixed-prototype calls, not the variadic GTK declarations.
     fixed = {
         "Gtk2Pango": ("font_description_new", "font_description_set_size",
-                      "font_description_get_size", "font_description_free"),
+                      "font_description_get_size", "font_description_free",
+                      "font_description_get_family", "font_description_get_weight", "font_description_get_style",
+                      "font_description_set_family", "font_description_set_style", "font_description_set_weight",
+                      "font_description_set_absolute_size",
+                      "context_get_language", "context_get_metrics",
+                      "font_metrics_get_ascent", "font_metrics_get_descent",
+                      "font_metrics_get_approximate_char_width", "font_metrics_unref",
+                      "layout_new", "layout_get_context", "layout_set_text", "layout_set_font_description",
+                      "layout_get_pixel_size", "layout_get_line"),
+        "CairoPango": ("pango_cairo_create_layout", "pango_cairo_show_layout",
+                       "pango_cairo_show_layout_line"),
         "Cairo": ("cairo_image_surface_create", "cairo_surface_status",
                   "cairo_create", "cairo_translate", "cairo_status",
                   "cairo_destroy", "cairo_surface_destroy"),

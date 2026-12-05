@@ -607,13 +607,21 @@ MODULE DevCPVarm64;
 	BEGIN RETURN Scalar(t) & ~(t.form = T.ProcTyp) & ((t.form # T.Pointer) OR t.untagged)
 	END ForeignScalar;
 
+	(* A C const character array has only an address, no CP length.
+	   Keep this subset read-only and exclude aggregate value arguments. *)
+	PROCEDURE ForeignString(f: T.Object): BOOLEAN;
+	BEGIN
+		RETURN (f.mode = varPar) & (f.vis = inPar) & RawView(f.typ) &
+			(f.typ.BaseTyp.form IN {T.Char8,T.Char16})
+	END ForeignString;
+
 	PROCEDURE ForeignSignature(p: T.Object): BOOLEAN;
 		VAR f: T.Object;
 	BEGIN
 		IF (p.sysflag # ccall) OR ((p.typ.form # T.NoTyp) & ~ForeignScalar(p.typ)) THEN RETURN FALSE END;
 		f := p.link;
 		WHILE f # NIL DO
-			IF ~(f.mode IN {var,varPar}) OR (f.sysflag # 0) OR ~ForeignScalar(f.typ) THEN RETURN FALSE END;
+			IF ~(f.mode IN {var,varPar}) OR (f.sysflag # 0) OR ~(ForeignScalar(f.typ) OR ForeignString(f)) THEN RETURN FALSE END;
 			f := f.link
 		END;
 		RETURN TRUE
@@ -708,6 +716,19 @@ MODULE DevCPVarm64;
 			Error("unsupported method receiver"); RETURN -1
 		END;
 		WHILE (arg # NIL) & ~failed DO
+			IF (p # NIL) & Foreign(p) & (formal # NIL) & ForeignString(formal) THEN
+				IF (i >= maxArgs) OR (StringWidth(arg) # Bytes(formal.typ.BaseTyp)) THEN
+					Error("unsupported foreign string parameter"); RETURN -1
+				END;
+				IF StringNode(arg).class = nConst THEN
+					StringLiteral(StringNode(arg),id,length); IF failed THEN RETURN -1 END;
+					C.FreeValue(alloc,length)
+				ELSE id := Address(StringNode(arg)); IF failed THEN RETURN -1 END
+				END;
+				list[i].id := id; list[i].floating := FALSE; list[i].signed := FALSE;
+				C.PlaceScalar(a,FALSE,8,list[i].loc);
+				INC(i); arg := arg.link; formal := formal.link
+			ELSE
 			IF (i >= maxArgs) OR (formal = NIL) OR ~(formal.mode IN {var,varPar}) OR
 				~(Storage(formal.typ) OR OpenView(formal.typ)) OR ((formal.typ.form # arg.typ.form) & ~((formal.typ.form IN {T.Pointer,T.ProcTyp}) & (arg.typ.form = T.NilTyp)) &
 					~((formal.typ.form = T.ProcTyp) & (arg.class = nProc)) & ~(Integral(formal.typ) & Integral(arg.typ)) &
@@ -841,6 +862,7 @@ MODULE DevCPVarm64;
 				C.Unpin(alloc,tag); C.FreeValue(alloc,tag); C.Unpin(alloc,callee)
 			END;
 			INC(i); arg := arg.link; formal := formal.link
+			END
 		END;
 		IF formal # NIL THEN Error("missing parameter"); RETURN -1 END;
 		C.FlushValues(alloc); bytes := C.StackArgBytes(a); C.AdjustSP(code,TRUE,bytes);
