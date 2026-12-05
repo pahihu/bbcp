@@ -573,3 +573,15 @@ temporary C structs) when changing metadata. For the currently selected
   It does not test the window drawing operations. Next port LinBackends
   with its original LinFileDrops, Gtk2Util, Gtk2Keysyms, StdDialog and
   StdMenuTool dependencies and typed GTK signal callbacks.
+
+- Physical macOS LinPorts test reached the first black-versus-white
+  assertion (BRK #0); buffered white, unbuffered black and buffered black
+  all returned zero using GdkImage. The user reports an LG UltraFine
+  scaled display. Do not assume a production drawing bug yet. The next
+  witness uses GdkPixbuf RGB byte readback, flushes GDK, compares offscreen
+  pixmap color allocation and explicit RGB foreground with window drawing
+  and keeps the pixel assertions. The direct GTK2 C reference in
+  Check/DarwinArm64/gtk-readback-reference.c prints allocation/drawable
+  sizes and both pixel APIs, independent of the CP ABI. The headless
+  test verifies actual GdkPixbuf byte values and foreign lookup, but
+  native Quartz readback remains unverified.

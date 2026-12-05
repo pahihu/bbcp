@@ -1,17 +1,76 @@
 MODULE NativeLinPorts;
-IMPORT Kernel, Ports, Fonts, LinPorts, LinFonts, Gtk:=LinGtk2Gtk,
- Gdk:=LinGtk2Gdk, Log:=DevCompilerLog;
-PROCEDURE Pixel(da: Gtk.GtkDrawingArea; x,y: INTEGER): INTEGER;
+IMPORT SYSTEM, Kernel, Ports, Fonts, LinPorts, LinFonts, Gtk:=LinGtk2Gtk,
+ Gdk:=LinGtk2Gdk, GObject:=LinGtk2GObject, Log:=DevCompilerLog;
+PROCEDURE RawPixel(drawable: Gdk.GdkDrawable; x,y: INTEGER): INTEGER;
  VAR image: Gdk.GdkImage; result: INTEGER;
 BEGIN
- image:=Gdk.gdk_drawable_get_image(da.window,x,y,1,1);
- ASSERT(image#NIL,20);
+ Gdk.gdk_flush;
+ image:=Gdk.gdk_drawable_get_image(drawable,x,y,1,1);
+ IF image=NIL THEN RETURN -1 END;
  result:=Gdk.gdk_image_get_pixel(image,0,0);
  Gdk.gdk_image_unref(image);
  RETURN result
+END RawPixel;
+
+PROCEDURE RGBPixel(drawable: Gdk.GdkDrawable; x,y: INTEGER): INTEGER;
+ VAR pixbuf: Gdk.GdkPixbuf; pixels: Gdk.RGBBytes; result: INTEGER; cm: Gdk.GdkColormap;
+BEGIN
+ Gdk.gdk_flush;
+ cm:=Gdk.gdk_drawable_get_colormap(drawable);
+ IF cm=NIL THEN cm:=Gdk.gdk_colormap_get_system() END;
+ pixbuf:=Gdk.gdk_pixbuf_get_from_drawable(NIL,drawable,cm,x,y,0,0,1,1);
+ IF pixbuf=NIL THEN RETURN -1 END;
+ ASSERT(Gdk.gdk_pixbuf_get_n_channels(pixbuf)>=3);
+ pixels:=Gdk.gdk_pixbuf_get_pixels(pixbuf); ASSERT(pixels#NIL);
+ result:=ORD(pixels[0])*65536+ORD(pixels[1])*256+ORD(pixels[2]);
+ GObject.g_object_unref(pixbuf);
+ RETURN result
+END RGBPixel;
+
+PROCEDURE Pixel(da: Gtk.GtkDrawingArea; x,y: INTEGER): INTEGER;
+ VAR result: INTEGER;
+BEGIN
+ result:=RGBPixel(da.window,x,y);
+ ASSERT(result>=0,20);
+ RETURN result
 END Pixel;
+
 PROCEDURE ReportPixel(IN name: ARRAY OF CHAR; value: INTEGER);
 BEGIN Log.String(name); Log.Int(value); Log.Ln END ReportPixel;
+
+PROCEDURE PixmapProbe(da: Gtk.GtkDrawingArea);
+ VAR map: Gdk.GdkPixmap; gc: Gdk.GdkGC; color: Gdk.GdkColor;
+  cm: Gdk.GdkColormap; ok: BOOLEAN; white,black: INTEGER;
+BEGIN
+ map:=Gdk.gdk_pixmap_new(da.window,16,16,-1); ASSERT(map#NIL);
+ gc:=Gdk.gdk_gc_new(map); ASSERT(gc#NIL);
+ cm:=Gdk.gdk_colormap_get_system();
+ color.red:=-1; color.green:=-1; color.blue:=-1;
+ ok:=Gdk.gdk_colormap_alloc_color(cm,color,1,1); ASSERT(ok);
+ ReportPixel("Pixmap allocated white pixel: ",color.pixel);
+ Gdk.gdk_gc_set_foreground(gc,color);
+ Gdk.gdk_draw_rectangle(map,gc,1,0,0,16,16);
+ ReportPixel("Pixmap white GdkImage: ",RawPixel(map,8,8));
+ white:=RGBPixel(map,8,8); ReportPixel("Pixmap white RGB: ",white);
+ color.red:=0; color.green:=0; color.blue:=0;
+ ok:=Gdk.gdk_colormap_alloc_color(cm,color,1,1); ASSERT(ok);
+ ReportPixel("Pixmap allocated black pixel: ",color.pixel);
+ Gdk.gdk_gc_set_foreground(gc,color);
+ Gdk.gdk_draw_rectangle(map,gc,1,0,0,16,16);
+ ReportPixel("Pixmap black GdkImage: ",RawPixel(map,8,8));
+ black:=RGBPixel(map,8,8); ReportPixel("Pixmap black RGB: ",black);
+ IF (white<0) OR (black<0) OR (white=black) THEN
+  color.red:=-1; color.green:=-1; color.blue:=-1;
+  Gdk.gdk_gc_set_rgb_fg_color(gc,color);
+  Gdk.gdk_draw_rectangle(map,gc,1,0,0,16,16);
+  ReportPixel("Pixmap explicit RGB white: ",RGBPixel(map,8,8));
+  color.red:=0; color.green:=0; color.blue:=0;
+  Gdk.gdk_gc_set_rgb_fg_color(gc,color);
+  Gdk.gdk_draw_rectangle(map,gc,1,0,0,16,16);
+  ReportPixel("Pixmap explicit RGB black: ",RGBPixel(map,8,8))
+ END;
+ Gdk.gdk_gc_unref(gc); GObject.g_object_unref(map)
+END PixmapProbe;
 PROCEDURE Run*;
  VAR win: Gtk.GtkWindow; da: Gtk.GtkDrawingArea; p: LinPorts.Port; rd: LinPorts.Rider;
  pts: ARRAY 4 OF Ports.Point; f: Fonts.Font; w,h,i,j,res,white,black,mark,x: INTEGER;
@@ -25,27 +84,31 @@ BEGIN
  i:=0;
  WHILE Gtk.gtk_events_pending() & (i<100) DO j:=Gtk.gtk_main_iteration(); INC(i) END;
  ASSERT(da.window#NIL);
+ PixmapProbe(da);
  NEW(p); p.Init(LinFonts.pixel,FALSE); p.SetDA(da); p.SetSize(160,120);
  p.GetSize(w,h); ASSERT((w=160)&(h=120));
  rd:=p.NewRider(); ASSERT(rd.Base()=p); rd.SetRect(0,0,160,120);
  p.OpenBuffer(0,0,160,120);
  rd.DrawRect(0,0,160,120,Ports.fill,Ports.white);
  p.CloseBuffer;
- white:=Pixel(da,10,10);
- ReportPixel("LinPorts buffered white pixel: ",white);
+ white:=RGBPixel(da.window,10,10);
+ ReportPixel("LinPorts buffered white RGB: ",white);
+ ReportPixel("LinPorts buffered white GdkImage: ",RawPixel(da.window,10,10));
  rd.DrawRect(10,10,40,40,Ports.fill,Ports.black);
- black:=Pixel(da,20,20);
- ReportPixel("LinPorts unbuffered black pixel: ",black);
+ black:=RGBPixel(da.window,20,20);
+ ReportPixel("LinPorts unbuffered black RGB: ",black);
+ ReportPixel("LinPorts unbuffered black GdkImage: ",RawPixel(da.window,20,20));
  IF black=white THEN
   (* Quartz may defer direct window drawing. Test the normal paint
      lifecycle explicitly, without accepting identical pixel values. *)
   p.OpenBuffer(10,10,40,40);
   rd.DrawRect(10,10,40,40,Ports.fill,Ports.black);
   p.CloseBuffer;
-  black:=Pixel(da,20,20);
-  ReportPixel("LinPorts buffered black pixel: ",black)
+  black:=RGBPixel(da.window,20,20);
+  ReportPixel("LinPorts buffered black RGB: ",black);
+  ReportPixel("LinPorts buffered black GdkImage: ",RawPixel(da.window,20,20))
  END;
- ASSERT(black#white,21);
+ ASSERT((black>=0)&(white>=0)&(black#white),21);
  ASSERT(Pixel(da,5,5)=white);
  Log.String("LinPorts clipping"); Log.Ln;
  rd.SetRect(10,10,40,40);

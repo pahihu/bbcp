@@ -39,6 +39,28 @@ for name, variant, soname, alias in interfaces:
             old = f"PROCEDURE [ccall] {proc}("
             assert source.count(old) == 1, proc
             source = source.replace(old, f"PROCEDURE [ccall] {proc}*(")
+        assert source.count("PROCEDURE [ccall] gdk_flush;") == 1
+        source = source.replace("PROCEDURE [ccall] gdk_flush;", "PROCEDURE [ccall] gdk_flush*;")
+        # Pixel readback through GdkPixbuf, rather than backend-specific GdkImage.
+        old = "gdk_pixbuf_get_from_drawable(dest:GdkPixbuf ; src: GdkBitmap;"
+        assert source.count(old) == 1
+        source = source.replace(old, "gdk_pixbuf_get_from_drawable*(dest:GdkPixbuf ; src: GdkDrawable;")
+        for proc in ("gdk_gc_set_rgb_fg_color", "gdk_drawable_get_colormap"):
+            old = f"PROCEDURE [ccall] {proc}("
+            assert source.count(old) == 1
+            source = source.replace(old, f"PROCEDURE [ccall] {proc}*(")
+        # GDK links GdkPixbuf; the foreign resolver searches its dependencies.
+        end = "END LinGtk2Gdk."
+        assert source.count(end) == 1
+        anchor = "TYPE\tGdkPixbuf*="
+        assert source.count(anchor) == 1
+        source = source.replace(anchor, "TYPE RGBBytes* = POINTER TO ARRAY [untagged] OF SHORTCHAR;\n" + anchor)
+        source = source.replace(end, """
+PROCEDURE [ccall] gdk_pixbuf_new* (colorspace, hasAlpha, bitsPerSample, width, height: INTEGER): GdkPixbuf;
+PROCEDURE [ccall] gdk_pixbuf_fill* (pixbuf: GdkPixbuf; rgba: INTEGER);
+PROCEDURE [ccall] gdk_pixbuf_get_pixels* (pixbuf: GdkPixbuf): RGBBytes;
+PROCEDURE [ccall] gdk_pixbuf_get_n_channels* (pixbuf: GdkPixbuf): INTEGER;
+END LinGtk2Gdk.""")
         # Pure region geometry functions are useful for displayless ABI tests.
         for proc in ("gdk_region_rectangle", "gdk_region_get_clipbox", "gdk_region_destroy", "gdk_region_polygon"):
             old = f"PROCEDURE [ccall] {proc}("
