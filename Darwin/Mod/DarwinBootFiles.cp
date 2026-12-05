@@ -33,6 +33,21 @@ BEGIN
  RETURN Append(dest,tail)
 END Join;
 
+(* Inspect only valid locators owned by this directory implementation.
+   Keep the private Location descriptor and its layout unchanged. *)
+PROCEDURE IsHostLoc* (loc: Files.Locator): BOOLEAN;
+BEGIN
+ RETURN (loc#NIL) & (loc IS Location) & ~loc(Location).invalid
+END IsHostLoc;
+
+PROCEDURE GetLocatorPath* (loc: Files.Locator; OUT path: ARRAY OF CHAR): BOOLEAN;
+BEGIN
+ ASSERT(LEN(path)>0);
+ path:="";
+ IF ~IsHostLoc(loc) THEN RETURN FALSE END;
+ RETURN Append(path,loc(Location).path)
+END GetLocatorPath;
+
 PROCEDURE Path(loc: Files.Locator; IN name: ARRAY OF CHAR; OUT path: Files.Name): BOOLEAN;
 BEGIN
  IF (loc=NIL) OR ~(loc IS Location) THEN RETURN FALSE END;

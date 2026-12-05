@@ -1,0 +1,47 @@
+MODULE NativeLinDialogLoc;
+IMPORT Kernel, Files, Dialog, LinDialogLoc, Log:=DevCompilerLog;
+TYPE Other = POINTER TO RECORD (Files.Locator) END;
+PROCEDURE (o: Other) This(IN path: ARRAY OF CHAR): Files.Locator;
+BEGIN RETURN o END This;
+PROCEDURE Run*;
+VAR root,loc,again: Files.Locator; other: Other; f: Files.File;
+    cwd,path: ARRAY 4096 OF CHAR; tiny: ARRAY 3 OF CHAR;
+    tooLong: ARRAY 300 OF CHAR; unicode: Files.Name; i,n: INTEGER;
+BEGIN
+ LinDialogLoc.Install;
+ root:=Files.dir.This("");
+ Dialog.CheckHostLoc(root); ASSERT(root.res=0);
+ Dialog.GetLocPath(root,cwd); ASSERT((root.res=0)&(cwd[0]="/"));
+ loc:=Files.dir.This("STANDARD:"); Dialog.GetLocPath(loc,path);
+ ASSERT((loc.res=0)&(path=cwd));
+ loc:=Files.dir.This("CUSTOM:"); Dialog.GetLocPath(loc,path);
+ ASSERT((loc.res=0)&(path=cwd));
+ loc:=Files.dir.This("Dev").This("Sym");
+ Dialog.GetLocPath(loc,path); ASSERT(loc.res=0);
+ n:=LEN(cwd$); IF cwd[n-1]#"/" THEN INC(n) END;
+ ASSERT(LEN(path$)=n+7);
+ FOR i:=0 TO LEN(cwd$)-1 DO ASSERT(path[i]=cwd[i]) END;
+ ASSERT((path[n]="D")&(path[n+3]="/")&(path[n+4]="S"));
+ loc:=Files.dir.This("/"); Dialog.GetLocPath(loc,path);
+ ASSERT((loc.res=0)&(path="/"));
+ loc:=Files.dir.This("/tmp").This("child"); Dialog.GetLocPath(loc,path);
+ ASSERT((loc.res=0)&(path="/tmp/child"));
+ unicode:="/tmp/x"; unicode[5]:=00E1X;
+ loc:=Files.dir.This(unicode); Dialog.GetLocPath(loc,path);
+ ASSERT((loc.res=0)&(path=unicode));
+ Dialog.GetLocPath(loc,tiny); ASSERT((loc.res#0)&(tiny=""));
+ Dialog.CheckHostLoc(loc); ASSERT(loc.res=0);
+ FOR i:=0 TO 298 DO tooLong[i]:="x" END; tooLong[299]:=0X;
+ loc:=Files.dir.This(tooLong); Dialog.CheckHostLoc(loc); ASSERT(loc.res#0);
+ Dialog.GetLocPath(loc,path); ASSERT((loc.res#0)&(path=""));
+ loc:=root.This(tooLong); Dialog.CheckHostLoc(loc); ASSERT(loc.res#0);
+ NEW(other); Dialog.CheckHostLoc(other); ASSERT(other.res#0);
+ Dialog.GetLocPath(other,path); ASSERT((other.res#0)&(path=""));
+ Dialog.CheckHostLoc(NIL); Dialog.GetLocPath(NIL,path); ASSERT(path="");
+ Kernel.Collect;
+ Dialog.GetLocPath(root,path); ASSERT((root.res=0)&(path=cwd));
+ again:=Files.dir.This(path); f:=Files.dir.Old(again,"Kernel.cp",Files.shared);
+ ASSERT(f#NIL); ASSERT(f.Length()>0); f.Close;
+ Log.String("Original LinDialog locator hooks: absolute/relative paths, rejection, GC and native Files roundtrip OK"); Log.Ln
+END Run;
+END NativeLinDialogLoc.

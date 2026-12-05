@@ -745,3 +745,22 @@ temporary C structs) when changing metadata. For the currently selected
   after collection. This is the path handling stage, not a port of the
   complete LinDialog module: real chooser widgets, native locator hooks,
   external process dispatch, status/menu and beep still need integration.
+
+- LinDialogLoc reuses the original HostLocHook implementations from
+  Lin/Mod/Dialog.odc with DarwinBootFiles.IsHostLoc/GetLocatorPath.
+  Keep Location private and preserve the existing record representation.
+  Invalid or other directory locators are rejected; checking a locator
+  tests its ownership and validity, not whether a directory exists.
+  The hook resolves relative paths against the actual process cwd through
+  libc getcwd, preserving absolute paths, and refuses truncated output.
+  DarwinBootFiles still has its original Files.Name-sized path limit;
+  no long-path or Unicode supplementary-scalar support is claimed.
+  Run run-native-lin-gtk IMAGE --rebuild --dialog-loc --dialog-paths.
+  The rebuild compiles DarwinBootFiles before statically relinking, so the
+  new exported procedures are present in the running image. QEMU passed
+  at two independent ARM64 mappings: root/current/standard/custom paths,
+  relative nested locators, absolute and accented paths, short buffers,
+  invalid/foreign/NIL locators, GC and real Files.Old/Length/Close using
+  the returned absolute path. Original GTK2 and LinDialogPaths witnesses
+  also passed. A physical chooser and the other LinDialog hooks remain
+  unimplemented; do not claim complete dialog startup.

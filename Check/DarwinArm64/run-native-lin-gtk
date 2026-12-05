@@ -3,10 +3,10 @@
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
-[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--dialog-loc] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
 image=$(CDPATH= cd -- "$1" && pwd)
 shift
-rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no
+rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no; dialogLoc=no
 for opt in "$@"; do
     case "$opt" in
         --rebuild) rebuild=yes;;
@@ -20,6 +20,7 @@ for opt in "$@"; do
         --headless-clipboard) clipboard=yes; signals=yes; signalWindow=yes; fonts=headless; ports=yes; backends=yes;;
         --env) env=yes;;
         --dialog-paths) dialogPaths=yes;;
+        --dialog-loc) dialogLoc=yes;;
         --loop) loop=yes;;
         --signals) signals=yes;;
         --signal-window) signals=yes; signalWindow=yes; fonts=gtk; ports=yes;;
@@ -78,6 +79,10 @@ if [ "$rebuild" = yes ]; then
     cp "$image/Dev/Sym/CPVarm64.osf" "$work/backend.osf"
     python3 "$repo/Dev/Arm64/prepare-fin-identifier.py" "$image/Kernel.cp"
     run 0 compile Kernel.cp CPVarm64.cp CPMachO.cp NativeLinkCommand.cp
+    if [ "$dialogLoc" = yes ]; then
+        cp "$repo/Darwin/Mod/DarwinBootFiles.cp" "$image/"
+        run 0 compile DarwinBootFiles.cp
+    fi
     cmp "$work/backend.osf" "$image/Dev/Sym/CPVarm64.osf"
     run 0 NativeLinkCommand Link
     prepare
@@ -99,6 +104,13 @@ if [ "$env" = yes ]; then
     run 0 NativeLinEnv Run
     if [ "$(uname -s)" = Linux ]; then run 1 NativeLinEnv Run; fi
     unset BBCP_ENV_WITNESS
+fi
+if [ "$dialogLoc" = yes ]; then
+    python3 "$repo/Dev/Arm64/export-lin-dialog-loc.py" "$image"
+    cp "$repo/Darwin/Mod/LocatorNative.cp" "$tests/NativeLinDialogLoc.cp" "$image/"
+    run 0 compile LocatorNative.cp LinDialogLoc.cp NativeLinDialogLoc.cp
+    run 0 NativeLinDialogLoc Run
+    if [ "$(uname -s)" = Linux ]; then run 1 NativeLinDialogLoc Run; fi
 fi
 if [ "$dialogPaths" = yes ]; then
     python3 "$repo/Dev/Arm64/export-lin-dialog-paths.py" "$image"

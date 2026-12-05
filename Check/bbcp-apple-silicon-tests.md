@@ -2,7 +2,7 @@
 
 Target: native arm64 macOS with Homebrew GTK2/Quartz. Batch planned for Monday,
 7 December 2026. Run from the root of the BBCP 64bit checkout, after applying
-all patches through the dialog path stage. No new foundation archive is
+all patches through the dialog locator stage. No new foundation archive is
 required.
 
 ## Preparation
@@ -38,7 +38,7 @@ image=apple-silicon-check/foundation-image
   Check/DarwinArm64/run-native-meta "$image"
   Check/DarwinArm64/run-native-text "$image"
   Check/DarwinArm64/run-native-windows "$image"
-  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --loop --mechanisms --clipboard
+  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --loop --mechanisms --clipboard
 ) 2>&1 | tee apple-silicon-check/monday-test.log
 ```
 
@@ -46,7 +46,7 @@ If the image already has all document, text and shared window framework OCFs,
 the shortened invocation is:
 
 ```bash
-Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --loop --mechanisms --clipboard
+Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --loop --mechanisms --clipboard
 ```
 
 ## Expected results and physical observations
@@ -56,6 +56,7 @@ Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-p
 | Shared GTK2 interface ABI | LP64 offsets, real GLib/Pango/Cairo calls OK | Previously passed on Apple Silicon |
 | Original LinEnv | Native BootInfo, option precedence, Unicode, truncation and Dialog parameter hook OK | New physical check |
 | Original LinDialog paths | Root/relative path split, truncation rejection and converter lookup OK | New physical check |
+| Original LinDialog locator hooks | Absolute/relative locators, rejection, GC and native Files roundtrip OK | New physical check |
 | Original Loop | Timer, immediate/scheduled actions, validation and exit OK | Previously passed on Apple Silicon |
 | GTK signal callbacks | Typed callbacks, full-width data, handler IDs, block/unblock/disconnect, GC OK | Previously passed on Apple Silicon |
 | Original LinFonts | Directory, cache, ANSI/Unicode shaping, metrics and Pango strings OK | Previously passed on Apple Silicon |
