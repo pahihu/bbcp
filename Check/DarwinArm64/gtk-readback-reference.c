@@ -34,6 +34,46 @@ static void fill(GdkDrawable *d, GdkGC *gc, int white, int x, int y,
     gdk_draw_rectangle(d, gc, TRUE, x, y, w, h);
 }
 
+/* A separate paint during the normal expose dispatch, with GTK's
+ * automatic double buffering active. Compare the direct primitive
+ * and the pixmap blit visually and via the same readback APIs. */
+static gboolean exposed(GtkWidget *da, GdkEventExpose *event, gpointer data)
+{
+    unsigned *count = data;
+    GdkDrawable *d = GDK_DRAWABLE(da->window);
+    GdkGC *gc = gdk_gc_new(d);
+    fill(d, gc, 1, 0, 0, 160, 120);
+    fill(d, gc, 0, 10, 10, 30, 30);
+    GdkPixmap *p = gdk_pixmap_new(d, 30, 30, -1);
+    if (p) {
+        GdkGC *pgc = gdk_gc_new(p);
+        fill(GDK_DRAWABLE(p), pgc, 0, 0, 0, 30, 30);
+        gdk_draw_drawable(d, gc, GDK_DRAWABLE(p), 0, 0, 80, 10, 30, 30);
+        g_object_unref(pgc);
+        g_object_unref(p);
+    }
+    if ((*count)++ == 0) {
+        sample("Expose white", d, 5, 5);
+        sample("Expose direct black", d, 20, 20);
+        sample("Expose pixmap black", d, 90, 20);
+        fflush(stdout);
+    }
+    g_object_unref(gc);
+    return TRUE;
+}
+
+static gboolean finish(gpointer data)
+{
+    GtkWidget *da = data;
+    GdkDrawable *d = GDK_DRAWABLE(da->window);
+    gdk_flush();
+    sample("After expose white", d, 5, 5);
+    sample("After expose direct black", d, 20, 20);
+    sample("After expose pixmap black", d, 90, 20);
+    gtk_main_quit();
+    return FALSE;
+}
+
 int main(int argc, char **argv)
 {
     if (!gtk_init_check(&argc, &argv)) return 1;
@@ -76,6 +116,13 @@ int main(int argc, char **argv)
     sample("Window outside",d,5,5);
     sample("Window alternate",d,40,40);
     g_object_unref(gc);
+    unsigned expose_count = 0;
+    g_signal_connect(da, "expose-event", G_CALLBACK(exposed), &expose_count);
+    gtk_window_set_title(GTK_WINDOW(win), "GTK2 Quartz: two black squares on white");
+    gtk_widget_queue_draw(da);
+    g_timeout_add(3000, finish, da);
+    gtk_main();
+    printf("Expose callbacks: %u\n", expose_count);
     gtk_widget_destroy(win);
     return 0;
 }
