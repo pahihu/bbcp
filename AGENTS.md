@@ -458,3 +458,27 @@ temporary C structs) when changing metadata. For the currently selected
   dependencies to compile LinFonts and LinPorts. General foreign untagged
   array/record arguments, typed callbacks and true Apple ARM64 variadic
   parameter layout remain open; do not disguise them as fixed prototypes.
+- Run `Check/DarwinArm64/run-native-windows /path/to/text-interaction-image`
+  to regenerate DevCPS and directly relink the same native compiler image,
+  checking that the scanner OSF is unchanged. The wide scanner's auxiliary
+  SHORTCHAR shadow explicitly retains low bytes; the full CHAR array is
+  still authoritative for wide literals. Do not remove runtime narrowing
+  checks. The initial frontend preparation and incremental test use the
+  same scanner adapter. The test covers wide literals including one that
+  exceeds the scanner's 256-character temporary buffer.
+- The original shared Windows, StdScrollbars, StdDocuments, StdRegistry,
+  StdCFrames and StdWindows all compile to native processor-13 OCFs.
+  The export removes four decorative markers from StdDocuments and ten
+  from StdWindows plus its trailing documentation. Four title string
+  concatenations use exact-length GC-owned temporary arrays and normal
+  checked assignment; original ODC files are untouched. NativeWindows
+  exercises the original StdWindows.Init and its Unicode title defaults,
+  standalone sequencer dirty state, operation/script undo/redo, GC and
+  StdDocuments installation, original document/domain construction and
+  uninstallation at two Linux/AArch64 mappings. No GUI backend is mocked
+  or installed for this witness; window presentation and selection events
+  are untested. The LinFonts export probe gets through the frontend after
+  removing its leading decorative marker, but fails in Init at an
+  unsupported foreign call (Pango ccall16 remains a likely cause). Next
+  implement the safe foreign ABI subset needed by LinFonts rather than
+  replacing the font module. Physical macOS testing remains pending.

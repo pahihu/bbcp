@@ -1,0 +1,53 @@
+MODULE NativeWindows;
+IMPORT Kernel, Windows, StdWindows, StdDocuments, StdRegistry, StdCFrames,
+ Stores, Models, Sequencers, Views, Documents, Ports, DevCompilerLog;
+TYPE TestView = POINTER TO RECORD (Views.View) END;
+ Model = POINTER TO RECORD (Models.Model) value: INTEGER END;
+ Change = POINTER TO RECORD (Stores.Operation) model: Model; previous: INTEGER END;
+PROCEDURE (view: TestView) Restore(f: Views.Frame; l,t,r,b: INTEGER);
+BEGIN END Restore;
+PROCEDURE (c: Change) Do;
+ VAR n: INTEGER;
+BEGIN n:=c.model.value; c.model.value:=c.previous; c.previous:=n END Do;
+PROCEDURE Run*;
+ VAR seq: Sequencers.Sequencer; m: Model; c,d: Change; script: Stores.Operation;
+ name: Stores.OpName; title: ARRAY 16 OF CHAR; longTitle: ARRAY 300 OF CHAR; res, value: INTEGER;
+ view: TestView; doc: Documents.Document;
+BEGIN
+ title:=" ⌨ ⦿⚹";
+ ASSERT(title[0]=" "); ASSERT(title[1]=2328X); ASSERT(title[2]=" ");
+ ASSERT(title[3]=29BFX); ASSERT(title[4]=26B9X); ASSERT(title[5]=0X);
+ longTitle:="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa⌨bbbbb⦿";
+ ASSERT(longTitle[254]="a"); ASSERT(longTitle[255]=2328X);
+ ASSERT(longTitle[261]=29BFX); ASSERT(longTitle[262]=0X);
+ StdWindows.Init;
+ ASSERT(StdWindows.param.frontStr[1]=2328X);
+ ASSERT(StdWindows.param.targetStr[1]=29BFX);
+ ASSERT(StdWindows.param.frontTargetStr[3]=29BFX);
+ ASSERT(StdWindows.param.markStr[0]=26B9X);
+ ASSERT(Sequencers.dir#NIL);
+ seq:=Sequencers.dir.New(); ASSERT(seq#NIL);
+ ASSERT(~seq.Dirty()); ASSERT(~seq.CanUndo()); ASSERT(~seq.CanRedo());
+ NEW(m); Stores.InitDomain(m); NEW(c); c.model:=m; c.previous:=10;
+ seq.Do(m,"Change",c);
+ ASSERT(m.value=10); ASSERT(seq.Dirty()); ASSERT(seq.CanUndo());
+ seq.GetUndoName(name); ASSERT(name="Change");
+ seq.Undo; ASSERT(m.value=0); ASSERT(seq.CanRedo());
+ seq.Redo; ASSERT(m.value=10);
+ seq.BeginScript("Grouped",script);
+ NEW(c); c.model:=m; c.previous:=20; seq.Do(m,"First",c);
+ NEW(d); d.model:=m; d.previous:=30; seq.Do(m,"Second",d);
+ seq.EndScript(script); ASSERT(m.value=30);
+ seq.GetUndoName(name); ASSERT(name="Grouped");
+ Kernel.Collect;
+ seq.Undo; ASSERT(m.value=10); seq.Redo; ASSERT(m.value=30);
+ seq.SetDirty(FALSE); ASSERT(~seq.Dirty());
+ StdDocuments.Install;
+ NEW(view); doc:=Documents.dir.New(view, 100*Ports.point, 50*Ports.point);
+ ASSERT(doc IS StdDocuments.Document); ASSERT(doc.ThisView()=view);
+ ASSERT(Stores.Joined(doc,view)); Kernel.Collect; ASSERT(doc.ThisView()=view);
+ StdDocuments.Uninstall;
+ ASSERT(~StdRegistry.Ready()); StdRegistry.ReadInt("missing",value,res); ASSERT(res=-1);
+ DevCompilerLog.String("Original StdWindows sequencer, Unicode titles, grouped undo/redo and document directory OK"); DevCompilerLog.Ln
+END Run;
+END NativeWindows.

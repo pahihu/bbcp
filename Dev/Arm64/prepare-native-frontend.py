@@ -172,6 +172,9 @@ p.write_text(s)
 # Scalar memory overlay for the existing hex-real scanner; keep the
 # original bit representation and explicit wrapping of hex mantissas.
 replace("realval := SYSTEM.VAL(REAL, arr);","SYSTEM.GET(SYSTEM.ADR(arr[0]),realval);")
+# Keep the full wide literal and explicitly encode its legacy byte shadow.
+from runpy import run_path
+s = run_path(str(Path(__file__).with_name("prepare-wide-scanner.py")))["fix"](s)
 s=s.replace("intval*10H", "SYSTEM.LSH(intval,4)").replace("intval * 10H", "SYSTEM.LSH(intval,4)").replace("a*10H", "SYSTEM.LSH(a,4)")
 p.write_text(s)
 
