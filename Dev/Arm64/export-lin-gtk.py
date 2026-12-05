@@ -2,6 +2,7 @@
 """Prepare the original Linux LP64 GTK2 interfaces for the ARM64 compiler."""
 from pathlib import Path
 import sys
+import re
 from runpy import run_path
 read = run_path(str(Path(__file__).with_name("export-foundation.py")))["read"]
 
@@ -23,6 +24,16 @@ for name, variant, soname, alias in interfaces:
     assert source.startswith(old), name
     source = source.replace(old, f'MODULE Lin{name} ["{alias}"];', 1)
     if name == "Gtk2Gdk":
+        # Focus events are C records too, not managed CP heap objects.
+        assert source.count("GdkEventFocus* = POINTER TO RECORD") == 1
+        source = source.replace("GdkEventFocus* = POINTER TO RECORD", "GdkEventFocus* = POINTER TO RECORD [untagged]")
+        # Make the pointer convention explicit also for inline and
+        # forward-declared event records in imported symbol files.
+        for event in ("GdkEvent", "GdkEventKey", "GdkEventButton", "GdkEventConfigure",
+                      "GdkEventExpose", "GdkEventFocus", "GdkEventMotion", "GdkEventScroll"):
+            pattern = rf"({event}\*\s*=\s*POINTER)\s+TO"
+            source, count = re.subn(pattern, r"\1 [untagged] TO", source)
+            assert count == 1, event
         # The native frontend requires the referenced pointer type first.
         declaration = "TYPE\tGdkEventFunc = PROCEDURE [ccall] (e: GdkEvent; data: SYSTEM.PTR);"
         assert source.count(declaration) == 1
@@ -70,7 +81,26 @@ END LinGtk2Gdk.""")
             source = source.replace(old, f"PROCEDURE [ccall] {proc}*(")
         # Decorative embedded views in the interface text export.
         source = source.replace("\ufffc", "")
+    if name == "Gtk2GObject":
+        end = "END LinGtk2GObject."
+        assert source.count(end) == 1
+        source = source.replace(end, "PROCEDURE [ccall] g_object_ref_sink* (object: GObject): GObject;\n" + end)
+    if name == "Gtk2Gtk":
+        # GTK2 returns gulong, not a 32-bit handler ID.
+        old = "destroy_func:GtkDestroyNotify; object_signal: INTEGER; after:INTEGER): INTEGER;"
+        assert source.count(old) == 1
+        source = source.replace(old, "destroy_func:GtkDestroyNotify; object_signal: INTEGER; after:INTEGER): SYSTEM.ADDRESS;")
     if name == "Gtk2GLib":
+        # Fixed-prototype callback-taking sort; C size_t is LP64.
+        old = """PROCEDURE [ccall16] g_qsort_with_data (pbase: gpointer; total_elems: INTEGER;
+                               size: INTEGER;
+                               compare_func: GCompareDataFunc;
+                               user_data: gpointer );"""
+        assert source.count(old) == 1
+        source = source.replace(old, """PROCEDURE [ccall] g_qsort_with_data* (pbase: gpointer; total_elems: INTEGER;
+                               size: gsize;
+                               compare_func: SYSTEM.ADDRESS;
+                               user_data: gpointer );""")
         # These original 32-bit declarations use INTEGER for C long/size_t.
         # Quartz and AMD64/AArch64 Linux are LP64; output counters are 8 bytes.
         replacements = {
@@ -88,7 +118,9 @@ END LinGtk2Gdk.""")
             source = "".join(lines)
     # Only audited fixed-prototype calls, not the variadic GTK declarations.
     fixed = {
-        "Gtk2GLib": ("g_utf16_to_utf8", "g_locale_to_utf8", "g_free"),
+        "Gtk2GLib": ("g_utf16_to_utf8", "g_locale_to_utf8", "g_free",
+                      "g_filename_from_uri", "g_filename_to_utf8", "g_ascii_strcasecmp",
+                      "g_file_test", "g_error_free", "g_strfreev"),
         "Gtk2Pango": ("font_description_new", "font_description_set_size",
                       "font_description_get_size", "font_description_free",
                       "font_description_get_family", "font_description_get_weight", "font_description_get_style",

@@ -661,17 +661,22 @@ MODULE DevCPVarm64;
 		RETURN TRUE
 	END ForeignSignature;
 
-	(* Native C callbacks: module-level, void, at most eight 64-bit
-	   integer/address value parameters. The CP and Apple AAPCS64
-	   register conventions coincide exactly for this subset. *)
+	(* Native C callbacks: module-level, no hidden arguments, at most
+	   eight integer-register parameters. The CP and Apple AAPCS64
+	   layouts coincide for these full-width scalars and raw references. *)
 	PROCEDURE CallbackSignature(p: T.Object): BOOLEAN;
 		VAR f: T.Object; n: INTEGER;
 	BEGIN
 		IF ~objectMode OR (p.sysflag # ccall) OR (p.mnolev # 0) OR
-			~(p.mode IN {localProc,exportedProc}) OR (p.typ.form # T.NoTyp) THEN RETURN FALSE END;
+			~(p.mode IN {localProc,exportedProc}) OR
+			~((p.typ.form IN {T.NoTyp,T.Int32,T.Int64}) OR
+				((p.typ.form = T.Pointer) & p.typ.untagged)) THEN RETURN FALSE END;
 		f:=p.link; n:=0;
 		WHILE f#NIL DO
-			IF (f.mode # var) OR (f.sysflag # 0) OR (f.typ.form # T.Int64) THEN RETURN FALSE END;
+			IF (f.sysflag # 0) OR
+				~((f.mode = var) & ((f.typ.form IN {T.Int32,T.Int64}) OR
+					((f.typ.form = T.Pointer) & f.typ.untagged)) OR
+				  (f.mode = varPar) & (f.typ.comp = rec) & f.typ.untagged) THEN RETURN FALSE END;
 			INC(n); f:=f.link
 		END;
 		RETURN n<=8
@@ -1650,6 +1655,7 @@ MODULE DevCPVarm64;
 				p := n.obj;
 				IF (p = NIL) OR ~((p.mode IN {localProc,exportedProc}) OR (objectMode & (p.mode = method))) OR (p.mnolev < 0) OR ((p.sysflag # 0) & ~CallbackSignature(p)) OR
 					(~Scalar(p.typ) & (p.typ.form # T.NoTyp)) THEN
+					IF p # NIL THEN StdLog.String("procedure: "); StdLog.String(LONG(p.name^)); StdLog.Ln END;
 					Error("unsupported procedure"); RETURN
 				END;
 				p.adr := C.NewLabel(code); NEW(info); info.node := n; info.next := procs; procs := info;

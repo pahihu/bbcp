@@ -604,3 +604,39 @@ temporary C structs) when changing metadata. For the currently selected
   be rebuilt for the changed LinPorts type. The combined headless suite
   and real-display regression compilation passed; actual pixmap Rider
   pixel tests await Apple Silicon verification.
+
+- Physical Apple Silicon user reported the offscreen LinPorts pixmap
+  regression passed. Use the original LinPorts window path for actual
+  retained window presentation; do not infer Quartz window readback from
+  offscreen tests.
+- Shared LinBackends now compiles completely along with Console,
+  StdDialog, StdApi, StdCmds, StdLinks, StdMenuTool and LinFileDrops.
+  export-lin-backends.py retains the original ODCs and uses exact-length
+  GC-owned string concatenation adapters, explicit fixed Language copy,
+  pointer-sized signal IDs, and a checked discriminator before casting
+  the raw Gdk configure event. Correct ButtonPressSignal's result to
+  INTEGER (gboolean), and compare EncodeShortcut addresses at full width.
+  File-drop callbacks compile; actual drag/drop and Console installation
+  are not verified.
+- DevCPVarm64 accepts module-level ccall callbacks with up to 8 integer
+  register parameters: INTEGER/LONGINT/raw pointers by value and untagged
+  record references, returning void, INTEGER/LONGINT or raw pointer.
+  No nested callback, managed pointer, hidden tag/length, floating or
+  stack argument ABI is enabled. Gtk2Gdk event pointer flags must be
+  explicitly untagged for the inline/forward pointer types. Tests check
+  event layouts used by original callbacks. The GTK2 signal connect
+  result and LinGtk2Util wrappers now retain gulong IDs; unblock action
+  is 2, block 1, disconnect 0 (GTK2 compatibility macros).
+- Run run-native-lin-gtk IMAGE --rebuild --signals for real GtkAdjustment
+  callback connect/after/block/unblock/disconnect, full-width user data,
+  signed callback return and raw record references through GLib sort,
+  local managed root retention during Kernel.Collect inside a callback,
+  and URI conversion. A clean rebuilt image passed the complete
+  --headless-backends suite at two mappings, including the previous
+  font/port regressions. Both backend and physical display witnesses
+  have been compiled. Run --rebuild --backends on Apple Silicon for
+  actual typed expose callback and original StdWindows document opening,
+  restoration and close. GTK must be initialized before loading
+  LinFonts/LinPorts/LinBackends; StdWindows.Init and StdDocuments.Install
+  precede the backend initialization. Do not claim actual window
+  execution from these compile-only witnesses.

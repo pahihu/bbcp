@@ -20,4 +20,6 @@ PROCEDURE Run*;
 BEGIN Start("NativeLinFonts") END Run;
 PROCEDURE Ports*;
 BEGIN Start("NativeLinPorts") END Ports;
+PROCEDURE Signals*;
+BEGIN Start("NativeLinSignalWindow") END Signals;
 END NativeLinFontsStart.
