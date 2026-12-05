@@ -66,10 +66,11 @@ temporary C structs) when changing metadata. For the currently selected
   the OCF suite also checks actual AArch64 foreign ABI witnesses.
   Run `Check/DarwinArm64/run-platform` for the concrete OS bridge and
   bootstrap resolver (including an AArch64 Linux run if AARCH64_CC is set).
-- For fresh non-root Debian 13 amd64 workspaces, run
+- For fresh non-root Debian 13 or Ubuntu 26.04 amd64 workspaces, run
   `sh Check/DarwinArm64/install-debian-deps` to restore the host tools
-  and AArch64 Linux target sysroot. The script uses signed Debian APT
-  package indexes without modifying system packages. Source the generated
+  and AArch64 Linux target sysroot. The script selects signed distribution APT
+  package indexes without modifying system packages. Ubuntu 26.04 uses
+  LLVM 21 and GCC 15 cross libraries; Debian 13 uses LLVM 19 and GCC 14. Source the generated
   environment before all tests; it sets AARCH64_CC to a Clang/LLD wrapper
   that links the target libc and libffi statically, not host libraries.
 - In the non-root Debian workspace, the packages were downloaded using

@@ -1,14 +1,41 @@
 #!/bin/sh
-# User-local host and AArch64 Linux test tools, Debian 13 (trixie).
-# Uses signed Debian APT indexes; does not modify system package state.
+# User-local host and AArch64 Linux test tools, Debian 13 / Ubuntu 26.04.
+# Uses signed distribution APT indexes; does not modify system package state.
 set -eu
+. /etc/os-release
+case "${ID:-}:${VERSION_CODENAME:-}" in
+    debian:trixie)
+        llvm=19; gcc=14
+        amd64_repo=https://deb.debian.org/debian
+        arm64_repo=$amd64_repo
+        components=main
+        keyring=/usr/share/keyrings/debian-archive-keyring.gpg
+        host_extra=""
+        ;;
+    ubuntu:resolute)
+        llvm=21; gcc=15
+        amd64_repo=https://archive.ubuntu.com/ubuntu
+        arm64_repo=https://ports.ubuntu.com/ubuntu-ports
+        components="main universe"
+        keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
+        host_extra="libedit2 libxml2-16 libpfm4 libcurl4t64"
+        ;;
+    *) echo "Unsupported distribution: ${PRETTY_NAME:-unknown}" >&2; exit 2 ;;
+esac
+[ "$(dpkg --print-architecture)" = amd64 ] || { echo "An amd64 host is required" >&2; exit 2; }
+[ -r "$keyring" ] || { echo "Missing archive keyring: $keyring" >&2; exit 2; }
 host="$HOME/bbcp-deps"
 cross="$HOME/bbcp-cross"
 prepare() {
     prefix=$1; arches=$2
     mkdir -p "$prefix/apt/lists/partial" "$prefix/apt/archives/partial" "$prefix/root" "$prefix/bin"
     touch "$prefix/apt/status"
-    printf 'deb [arch=%s] https://deb.debian.org/debian trixie main\n' "$arches" > "$prefix/apt/sources.list"
+    {
+        printf 'deb [arch=amd64 signed-by=%s] %s %s %s\n' "$keyring" "$amd64_repo" "$VERSION_CODENAME" "$components"
+        if [ "$arches" = amd64,arm64 ]; then
+            printf 'deb [arch=arm64 signed-by=%s] %s %s %s\n' "$keyring" "$arm64_repo" "$VERSION_CODENAME" "$components"
+        fi
+    } > "$prefix/apt/sources.list"
     cat > "$prefix/apt.conf" <<APT
 Dir::Etc::sourcelist "$prefix/apt/sources.list";
 Dir::Etc::sourceparts "-";
@@ -28,15 +55,16 @@ extract() (
     for f in ./*.deb; do dpkg-deb -x "$f" "$prefix/root"; done
 )
 prepare "$host" amd64
-extract "$host" clang-19 libclang-cpp19 libclang-common-19-dev libclang1-19 \
-    libllvm19 llvm-19-linker-tools llvm-19 lld-19 libffi-dev libffi8 qemu-user python3-unicorn libunicorn2t64
-ln -sf "$host/root/usr/bin/clang-19" "$host/bin/clang"
-ln -sf "$host/root/usr/bin/ld.lld-19" "$host/bin/ld.lld"
-ln -sf "$host/root/usr/bin/llvm-objcopy-19" "$host/bin/llvm-objcopy"
+extract "$host" "clang-$llvm" "libclang-cpp$llvm" "libclang-common-$llvm-dev" "libclang1-$llvm" \
+    "libllvm$llvm" "llvm-$llvm-linker-tools" "llvm-$llvm" "lld-$llvm" \
+    libffi-dev libffi8 qemu-user python3-unicorn libunicorn2t64 $host_extra
+ln -sf "$host/root/usr/bin/clang-$llvm" "$host/bin/clang"
+ln -sf "$host/root/usr/bin/ld.lld-$llvm" "$host/bin/ld.lld"
+ln -sf "$host/root/usr/bin/llvm-objcopy-$llvm" "$host/bin/llvm-objcopy"
 ln -sf "$host/root/usr/bin/qemu-aarch64" "$host/bin/qemu-aarch64"
-cat > "$host/env.sh" <<'ENV'
+sed "s/@LLVM@/$llvm/g" > "$host/env.sh" <<'ENV'
 export PATH="$HOME/bbcp-deps/bin:$PATH"
-export LD_LIBRARY_PATH="$HOME/bbcp-deps/root/usr/lib/x86_64-linux-gnu:$HOME/bbcp-deps/root/usr/lib/llvm-19/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$HOME/bbcp-deps/root/usr/lib/x86_64-linux-gnu:$HOME/bbcp-deps/root/usr/lib/llvm-@LLVM@/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export CPATH="$HOME/bbcp-deps/root/usr/include/x86_64-linux-gnu${CPATH:+:$CPATH}"
 export LIBRARY_PATH="$HOME/bbcp-deps/root/usr/lib/x86_64-linux-gnu${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export PKG_CONFIG_PATH="$HOME/bbcp-deps/root/usr/lib/x86_64-linux-gnu/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
@@ -45,12 +73,12 @@ export AARCH64_CC="$HOME/bbcp-cross/cc"
 ENV
 prepare "$cross" amd64,arm64
 extract "$cross" libc6-arm64-cross libc6-dev-arm64-cross linux-libc-dev-arm64-cross \
-    libgcc-14-dev-arm64-cross libgcc-s1-arm64-cross libffi-dev:arm64 libffi8:arm64
-cat > "$cross/cc" <<'CC'
+    "libgcc-$gcc-dev-arm64-cross" libgcc-s1-arm64-cross libffi-dev:arm64 libffi8:arm64
+sed "s/@GCC@/$gcc/g" > "$cross/cc" <<'CC'
 #!/bin/sh
 set -eu
 r="$HOME/bbcp-cross/root"
-g="$r/usr/lib/gcc-cross/aarch64-linux-gnu/14"
+g="$r/usr/lib/gcc-cross/aarch64-linux-gnu/@GCC@"
 unset CPATH LIBRARY_PATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH
 exec clang --target=aarch64-linux-gnu --sysroot="$r" -fuse-ld=lld -static \
   -isystem "$r/usr/aarch64-linux-gnu/include" -isystem "$r/usr/include/aarch64-linux-gnu" \
@@ -73,3 +101,20 @@ chmod +x "$cross/cc-dynamic" "$cross/qemu-dynamic"
 clang --version
 pkg-config --modversion libffi
 qemu-aarch64 --version
+llvm-objcopy --version
+python3 -c 'import unicorn; print("Unicorn", unicorn.__version__)'
+# Verify both cross-link modes, including headers and libraries from ARM64.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cat > "$work/probe.c" <<'PROBE'
+#include <ffi.h>
+int main(void) {
+    ffi_cif cif;
+    return ffi_prep_cif(&cif, FFI_DEFAULT_ABI, 0, &ffi_type_void, 0) != FFI_OK;
+}
+PROBE
+"$cross/cc" "$work/probe.c" -lffi -o "$work/static"
+qemu-aarch64 "$work/static"
+"$cross/cc-dynamic" "$work/probe.c" -lffi -o "$work/dynamic"
+"$cross/qemu-dynamic" "$work/dynamic"
+echo "Host tools and static/dynamic AArch64 libffi probes passed"
