@@ -38,6 +38,8 @@ enum BbCallKind {
 /* Foreign library interface uses bounded CP CHAR strings and full addresses.
  * Loaded libraries remain pinned until process termination. */
 long long bbcp_gtk_connect_expose(long long widget, long long callback);
+long long bbcp_gtk_connect_key(long long widget, long long callback);
+int bbcp_gtk_key_data(long long event, int *key, int *state);
 int bbcp_kernel_load_library(long long name, int count);
 long long bbcp_kernel_library_symbol(long long library, int library_count,
                                     long long symbol, int symbol_count);

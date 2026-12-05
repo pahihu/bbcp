@@ -9,7 +9,7 @@ mode=${2:-}
 case "$mode" in ""|--interactive|--fixture) ;; *) exit 2;; esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-for m in GLibNative GObjectNative PangoNative PangoCairoNative CairoNative HostFonts HostDrawing HostPorts HostCall Gtk2Native GtkDocumentNative Gdk2Native GtkBridge GtkDocument; do
+for m in GLibNative GObjectNative PangoNative PangoCairoNative CairoNative HostFonts HostDrawing HostPorts HostCall HostSequencer Gtk2Native GtkDocumentNative Gdk2Native GtkBridge GtkDocument; do
  cp "$repo/Darwin/Mod/$m.cp" "$image/"
 done
 cp "$tests/NativeGtkLoad.cp" "$image/"
@@ -57,7 +57,7 @@ if [ "$mode" = --fixture ]; then
  export BBCP_GOBJECT_LIBRARY="$work/libgtk-fixture.so"
  echo "GTK2 ABI fixture with real Cairo raster target (no desktop display)"
 fi
-run 0 compile GLibNative.cp GObjectNative.cp PangoNative.cp PangoCairoNative.cp CairoNative.cp HostFonts.cp HostDrawing.cp HostPorts.cp HostCall.cp
+run 0 compile GLibNative.cp GObjectNative.cp PangoNative.cp PangoCairoNative.cp CairoNative.cp HostFonts.cp HostDrawing.cp HostPorts.cp HostCall.cp HostSequencer.cp
 run 0 compile Gtk2Native.cp GtkDocumentNative.cp Gdk2Native.cp GtkBridge.cp GtkDocument.cp NativeGtkLoad.cp
 if [ "$mode" = --interactive ]; then
  run 0 NativeGtkLoad Run

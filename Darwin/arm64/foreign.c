@@ -4,6 +4,7 @@
 #include "kernel.h"
 #include <dlfcn.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -178,7 +179,15 @@ static int gtk_expose(void *widget, void *event, void *data)
     return 1;
 }
 
-long long bbcp_gtk_connect_expose(long long widget, long long callback)
+static int gtk_key(void *widget, void *event, void *data)
+{
+    int handled = 0;
+    ((ExposeCallback)data)(widget, event, &handled);
+    return handled != 0;
+}
+
+static long long connect_event(long long widget, long long callback,
+                               const char *signal, int (*handler)(void *, void *, void *))
 {
     Library *p = find("gobject2");
     if (!p || !widget || !callback) return 0;
@@ -188,6 +197,41 @@ long long bbcp_gtk_connect_expose(long long widget, long long callback)
                                     void *, GClosureNotify, int);
     Connect connect = (Connect)dlsym(p->handle, "g_signal_connect_data");
     if (!connect) return 0;
-    return (long long)connect((void *)(uintptr_t)widget, "expose-event", (GCallback)gtk_expose,
+    return (long long)connect((void *)(uintptr_t)widget, signal, (GCallback)handler,
                               (void *)(uintptr_t)callback, NULL, 0);
+}
+
+long long bbcp_gtk_connect_expose(long long widget, long long callback)
+{
+    return connect_event(widget, callback, "expose-event", gtk_expose);
+}
+
+long long bbcp_gtk_connect_key(long long widget, long long callback)
+{
+    return connect_event(widget, callback, "key-press-event", gtk_key);
+}
+
+/* Public GTK2 GdkEventKey prefix, identical for LP64 Quartz and X11.
+ * Copy rather than aliasing the foreign struct; no access to its string
+ * or bitfields. Keep this runtime independent of GTK development headers. */
+typedef struct {
+    int32_t type;
+    void *window;
+    int8_t send_event;
+    uint32_t time, state, keyval;
+} Gtk2KeyPrefix;
+_Static_assert(offsetof(Gtk2KeyPrefix, state)==24, "GTK2 LP64 state");
+_Static_assert(offsetof(Gtk2KeyPrefix, keyval)==28, "GTK2 LP64 keyval");
+
+int bbcp_gtk_key_data(long long event, int *key, int *state)
+{
+    Gtk2KeyPrefix e;
+    if (!event || !key || !state) return 0;
+    int32_t type;
+    memcpy(&type, (void *)(uintptr_t)event, sizeof type);
+    if (type != 8) return 0; /* GDK_KEY_PRESS */
+    memcpy(&e, (void *)(uintptr_t)event, sizeof e);
+    *key = (int)e.keyval;
+    *state = (int)e.state;
+    return 1;
 }

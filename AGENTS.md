@@ -417,3 +417,27 @@ temporary C structs) when changing metadata. For the currently selected
   seed compiler. The GTK fixture tests sibling resolution and a deliberate
   missing-GDK override (loader result 1 with importing/imported names).
   The earlier native Pango archive also passes this regression.
+
+- The DarwinGtkDocument keyboard stage is a native compiler/controller
+  regression witness, not a second production GTK2 backend. Its key events
+  are routed through original Views.ForwardCtrlMsg/Controllers.EditMsg.
+  DarwinHostSequencer extracts the operation/script/undo/redo algorithms
+  from System/Mod/Windows.odc, replacing window-list delivery with one
+  root; that root receives model and view broadcasts synchronously.
+  Without an attached sequencer, edits mutate the text but fail to update
+  the caret and layout state. The fixture tests the GTK key callback
+  boolean result, input and selection, undo/redo and raster redraw at two
+  independent mappings. It does not prove physical keyboard delivery.
+  Direct BMP input is supported; IME/dead keys, supplementary scalar-safe
+  editing, mouse tracking and full focus/clipboard integration are not.
+- Production GUI direction, agreed with the user: reuse the existing
+  Linux AMD64 GTK2 backend, not a second Darwin implementation.
+  Lin/Mod64/Gtk2{GObject,Gdk,Gtk}.odc and Lin/Mod/Gtk2{GLib,Pango}.odc
+  are the source base. A native compiler probe successfully emitted all
+  five interface symbol files after moving GdkEventFunc below GdkEvent
+  and removing Gdk's decorative U+FFFC export markers. Preserve the ODCs.
+  Next, adapt library identities to GTK2 Quartz, verify LP64 structs,
+  implement required typed foreign procedures/callbacks and ccall16/varargs
+  semantics, and compile the original LinPorts/LinFonts/LinBackends with
+  Windows/StdWindows dependencies. Avoid Linux-only OS services on Darwin.
+  The DarwinGtkDocument witness is retained solely for regression testing.
