@@ -1,6 +1,9 @@
 #if defined(__linux__)
 #define _GNU_SOURCE
 #elif defined(__APPLE__)
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
 #define _DARWIN_C_SOURCE
 #endif
 #include "kernel.h"
