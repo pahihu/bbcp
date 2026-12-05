@@ -441,3 +441,20 @@ temporary C structs) when changing metadata. For the currently selected
   semantics, and compile the original LinPorts/LinFonts/LinBackends with
   Windows/StdWindows dependencies. Avoid Linux-only OS services on Darwin.
   The DarwinGtkDocument witness is retained solely for regression testing.
+- Run `Check/DarwinArm64/run-native-lin-gtk /path/to/text-interaction-image`
+  for the shared Linux GTK2 interface path. The exporter reads seven
+  original Lin ODC interfaces (using Mod64 for GObject/Gdk/Gtk), maps their
+  ELF library names to the existing portable resolver aliases, relocates
+  one Gdk forward declaration and removes decorative embedded-view markers.
+  It normalizes only eleven explicitly audited fixed-prototype ccall16
+  declarations to ccall; this is not general ccall16 or variadic support.
+  The native regression uses the real target libraries, checks selected
+  GdkEventKey, GdkColor and GtkSelectionData LP64 offsets, key conversion,
+  pointer-sized GType, Pango description allocation/size/free and Cairo
+  integer/pointer/REAL calls. It requires no display server. Linux/QEMU
+  passed at independent Mach-O mappings; physical Quartz and the remaining
+  structures have not been verified. Preserve the original ODCs.
+  Next use the original Windows/StdWindows, StdRegistry and StdCFrames
+  dependencies to compile LinFonts and LinPorts. General foreign untagged
+  array/record arguments, typed callbacks and true Apple ARM64 variadic
+  parameter layout remain open; do not disguise them as fixed prototypes.
