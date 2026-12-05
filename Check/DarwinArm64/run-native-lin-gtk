@@ -105,9 +105,10 @@ if [ "$fonts" != no ]; then
         fi
         if [ "$backends" = yes ]; then
             python3 "$repo/Dev/Arm64/export-lin-backends.py" "$image"
-            cp "$tests/NativeLinBackends.cp" "$tests/NativeLinBackendsStart.cp" "$image/"
+            cp "$tests/NativeLinBackends.cp" "$tests/NativeLinBackendsStart.cp" "$tests/NativeLinBackendDeps.cp" "$image/"
             run 0 compile Console.cp StdDialog.cp StdApi.cp StdCmds.cp StdLinks.cp StdMenuTool.cp LinFileDrops.cp LinBackends.cp
-            run 0 compile NativeLinBackends.cp NativeLinBackendsStart.cp
+            cp "$repo/Darwin/Mod/HostCall.cp" "$image/"
+            run 0 compile HostCall.cp NativeLinBackends.cp NativeLinBackendsStart.cp NativeLinBackendDeps.cp
         fi
     fi
     if [ "$fonts" = headless ]; then
@@ -121,6 +122,11 @@ if [ "$fonts" != no ]; then
             run 0 NativeLinPortsHeadless Run
             if [ "$(uname -s)" = Linux ]; then run 1 NativeLinPortsHeadless Run; fi
         fi
+        if [ "$backends" = yes ]; then
+            run 0 NativeLinBackendDeps Run
+            if [ "$(uname -s)" = Linux ]; then run 1 NativeLinBackendDeps Run; fi
+        fi
+
     else
         run 0 NativeLinFontsStart Run
         if [ "$ports" = yes ]; then run 0 NativeLinFontsStart Ports; fi

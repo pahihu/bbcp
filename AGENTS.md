@@ -640,3 +640,22 @@ temporary C structs) when changing metadata. For the currently selected
   LinFonts/LinPorts/LinBackends; StdWindows.Init and StdDocuments.Install
   precede the backend initialization. Do not claim actual window
   execution from these compile-only witnesses.
+
+- Physical macOS successfully passed LinPorts pixmap and typed GTK expose
+  callback tests. The first LinBackends startup trapped 203 in
+  TextModels.Attributes.InitFromProp because StdDialog imports TextModels
+  before LinFonts has installed Fonts.dir. Reproduced that exact nil
+  dereference on QEMU by loading StdDialog alone; then reproduced trap
+  100 in Dialog.Call from TextViews.Init when the CallHook was absent.
+  NativeLinBackendsStart explicitly initializes DarwinHostCall and
+  LinFonts before StdWindows.Init/StdDocuments.Install and before
+  loading NativeLinBackends. Do not change TextModels or weaken checks.
+- NativeLinBackendDeps now exercises the same dynamic load ordering,
+  checks the original backend directory was installed and verifies all
+  dependencies already loaded, rather than preloading them individually.
+  It runs in the headless-backends temporary image with the existing
+  headless font/port fixtures, passes at two independent ARM64 mappings
+  and collects afterward. No display exists; GDK screen dimension
+  warnings are expected and actual GUI window construction is still
+  a physical-display test. Compile-only success must not be advertised
+  as initialization/runtime success.

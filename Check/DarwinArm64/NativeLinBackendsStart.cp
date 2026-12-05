@@ -1,11 +1,18 @@
 MODULE NativeLinBackendsStart;
-IMPORT Kernel, Gtk:=DarwinGtk2Native, StdWindows, StdDocuments, Log:=DevCompilerLog;
+IMPORT Kernel, Fonts, Gtk:=DarwinGtk2Native, StdWindows, StdDocuments, Log:=DevCompilerLog;
 PROCEDURE Run*;
  VAR m: Kernel.Module; p: Kernel.Command; res: INTEGER;
  importing,imported,obj: ARRAY 256 OF CHAR;
 BEGIN
  ASSERT(Gtk.InitCheck(0,0)#0);
+ (* The original TextModels initial attributes require Fonts.dir.
+    Load the native GTK font directory before any menu/text imports. *)
+ m:=Kernel.ThisMod("DarwinHostCall"); ASSERT(m#NIL,19);
+ m:=Kernel.ThisMod("LinFonts"); ASSERT(m#NIL,20);
+ ASSERT(Fonts.dir#NIL,21);
+ Log.String("LinBackends font directory installed"); Log.Ln;
  StdWindows.Init; StdDocuments.Install;
+ Log.String("LinBackends window/document framework initialized"); Log.Ln;
  m:=Kernel.ThisMod("NativeLinBackends");
  IF m=NIL THEN
   Kernel.GetLoaderResult(res,importing,imported,obj);
