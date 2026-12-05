@@ -32,8 +32,25 @@ for name, variant, soname, alias in interfaces:
         source = source.replace(anchor, declaration + "\n\n" + anchor)
         # Decorative embedded views in the interface text export.
         source = source.replace("\ufffc", "")
+    if name == "Gtk2GLib":
+        # These original 32-bit declarations use INTEGER for C long/size_t.
+        # Quartz and AMD64/AArch64 Linux are LP64; output counters are 8 bytes.
+        replacements = {
+            "g_utf16_to_utf8": ("len: INTEGER; OUT [nil] items_read,items_written: INTEGER;",
+                               "len: glong; OUT [nil] items_read,items_written: glong;"),
+            "g_locale_to_utf8": ("len: INTEGER; OUT [nil] bytes_read, bytes_written: INTEGER;",
+                                 "len: gssize; OUT [nil] bytes_read, bytes_written: gsize;"),
+        }
+        for proc, (old, new) in replacements.items():
+            lines = source.splitlines(keepends=True)
+            matches = [i for i, line in enumerate(lines)
+                       if f"PROCEDURE [ccall16] {proc}*" in line]
+            assert len(matches) == 1 and lines[matches[0]].count(old) == 1, proc
+            lines[matches[0]] = lines[matches[0]].replace(old, new)
+            source = "".join(lines)
     # Only audited fixed-prototype calls, not the variadic GTK declarations.
     fixed = {
+        "Gtk2GLib": ("g_utf16_to_utf8", "g_locale_to_utf8", "g_free"),
         "Gtk2Pango": ("font_description_new", "font_description_set_size",
                       "font_description_get_size", "font_description_free",
                       "font_description_get_family", "font_description_get_weight", "font_description_get_style",
@@ -43,7 +60,10 @@ for name, variant, soname, alias in interfaces:
                       "font_metrics_get_ascent", "font_metrics_get_descent",
                       "font_metrics_get_approximate_char_width", "font_metrics_unref",
                       "layout_new", "layout_get_context", "layout_set_text", "layout_set_font_description",
-                      "layout_get_pixel_size", "layout_get_line"),
+                      "layout_get_pixel_size", "layout_get_line", "layout_line_get_pixel_extents",
+                      "font_description_from_string", "attr_list_new", "attr_list_insert",
+                      "attr_list_unref", "attr_underline_new", "pango_attr_strikethrough_new",
+                      "layout_set_attributes"),
         "CairoPango": ("pango_cairo_create_layout", "pango_cairo_show_layout",
                        "pango_cairo_show_layout_line"),
         "Cairo": ("cairo_image_surface_create", "cairo_surface_status",

@@ -501,3 +501,41 @@ temporary C structs) when changing metadata. For the currently selected
   conversions, GLib conversion arguments and concatenation still need
   work before the full original font module can run. Physical Quartz
   remains untested.
+
+- Shared LinFonts now compiles completely. CPVarm64 lowers nullable
+  foreign reference parameters as one address (only scalar or untagged
+  record references; NIL requires [nil]), C character-array decay to
+  matching untagged pointer types, and dollar views wrapped by a character
+  widening conversion. The shared GLib exports correct the two conversion
+  prototypes to LP64 C long/size_t output counters. Tests exercise full
+  eight-byte outputs, UTF-16 to UTF-8, Pango rectangle outputs in both
+  nullable positions, attribute ownership, and short-to-wide raw strings.
+  No aggregate-by-value or general variadic ABI support is implied.
+- Kernel.Identifier.typ was still INTEGER in the original LP64 source.
+  It now uses SYSTEM.ADDRESS in the prepared native Kernel source. The
+  old layout already had eight bytes before obj, so descriptor/heap and
+  Identifier record size/obj offset are unchanged; its public symbol
+  fingerprint changes and consumers of Identifier must be recompiled.
+  LinFonts uses the existing explicit SYSTEM.VAL(ADDRESS,TYP(Font))
+  workaround for the old LP64 frontend's static TYP expression.
+  Recompile and relink the Kernel before compiling LinFonts. The original
+  finalizer list/cache is used; no strong-cache replacement or address
+  truncation is permitted.
+- export-lin-fonts.py preserves the Linux ODC and substitutes checked
+  character-by-character narrowing and concatenation for two unsupported
+  string expressions. Run run-native-lin-gtk IMAGE --rebuild --fonts on
+  macOS with the previous native Windows/Registry/CFrames OCFs installed.
+  The real-GTK run explicitly initializes GTK before loading LinFonts.
+  On displayless systems, --headless-fonts runs in a temporary image copy
+  and changes only context acquisition to real PangoCairo. It cannot
+  overwrite the production LinFonts OCF. The headless test verified the
+  complete original font directory, identity cache, ASCII/Unicode
+  width calculation, Pango string round-trip and collection at two
+  independent Linux/AArch64 mappings. Xvfb could not open a listening
+  socket in the restricted workspace; real GDK/Quartz context initialization
+  remains to be verified on physical macOS.
+- The LinPorts export probe now reaches backend lowering in MarkRect and
+  fails on an unsupported parameter. In particular inspect
+  gdk_gc_set_clip_rectangle's typed pointer argument passed as SYSTEM.ADR
+  of an untagged record; don't remove checks or substitute the Darwin
+  raster witness as a production backend.

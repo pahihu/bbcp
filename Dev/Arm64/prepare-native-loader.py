@@ -7,6 +7,7 @@ The original ODCs and heap/GC layouts are intentionally not changed.
 import pathlib
 import re
 import sys
+from runpy import run_path
 
 root = pathlib.Path(sys.argv[1])
 kernel = (root / "Kernel.cp").read_text()
@@ -16,6 +17,9 @@ def change(s, old, new, count=1):
     if s.count(old) != count:
         raise SystemExit(f"source changed: {old!r}, expected {count}, got {s.count(old)}")
     return s.replace(old, new)
+
+# Identifier.typ is a descriptor address, not a 32-bit type code.
+kernel = run_path(str(pathlib.Path(__file__).with_name("prepare-fin-identifier.py")))["prepare"](kernel)
 
 # Existing AMD64 module-memory API truncates addresses to INTEGER.
 kernel = change(kernel, "processor* = 12;\t(* amd64 *)", "processor* = 13;\t(* native ARM64 OCF *)")

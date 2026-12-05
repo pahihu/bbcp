@@ -8,7 +8,7 @@ MODULE DevCPVarm64;
 
 	CONST
 		var = 1; varPar = 2; con = 3; typ = 5; localProc = 6; exportedProc = 7; importedModule = 11; method = 13;
-		ccall = -10;
+		ccall = -10; nilBit = 1;
 		field = 4; arr = 2; openArr = 3; rec = 4; inPar = 3;
 		nVar = 0; nVarPar = 1; nField = 2; nDeref = 3; nIndex = 4; nGuard = 5; nEguard = 6; nConst = 7; nType = 8; nProc = 9; nRange = 10; nMon = 11; nDy = 12; nCall = 13;
 		nInitType = 14; nEnter = 18; nAssign = 19; nIf = 20; nCase = 21; nWhile = 22;
@@ -328,6 +328,9 @@ MODULE DevCPVarm64;
 	PROCEDURE StringView(n: T.Node; OUT id,length,w: INTEGER);
 		VAR scan,r,rs,rl,loop,done,bound,rb: INTEGER; dollar: BOOLEAN;
 	BEGIN
+		(* The frontend can wrap a dollar view in a widening conversion.
+		   The raw array still has no length header; scan its source width. *)
+		WHILE (n.class = nMon) & (n.subcl = conv) DO n := n.left END;
 		dollar := (n.class = nDeref) & (n.subcl = 1);
 		n := StringNode(n); w := StringWidth(n);
 		IF w = 0 THEN Error("unsupported string operand"); RETURN END;
@@ -615,13 +618,29 @@ MODULE DevCPVarm64;
 			(f.typ.BaseTyp.form IN {T.Char8,T.Char16})
 	END ForeignString;
 
+	(* Only scalar and untagged record reference parameters use the C
+	   address-only ABI. Nullable references require the frontend's [nil]. *)
+	PROCEDURE ForeignReference(f: T.Object): BOOLEAN;
+	BEGIN
+		RETURN (f.mode = varPar) & (f.sysflag IN {0,nilBit}) &
+			(ForeignScalar(f.typ) OR ((f.typ.comp = rec) & f.typ.untagged))
+	END ForeignReference;
+
+	PROCEDURE CStringPointer(f: T.Object; arg: T.Node): BOOLEAN;
+	BEGIN
+		RETURN (f.mode = var) & (f.typ.form = T.Pointer) & f.typ.untagged &
+			RawView(f.typ.BaseTyp) & (f.typ.BaseTyp.BaseTyp.form IN {T.Char8,T.Char16}) &
+			(StringWidth(arg) = Bytes(f.typ.BaseTyp.BaseTyp))
+	END CStringPointer;
+
 	PROCEDURE ForeignSignature(p: T.Object): BOOLEAN;
 		VAR f: T.Object;
 	BEGIN
 		IF (p.sysflag # ccall) OR ((p.typ.form # T.NoTyp) & ~ForeignScalar(p.typ)) THEN RETURN FALSE END;
 		f := p.link;
 		WHILE f # NIL DO
-			IF ~(f.mode IN {var,varPar}) OR (f.sysflag # 0) OR ~(ForeignScalar(f.typ) OR ForeignString(f)) THEN RETURN FALSE END;
+			IF ~((f.mode = var) & (f.sysflag = 0) & ForeignScalar(f.typ)) &
+				~((f.sysflag = 0) & ForeignString(f)) & ~ForeignReference(f) THEN RETURN FALSE END;
 			f := f.link
 		END;
 		RETURN TRUE
@@ -716,8 +735,17 @@ MODULE DevCPVarm64;
 			Error("unsupported method receiver"); RETURN -1
 		END;
 		WHILE (arg # NIL) & ~failed DO
-			IF (p # NIL) & Foreign(p) & (formal # NIL) & ForeignString(formal) THEN
-				IF (i >= maxArgs) OR (StringWidth(arg) # Bytes(formal.typ.BaseTyp)) THEN
+			IF (p # NIL) & Foreign(p) & (formal # NIL) & ForeignReference(formal) & (arg.typ.form = T.NilTyp) THEN
+				IF (i >= maxArgs) OR ~ODD(formal.sysflag DIV nilBit) THEN
+					Error("nonnullable foreign reference"); RETURN -1
+				END;
+				id := C.NewValue(alloc,8,FALSE,FALSE); r := C.WriteValue(alloc,id);
+				C.LoadConstant(code,64,r,0); C.Unpin(alloc,id);
+				list[i].id := id; list[i].floating := FALSE; list[i].signed := FALSE;
+				C.PlaceScalar(a,FALSE,8,list[i].loc);
+				INC(i); arg := arg.link; formal := formal.link
+			ELSIF (formal # NIL) & ((p # NIL) & Foreign(p) & ForeignString(formal) OR CStringPointer(formal,arg)) THEN
+				IF (i >= maxArgs) OR (~CStringPointer(formal,arg) & (StringWidth(arg) # Bytes(formal.typ.BaseTyp))) THEN
 					Error("unsupported foreign string parameter"); RETURN -1
 				END;
 				IF StringNode(arg).class = nConst THEN

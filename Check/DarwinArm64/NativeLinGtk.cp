@@ -1,5 +1,5 @@
 MODULE NativeLinGtk;
-IMPORT SYSTEM, Gdk:=LinGtk2Gdk, Gtk:=LinGtk2Gtk, GObject:=LinGtk2GObject,
+IMPORT SYSTEM, GLib:=LinGtk2GLib, Gdk:=LinGtk2Gdk, Gtk:=LinGtk2Gtk, GObject:=LinGtk2GObject,
  Pango:=LinGtk2Pango, Cairo:=LinCairo, CP:=LinCairoPango,
  Log:=DevCompilerLog;
 TYPE CString = POINTER TO ARRAY [untagged] OF SHORTCHAR;
@@ -10,8 +10,26 @@ PROCEDURE Run*;
  base: SYSTEM.ADDRESS;
  layout: Pango.PangoLayout; pc: Pango.PangoContext;
  metrics: Pango.PangoFontMetrics; w,h: INTEGER;
+ ink, logical: Pango.PangoRectangle; line: Pango.PangoLayoutLine;
  sample: ARRAY 8 OF SHORTCHAR;
+ wide: ARRAY 8 OF CHAR; utf8: GLib.PString; nread,nwritten: LONGINT; err: GLib.GError;
+ attrs: Pango.PangoAttrList; attr: Pango.PangoAttribute;
 BEGIN
+ wide[0]:=00E1X; wide[1]:="X"; wide[2]:=0X;
+ nread:=-1; nwritten:=-1; err:=NIL;
+ utf8:=GLib.g_utf16_to_utf8(wide,-1,nread,nwritten,err);
+ ASSERT((utf8#NIL)&(err=NIL));
+ ASSERT((nread=2)&(nwritten=3));
+ ASSERT((ORD(utf8[0])=0C3H)&(ORD(utf8[1])=0A1H)&(utf8[2]="X")&(utf8[3]=0X));
+ GLib.g_free(SYSTEM.VAL(GLib.gpointer,utf8));
+ utf8:=GLib.g_utf16_to_utf8(wide,-1,NIL,NIL,NIL);
+ ASSERT(utf8#NIL);
+ GLib.g_free(SYSTEM.VAL(GLib.gpointer,utf8));
+ sample:="ABC";
+ nread:=-1; nwritten:=-1;
+ utf8:=GLib.g_locale_to_utf8(sample,-1,nread,nwritten,NIL);
+ ASSERT((utf8#NIL)&(nread=3)&(nwritten=3));
+ GLib.g_free(SYSTEM.VAL(GLib.gpointer,utf8));
  base:=SYSTEM.ADR(key);
  ASSERT(SYSTEM.ADR(key.window)-base=8);
  ASSERT(SYSTEM.ADR(key.time)-base=20);
@@ -52,6 +70,8 @@ BEGIN
  sample:="Serif";
  Pango.font_description_set_family(desc,sample);
  ASSERT(Pango.font_description_get_family(desc)[2]="r");
+ wide:=Pango.font_description_get_family(desc)$;
+ ASSERT(wide="Serif");
  Pango.font_description_set_weight(desc, 700);
  ASSERT(Pango.font_description_get_weight(desc)=700);
  metrics:=Pango.context_get_metrics(pc,desc,Pango.context_get_language(pc));
@@ -62,15 +82,30 @@ BEGIN
  Pango.font_metrics_unref(metrics);
  sample:="Hello";
  Pango.layout_set_font_description(layout,desc);
- Pango.layout_set_text(layout,SYSTEM.VAL(CString,SYSTEM.ADR(sample)),5);
+ Pango.layout_set_text(layout,sample,5);
  Pango.layout_get_pixel_size(layout,w,h);
  ASSERT((w>0)&(h>0));
+ line:=Pango.layout_get_line(layout,0);
+ ASSERT(line#NIL);
+ Pango.layout_line_get_pixel_extents(line,NIL,logical);
+ ASSERT(logical.width=w);
+ ASSERT(logical.height>0);
+ Pango.layout_line_get_pixel_extents(line,ink,NIL);
+ ASSERT(ink.width>0);
+ Pango.layout_line_get_pixel_extents(line,ink,logical);
+ ASSERT((ink.width>0)&(logical.width=w));
+ attrs:=Pango.attr_list_new();
+ attr:=Pango.attr_underline_new(1);
+ attr.start_index:=0; attr.end_index:=5;
+ Pango.attr_list_insert(attrs,attr);
+ Pango.layout_set_attributes(layout,attrs);
+ Pango.attr_list_unref(attrs);
  CP.pango_cairo_show_layout(context,layout);
  ASSERT(Cairo.cairo_status(context)=0);
  GObject.g_object_unref(layout);
  Pango.font_description_free(desc);
  Cairo.cairo_destroy(context);
  Cairo.cairo_surface_destroy(surface);
- Log.String("Original Lin GTK2 interfaces: LP64 offsets, GType, raw C strings, Pango metrics and Cairo layout OK"); Log.Ln
+ Log.String("Original Lin GTK2 interfaces: LP64 offsets, GType, C strings, nullable OUT records, GLib LP64, Pango and Cairo OK"); Log.Ln
 END Run;
 END NativeLinGtk.
