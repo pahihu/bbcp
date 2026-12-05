@@ -659,3 +659,16 @@ temporary C structs) when changing metadata. For the currently selected
   warnings are expected and actual GUI window construction is still
   a physical-display test. Compile-only success must not be advertised
   as initialization/runtime success.
+
+- Physical Apple Silicon user confirmed the backend initialization patch
+  passed. The original System/Mod/Loop.odc is now exported unchanged
+  (apart from embedded ODC decoration). The --loop option to
+  run-native-lin-gtk compiles it and executes NativeLinLoop with the real
+  GLib default context, a repeating timeout and a module-level ARM64
+  ccall callback, immediate and scheduled Services.Action work, window
+  validation substitute, exit guard and source removal. Passed under
+  AArch64/QEMU at two mappings, using a rebuilt compiler. The fixed
+  g_timeout_add signature uses SYSTEM.ADDRESS for the callback, as with
+  g_qsort_with_data; pass SYSTEM.ADR of a matching module-level ccall
+  procedure. This is a displayless event-loop witness, not the complete
+  LinInit startup sequence or a physical GTK event loop validation.

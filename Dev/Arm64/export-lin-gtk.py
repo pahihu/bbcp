@@ -91,6 +91,15 @@ END LinGtk2Gdk.""")
         assert source.count(old) == 1
         source = source.replace(old, "destroy_func:GtkDestroyNotify; object_signal: INTEGER; after:INTEGER): SYSTEM.ADDRESS;")
     if name == "Gtk2GLib":
+        # Fixed-prototype event loop calls. GSourceFunc is a C callback.
+        for proc in ("g_main_context_iteration", "g_source_remove"):
+            old = f"PROCEDURE [ccall16] {proc} ("
+            assert source.count(old) == 1
+            source = source.replace(old, f"PROCEDURE [ccall] {proc}* (")
+        old = "PROCEDURE [ccall16] g_timeout_add* ( interval: guint; function: GSourceFunc; data: gpointer"
+        assert source.count(old) == 1
+        # The backend accepts raw callback addresses for C calls.
+        source = source.replace(old, "PROCEDURE [ccall] g_timeout_add* ( interval: guint; function: SYSTEM.ADDRESS; data: gpointer")
         # Fixed-prototype callback-taking sort; C size_t is LP64.
         old = """PROCEDURE [ccall16] g_qsort_with_data (pbase: gpointer; total_elems: INTEGER;
                                size: INTEGER;
