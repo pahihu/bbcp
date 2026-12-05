@@ -1,6 +1,6 @@
 MODULE DarwinCairoNative ["cairo"];
 IMPORT SYSTEM;
-CONST argb32* = 0;
+CONST argb32* = 0; difference* = 23; antialiasNone* = 1;
 PROCEDURE [ccall] ImageSurface* ["cairo_image_surface_create"] (format,w,h: INTEGER): SYSTEM.ADDRESS;
 PROCEDURE [ccall] SurfaceDestroy* ["cairo_surface_destroy"] (surface: SYSTEM.ADDRESS);
 PROCEDURE [ccall] SurfaceStatus* ["cairo_surface_status"] (surface: SYSTEM.ADDRESS): INTEGER;
@@ -23,4 +23,6 @@ PROCEDURE [ccall] LineTo* ["cairo_line_to"] (cr: SYSTEM.ADDRESS; x,y: REAL);
 PROCEDURE [ccall] LineWidth* ["cairo_set_line_width"] (cr: SYSTEM.ADDRESS; w: REAL);
 PROCEDURE [ccall] Stroke* ["cairo_stroke"] (cr: SYSTEM.ADDRESS);
 PROCEDURE [ccall] ClosePath* ["cairo_close_path"] (cr: SYSTEM.ADDRESS);
+PROCEDURE [ccall] Operator* ["cairo_set_operator"] (cr: SYSTEM.ADDRESS; op: INTEGER);
+PROCEDURE [ccall] Antialias* ["cairo_set_antialias"] (cr: SYSTEM.ADDRESS; mode: INTEGER);
 END DarwinCairoNative.

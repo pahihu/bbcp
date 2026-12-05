@@ -27,4 +27,6 @@ PROCEDURE [ccall] AttrListInsert* ["pango_attr_list_insert"] (list,attr: SYSTEM.
 PROCEDURE [ccall] AttrUnderline* ["pango_attr_underline_new"] (kind: INTEGER): SYSTEM.ADDRESS;
 PROCEDURE [ccall] AttrStrikeout* ["pango_attr_strikethrough_new"] (enabled: INTEGER): SYSTEM.ADDRESS;
 PROCEDURE [ccall] LayoutSetAttributes* ["pango_layout_set_attributes"] (layout,list: SYSTEM.ADDRESS);
+PROCEDURE [ccall] LayoutCursorPos* ["pango_layout_get_cursor_pos"] (layout: SYSTEM.ADDRESS; index: INTEGER; strong,weak: SYSTEM.ADDRESS);
+PROCEDURE [ccall] LayoutXYIndex* ["pango_layout_xy_to_index"] (layout: SYSTEM.ADDRESS; x,y: INTEGER; index,trailing: SYSTEM.ADDRESS): INTEGER;
 END DarwinPangoNative.

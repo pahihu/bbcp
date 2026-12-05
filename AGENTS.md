@@ -336,7 +336,27 @@ temporary C structs) when changing metadata. For the currently selected
   Pango text and ODC regression at two independent mappings.
   OpenBuffer/CloseBuffer currently bracket direct offscreen drawing,
   not GTK double-buffer presentation. SaveRect reports failure.
-  Oval/Bezier drawing, mark overlays, scrolling, input, cursor changes
-  and shaped character hit testing remain explicitly unsupported.
+  At this stage oval/Bezier drawing, scrolling, input, cursor changes
+  remain explicitly unsupported; see the following text interaction stage.
   Space decorations are preliminary. Do not claim the complete GTK2
   desktop/editor or physical macOS execution from this witness.
+
+- The text-render regression now exercises native Pango layout cursor
+  positions and hit testing. Use full shaped layouts: UTF-8 byte indices
+  and Pango trailing scalar counts must map back to original UTF-16
+  code units, with valid surrogate pairs kept together and malformed
+  units matching the replacement-glyph policy. Strong caret positions
+  are used; the original TextViews layout is not a complete bidi editor.
+  NativeTextRender tests ligature-bearing Latin text, SHORTCHAR, empty
+  strings, combining marks, valid surrogate pairs and isolated surrogates.
+  It checks original TextViews.GetThisLocation/ThisPos and original
+  TextControllers.MarkCaret/MarkSelection, verifying exact restoration
+  of opaque screen pixels after paired show/hide calls and exporting
+  NativeTextSelection.png. A synthetic Controllers.EditMsg goes through
+  the original controller and verifies the inserted model character.
+  MarkRect uses reversible white Cairo DIFFERENCE on an opaque 72-DPI
+  raster, clipped before drawing; dim modes use 25/50/75% stippling.
+  Hilite is monochrome inversion, not a GTK theme color. Show/hide are
+  paired toggles, as in the original XOR model; this is not an overlay
+  compositor for translucent surfaces. Actual GTK input, scrolling,
+  SaveRect/RestoreRect and window presentation are still pending.

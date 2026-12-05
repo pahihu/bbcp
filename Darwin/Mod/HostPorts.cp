@@ -1,7 +1,7 @@
 MODULE DarwinHostPorts;
 (* Offscreen screen port, 72 DPI. The caller owns the Cairo context.
    Detach before destroying it. All riders share the port, not clip state. *)
-IMPORT S:=SYSTEM, Ports, Fonts, C:=DarwinCairoNative, D:=DarwinHostDrawing;
+IMPORT S:=SYSTEM, Ports, Fonts, C:=DarwinCairoNative, D:=DarwinHostDrawing, F:=DarwinHostFonts;
 TYPE
  Port* = POINTER TO RECORD (Ports.Port)
   cr: S.ADDRESS; w,h: INTEGER; buffering: BOOLEAN
@@ -72,7 +72,39 @@ BEGIN res:=1 END SaveRect;
 PROCEDURE (rd: Rider) RestoreRect(l,t,r,b: INTEGER; dispose: BOOLEAN);
 BEGIN ASSERT(FALSE,99) END RestoreRect;
 PROCEDURE (rd: Rider) MarkRect(l,t,r,b,s,mode: INTEGER; show: BOOLEAN);
-BEGIN ASSERT(FALSE,99) END MarkRect;
+ VAR cr: S.ADDRESS; x,y,step,sw,ol,ot,orr,ob: INTEGER;
+BEGIN
+ ASSERT((mode>=Ports.invert)&(mode<=Ports.dim75)); ASSERT(s>=Ports.fill);
+ ol:=l; ot:=t; orr:=r; ob:=b;
+ l:=MAX(0,MAX(l,rd.l)); t:=MAX(0,MAX(t,rd.t));
+ r:=MIN(rd.p.w,MIN(r,rd.r)); b:=MIN(rd.p.h,MIN(b,rd.b));
+ IF (l<r)&(t<b) THEN
+  cr:=Begin(rd);
+  (* Difference with opaque white is its own inverse on the opaque
+     screen image. The original framework pairs show/hide calls. *)
+  C.Operator(cr,C.difference); C.Antialias(cr,C.antialiasNone); C.SourceRGB(cr,1.0,1.0,1.0);
+  IF s#Ports.fill THEN
+   sw:=MAX(1,s);
+   C.Rectangle(cr,ol,ot,orr-ol,ob-ot);
+   IF (orr-ol>2*sw)&(ob-ot>2*sw) THEN
+    C.MoveTo(cr,ol+sw,ot+sw); C.LineTo(cr,ol+sw,ob-sw);
+    C.LineTo(cr,orr-sw,ob-sw); C.LineTo(cr,orr-sw,ot+sw); C.ClosePath(cr)
+   END;
+   C.Clip(cr)
+  END;
+  IF mode<=Ports.hilite THEN C.Rectangle(cr,l,t,r-l,b-t); C.Fill(cr)
+  ELSE
+   FOR y:=t TO b-1 DO
+    FOR x:=l TO r-1 DO
+     step:=(x MOD 2)+2*(y MOD 2);
+     IF step<mode-1 THEN C.Rectangle(cr,x,y,1,1) END
+    END;
+    C.Fill(cr)
+   END
+  END;
+  End(cr)
+ END
+END MarkRect;
 PROCEDURE (rd: Rider) Scroll(dx,dy: INTEGER);
 BEGIN ASSERT(FALSE,99) END Scroll;
 PROCEDURE (rd: Rider) SetCursor(cursor: INTEGER);
@@ -99,15 +131,17 @@ END Widen;
 PROCEDURE (rd: Rider) DrawSString(x,y: INTEGER; col: Ports.Color; IN s: ARRAY OF SHORTCHAR; font: Fonts.Font);
  VAR a: Wide;
 BEGIN a:=Widen(s); rd.DrawString(x,y,col,a^,font) END DrawSString;
-(* Hit testing needs shaped Pango cluster positions, not prefix widths. *)
+(* Use the full shaped layout, never independently measured prefixes. *)
 PROCEDURE (rd: Rider) CharIndex(x,pos: INTEGER; IN s: ARRAY OF CHAR; font: Fonts.Font): INTEGER;
-BEGIN ASSERT(FALSE,99); RETURN 0 END CharIndex;
+BEGIN RETURN F.HitPoint(font,s,pos-x) END CharIndex;
 PROCEDURE (rd: Rider) CharPos(x,index: INTEGER; IN s: ARRAY OF CHAR; font: Fonts.Font): INTEGER;
-BEGIN ASSERT(FALSE,99); RETURN 0 END CharPos;
+BEGIN RETURN x+F.CursorPoint(font,s,index) END CharPos;
 PROCEDURE (rd: Rider) SCharIndex(x,pos: INTEGER; IN s: ARRAY OF SHORTCHAR; font: Fonts.Font): INTEGER;
-BEGIN ASSERT(FALSE,99); RETURN 0 END SCharIndex;
+ VAR a: Wide;
+BEGIN a:=Widen(s); RETURN rd.CharIndex(x,pos,a^,font) END SCharIndex;
 PROCEDURE (rd: Rider) SCharPos(x,index: INTEGER; IN s: ARRAY OF SHORTCHAR; font: Fonts.Font): INTEGER;
-BEGIN ASSERT(FALSE,99); RETURN 0 END SCharPos;
+ VAR a: Wide;
+BEGIN a:=Widen(s); RETURN rd.CharPos(x,index,a^,font) END SCharPos;
 PROCEDURE (p: Port) NewRider*(): Ports.Rider;
  VAR rd: Rider;
 BEGIN NEW(rd); rd.p:=p; rd.SetRect(0,0,p.w,p.h); RETURN rd END NewRider;

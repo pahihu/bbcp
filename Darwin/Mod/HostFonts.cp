@@ -130,6 +130,58 @@ BEGIN
  RETURN layout
 END NewLayout;
 
+(* Match UTF8's surrogate replacement policy. CP indices count UTF-16
+   units; Pango indices count bytes, trailing counts Unicode scalars. *)
+PROCEDURE Scalar(IN s: ARRAY OF CHAR; i,n: INTEGER; OUT chars,bytes: INTEGER);
+ VAR c: CHAR;
+BEGIN
+ c:=s[i]; chars:=1;
+ IF (c>=0D800X)&(c<=0DBFFX)&(i+1<n)&(s[i+1]>=0DC00X)&(s[i+1]<=0DFFFX) THEN
+  chars:=2; bytes:=4
+ ELSIF c<080X THEN bytes:=1
+ ELSIF c<0800X THEN bytes:=2
+ ELSE bytes:=3
+ END
+END Scalar;
+
+PROCEDURE ByteIndex(IN s: ARRAY OF CHAR; index: INTEGER): INTEGER;
+ VAR i,n,ch,b,off: INTEGER;
+BEGIN
+ n:=LEN(s$); ASSERT((index>=0)&(index<=n)); i:=0; off:=0;
+ WHILE i<index DO
+  Scalar(s,i,n,ch,b);
+  IF i+ch>index THEN RETURN off END;
+  INC(i,ch); INC(off,b)
+ END;
+ RETURN off
+END ByteIndex;
+
+PROCEDURE WideIndex(IN s: ARRAY OF CHAR; index,trailing: INTEGER): INTEGER;
+ VAR i,n,ch,b,off: INTEGER;
+BEGIN
+ n:=LEN(s$); i:=0; off:=0;
+ WHILE (i<n)&(off<index) DO Scalar(s,i,n,ch,b); INC(i,ch); INC(off,b) END;
+ WHILE (i<n)&(trailing>0) DO Scalar(s,i,n,ch,b); INC(i,ch); DEC(trailing) END;
+ RETURN i
+END WideIndex;
+
+(* Positions in the same point-device grid used by the Cairo rider. *)
+PROCEDURE CursorPoint*(font: Fonts.Font; IN s: ARRAY OF CHAR; index: INTEGER): INTEGER;
+ VAR layout: S.ADDRESS; rect: ARRAY 4 OF INTEGER;
+BEGIN
+ layout:=NewLayout(font,s); P.LayoutCursorPos(layout,ByteIndex(s,index),S.ADR(rect),0);
+ O.Unref(layout); RETURN (rect[0]+P.scale DIV 2) DIV P.scale
+END CursorPoint;
+
+PROCEDURE HitPoint*(font: Fonts.Font; IN s: ARRAY OF CHAR; x: INTEGER): INTEGER;
+ VAR layout: S.ADDRESS; index,trailing,inside: INTEGER; px: LONGINT;
+BEGIN
+ layout:=NewLayout(font,s); px:=LONG(x)*P.scale;
+ px:=MAX(LONG(MIN(INTEGER)),MIN(LONG(MAX(INTEGER)),px));
+ inside:=P.LayoutXYIndex(layout,SHORT(px),0,S.ADR(index),S.ADR(trailing));
+ O.Unref(layout); RETURN WideIndex(s,index,trailing)
+END HitPoint;
+
 PROCEDURE (f: Font) StringWidth*(IN s: ARRAY OF CHAR): INTEGER;
  VAR layout: S.ADDRESS; w,h: INTEGER;
 BEGIN
