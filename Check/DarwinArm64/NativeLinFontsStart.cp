@@ -1,6 +1,6 @@
 MODULE NativeLinFontsStart;
 IMPORT Kernel, Gtk:=DarwinGtk2Native, Log:=DevCompilerLog;
-PROCEDURE Start(IN name: ARRAY OF CHAR);
+PROCEDURE StartCommand(IN name, command: ARRAY OF CHAR);
  VAR m: Kernel.Module; p: Kernel.Command; res: INTEGER;
  importing,imported,obj: ARRAY 256 OF CHAR;
 BEGIN
@@ -14,8 +14,10 @@ BEGIN
   Log.String(importing); Log.String(" -> "); Log.String(imported); Log.String(" "); Log.String(obj); Log.Ln;
   Kernel.Quit(1); RETURN
  END;
- p:=Kernel.ThisCommand(m,"Run"); ASSERT(p#NIL); p()
-END Start;
+ p:=Kernel.ThisCommand(m,command); ASSERT(p#NIL); p()
+END StartCommand;
+PROCEDURE Start(IN name: ARRAY OF CHAR);
+BEGIN StartCommand(name,"Run") END Start;
 PROCEDURE Run*;
 BEGIN Start("NativeLinFonts") END Run;
 PROCEDURE Ports*;
@@ -26,4 +28,8 @@ PROCEDURE Mechanisms*;
 BEGIN Start("NativeLinMechanisms") END Mechanisms;
 PROCEDURE PrintPorts*;
 BEGIN Start("NativeLinPrintPorts") END PrintPorts;
+PROCEDURE Rasters*;
+BEGIN Start("NativeLinRastersPng") END Rasters;
+PROCEDURE RasterScreen*;
+BEGIN StartCommand("NativeLinRastersPng","Screen") END RasterScreen;
 END NativeLinFontsStart.

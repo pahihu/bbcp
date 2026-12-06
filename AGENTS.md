@@ -1050,3 +1050,17 @@ temporary C structs) when changing metadata. For the currently selected
   Xvfb could not open its display sockets in this session; no full GTK
   workspace regression or physical printer/Quartz execution is claimed.
   LinRastersPng installation and LinPrinters remain pending.
+
+- LinRastersPng now exports the original GdkPixbuf-backed raster directory.
+  Retain original StdRasters storage format, real GBytes ownership and
+  typed Raster finalization. Pass explicit raw buffer and GError addresses,
+  parse bounded ASCII DPI metadata without a fabricated CP array descriptor,
+  and use the original LinPorts drawable abstraction. Release temporary
+  scaled pixbufs when all four cache entries are occupied; clamp scaled
+  dimensions to at least one pixel. Preserve the print rider's clip/transform.
+  --headless-rasters passed QEMU 10.0.13 at two separate mappings, including
+  directory registration, DPI, deep-copy and Stores round trip, RGBA
+  print pixels and clipping, GC, and previous PNG/print/port witnesses.
+  --rasters additionally compiles a real screen-pixmap/cache witness;
+  execution remains pending because Xvfb cannot bind display sockets here.
+  No physical printer or complete GTK workspace execution is claimed.

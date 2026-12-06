@@ -3,10 +3,10 @@
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
-[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--dialog-loc] [--chooser] [--dialog-hooks] [--messages] [--processes] [--menus] [--workspace] [--interpreter] [--preferences] [--gui] [--console] [--pixbuf] [--printports|--headless-printports] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--dialog-loc] [--chooser] [--dialog-hooks] [--messages] [--processes] [--menus] [--workspace] [--interpreter] [--preferences] [--gui] [--console] [--pixbuf] [--printports|--headless-printports] [--rasters|--headless-rasters] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
 image=$(CDPATH= cd -- "$1" && pwd)
 shift
-rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no; dialogLoc=no; chooser=no; dialogHooks=no; messages=no; processes=no; menus=no; workspace=no; interpreter=no; preferences=no; gui=no; console=no; pixbuf=no; printports=no
+rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no; dialogLoc=no; chooser=no; dialogHooks=no; messages=no; processes=no; menus=no; workspace=no; interpreter=no; preferences=no; gui=no; console=no; pixbuf=no; printports=no; rasters=no
 for opt in "$@"; do
     case "$opt" in
         --rebuild) rebuild=yes;;
@@ -25,6 +25,8 @@ for opt in "$@"; do
         --dialog-hooks) dialogHooks=yes; chooser=yes; dialogLoc=yes; dialogPaths=yes; fonts=gtk;;
         --processes) processes=yes;;
         --interpreter) interpreter=yes;;
+        --rasters) rasters=yes; pixbuf=yes; printports=yes; fonts=gtk; ports=yes;;
+        --headless-rasters) rasters=yes; pixbuf=yes; printports=yes; fonts=headless; ports=yes;;
         --headless-printports) printports=yes; fonts=headless;;
         --printports) printports=yes; fonts=gtk;;
         --pixbuf) pixbuf=yes;;
@@ -293,6 +295,11 @@ if [ "$fonts" != no ]; then
         cp "$tests/NativeLinPorts.cp" "$tests/NativeLinPortsHeadless.cp" "$image/"
         python3 "$repo/Dev/Arm64/export-lin-ports.py" "$image"
         run 0 compile LinPorts.cp NativeLinPorts.cp NativeLinPortsHeadless.cp
+        if [ "$rasters" = yes ]; then
+            python3 "$repo/Dev/Arm64/export-lin-rasters-png.py" "$image"
+            cp "$tests/NativeLinRastersPng.cp" "$image/"
+            run 0 compile LinRastersPng.cp NativeLinRastersPng.cp
+        fi
         if [ "$mechanisms" = yes ]; then
             python3 "$repo/Dev/Arm64/export-lin-mechanisms.py" "$image"
             cp "$tests/NativeLinMechanisms.cp" "$image/"
@@ -347,6 +354,10 @@ if [ "$fonts" != no ]; then
         if [ "$ports" = yes ]; then
             python3 "$repo/Dev/Arm64/export-lin-ports.py" "$image" --headless-fixture
             run 0 compile LinPorts.cp
+            if [ "$rasters" = yes ]; then
+                run 0 NativeLinRastersPng Run
+                if [ "$(uname -s)" = Linux ]; then run 1 NativeLinRastersPng Run; fi
+            fi
             run 0 NativeLinPortsHeadless Run
             if [ "$(uname -s)" = Linux ]; then run 1 NativeLinPortsHeadless Run; fi
             if [ "$mechanisms" = yes ]; then
@@ -370,6 +381,11 @@ if [ "$fonts" != no ]; then
             if [ "$(uname -s)" = Linux ]; then run 1 NativeLinFontsStart PrintPorts; fi
         fi
         if [ "$ports" = yes ]; then run 0 NativeLinFontsStart Ports; fi
+        if [ "$rasters" = yes ]; then
+            run 0 NativeLinFontsStart Rasters
+            run 0 NativeLinFontsStart RasterScreen
+            if [ "$(uname -s)" = Linux ]; then run 1 NativeLinFontsStart Rasters; run 1 NativeLinFontsStart RasterScreen; fi
+        fi
         if [ "$mechanisms" = yes ]; then run 0 NativeLinFontsStart Mechanisms; fi
         if [ "$signalWindow" = yes ]; then
             run 0 NativeLinFontsStart Signals
