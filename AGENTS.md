@@ -1002,3 +1002,20 @@ temporary C structs) when changing metadata. For the currently selected
   --preferences and --gui) passed with real GTK2/Xvfb at two independent
   ARM64 mappings. The existing GDK large-window warning and intentional
   chooser assertion remain. No ARM64 compiler changes were necessary.
+
+- Original LinConsole is exported together with the unmodified System
+  Console interface. DarwinConsoleNative uses LP64 libc stream handles,
+  fixed-prototype fgets/fwrite/fflush and duplicated stdin/stdout
+  descriptors (CLOSE must not close the process descriptors). Preserve
+  the original ReadLn/WriteStr/WriteChar/WriteLn contracts and Utf
+  conversions. Output chunks reserve three bytes per CHAR plus the
+  terminator; never use user text as a printf format. --console compares
+  redirected output byte-for-byte for UTF-8, newline, unterminated final
+  line, EOF, percent signs and multibyte chunk boundaries, including
+  dispatch after GC. --workspace implies --console and loads LinConsole
+  immediately after LinGui, before StdInterpreter. The current witness
+  does not test arbitrary malformed input or interactive terminal use.
+  QEMU 10.0.13 passed --console and the combined --workspace --loop
+  --clipboard regression, including the two independently mapped
+  workspace startup runs. No compiler rebuild was required for this
+  stage; the existing self-hosted backend compiled all new modules.

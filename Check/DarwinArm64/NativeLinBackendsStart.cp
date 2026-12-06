@@ -6,7 +6,8 @@ PROCEDURE StartImpl(IN name: ARRAY OF CHAR; initialize, interpret: BOOLEAN);
 BEGIN
  IF name="NativeStdConfig" THEN
   m:=Kernel.ThisMod("LinGui"); ASSERT(m#NIL,25);
-  p:=Kernel.ThisCommand(m,"Start"); ASSERT(p#NIL,26); p()
+  p:=Kernel.ThisCommand(m,"Start"); ASSERT(p#NIL,26); p();
+  m:=Kernel.ThisMod("LinConsole"); ASSERT(m#NIL,27)
  ELSE ASSERT(Gtk.InitCheck(0,0)#0)
  END;
  (* The original TextModels initial attributes require Fonts.dir.
