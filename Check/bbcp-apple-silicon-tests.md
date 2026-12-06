@@ -38,7 +38,7 @@ image=apple-silicon-check/foundation-image
   Check/DarwinArm64/run-native-meta "$image"
   Check/DarwinArm64/run-native-text "$image"
   Check/DarwinArm64/run-native-windows "$image"
-  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --config --loop --mechanisms --clipboard
+  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --init
 ) 2>&1 | tee apple-silicon-check/monday-test.log
 ```
 
@@ -46,7 +46,7 @@ If the image already has all document, text and shared window framework OCFs,
 the shortened invocation is:
 
 ```bash
-Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --config --loop --mechanisms --clipboard
+Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --init
 ```
 
 ## Expected results and physical observations
@@ -222,4 +222,15 @@ display, use --headless-config to verify the selector's default, wrong-type
 rejection and application override with the real StdInterpreter and original
 raster/printer directories. The headless command intentionally uses an
 application configuration fixture rather than opening the StdConfig workspace.
-The complete LinInit module and its startup event loop remain separate work.
+The complete LinInit startup is covered by the following regression.
+
+--init builds the production LinInit and LinGuiStart modules and runs a
+bounded application-configuration witness through the original module
+initializer, clipboard and guarded-close installation, configuration
+phase, idle timer, Loop.Start, window validation, exit guard and
+Kernel.Quit. It includes the previous graphical workspace checks.
+--headless-init first compiles the production modules, then substitutes
+the isolated headless GTK-start/event-iterator and font/port fixtures
+in a temporary image only. The bounded witness is not the default
+StdConfig interactive application. The original interactive startup and
+Quartz window lifecycle still require a real graphical session.

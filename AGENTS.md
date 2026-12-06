@@ -1101,3 +1101,19 @@ temporary C structs) when changing metadata. For the currently selected
   startup command compiled via QEMU against the previous workspace image,
   but the actual GTK windowed test remains pending. No complete LinInit
   module-level startup or Apple Quartz execution is claimed.
+
+- LinInit now exports the original module initialization, clipboard and
+  guarded-close hooks, debug-module fallback, LinInitConfig phase, GLib
+  idle source, Loop.Start and Kernel.Quit. LinGuiStart initializes GTK
+  before the original font/port dependencies; correct the original
+  StdStdCFrames import to StdCFrames and pass a native callback address to
+  g_timeout_add. Remove the idle source on orderly exit.
+  --headless-init compiled the production startup and executed the
+  isolated headless variant with the original Loop, real GLib timers,
+  application config override, platform hooks/directories, immediate
+  action, no-window exit guard and CLOSE witness at two independent
+  ARM64 QEMU mappings. Prior interpreter, preferences, printing, raster,
+  clipboard and event-loop regressions ran as part of the same suite.
+  Xvfb could not bind display sockets. --init is the graphical variant;
+  neither physical Quartz nor the default interactive LinInit window
+  lifecycle is claimed verified. Headless substitutions are test-only.
