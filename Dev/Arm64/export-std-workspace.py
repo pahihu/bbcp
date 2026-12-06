@@ -33,6 +33,10 @@ for short in ("Log", "Grids", "Tiles", "ColorDialog", "Config"):
         source = replace(source, "file.Register(name$, 'odc', ~Files.ask, _res);",
                          "fname := name$; file.Register(fname, 'odc', ~Files.ask, _res);")
     if short == "Config":
+        source = replace(source, "StdWindows, StdDocuments;", "StdWindows, StdDocuments, StdTextConv;")
+        start = source.index('\t\tConverters.Register("StdTextConv.ImportUtf8"')
+        end = source.index('\t\tConverters.Register("DevBrowser.ImportSymFile"', start)
+        source = source[:start] + "\t\tStdTextConv.Install;\n" + source[end:]
         source = replace(source, "screenWidth, screenHeight: INTEGER;",
                          "screenWidth, screenHeight: INTEGER; title: Views.Title;")
         source = replace(source, "Windows.dir.Open(w, doc, {Windows.isAux, Windows.neverDirty,",

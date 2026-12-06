@@ -1152,3 +1152,22 @@ temporary C structs) when changing metadata. For the currently selected
   unsaved edit to a real imported ODC. GUI focus/caret behavior needs a
   physical display. Non-default CompileOpt switches, DevMarkers,
   CompileModuleList, CompileThis, MakeList and CompileSubs are pending.
+
+- Original StdTextConv is prepared by `Dev/Arm64/export-std-textconv.py`.
+  The ODC exporter accepts a single final NUL only with an explicit option
+  for this original document; all other source extraction remains strict.
+  The converter retains the original Windows and DOS character tables,
+  tab text, UTF-16 BOM/byte order, hex layout, UTF-8 BOM and CR/LF policy,
+  and the original '?' replacement for supplementary Unicode code points.
+  Reject overlong/surrogate/out-of-range UTF-8 encodings and truncated or
+  invalid continuation sequences using the original Windows-text fallback.
+  Ignore an unpaired final UTF-16 byte rather than inventing a character.
+  StdTextConv.Install registers the original text converters plus the
+  explicit UTF-8 .cp association; StdConfig calls that same phase.
+  `Check/DarwinArm64/run-native-textconv /path/to/prepared-editor-image`
+  compiles production StdTextConv/StdConfig and runs isolated witnesses at
+  both QEMU mappings. The witness uses LinDialogPaths.FindConverter and
+  the actual reflective Converters.Import/Export, compiles the imported
+  model via DevCompiler, loads and executes its OCF, compares the .cp
+  export byte-for-byte, and collects. No test files enter the application.
+  Interactive chooser/Save As and physical Quartz remain pending.

@@ -11,6 +11,7 @@ if [ "$1" != --finish ]; then
     [ ! -e "$app" ] || { echo "Bundle already exists: $app" >&2; exit 1; }
     "$repo/Check/DarwinArm64/run-native-lin-gtk" "$image" --rebuild --build-application
     "$repo/Check/DarwinArm64/run-native-editor-compiler" "$image"
+    "$repo/Check/DarwinArm64/run-native-textconv" "$image"
     python3 "$repo/Dev/Arm64/package-application.py" "$image" "$app"
 fi
 test -s "$app/Contents/Info.plist"

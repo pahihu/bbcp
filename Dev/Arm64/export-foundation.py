@@ -8,7 +8,7 @@ import pathlib
 import struct
 import sys
 
-def read(path):
+def read(path, allow_trailing_nul=False):
     d = path.read_bytes()
     types, stores = [], {}
     def check(ok):
@@ -111,6 +111,10 @@ def read(path):
         else:
             for j in range(raw, raw+n, 2 if wide else 1):
                 ch = d[j] | ((d[j+1]^128)<<8 if wide else 0)
+                # A few editor documents retain a terminal NUL outside the
+                # source. Existing callers remain strictly NUL-free.
+                if ch == 0 and allow_trailing_nul and j+(2 if wide else 1) == end:
+                    continue
                 check(ch != 0 and not 0xd800 <= ch <= 0xdfff)
                 out.append("\n" if ch == 13 else chr(ch))
         raw += n

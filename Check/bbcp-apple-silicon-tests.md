@@ -304,3 +304,25 @@ diagnostic number and document position, and the caret should move to
 that position. Correct it and compile again. Open an ODC source document
 and repeat without saving the ODC. Confirm the original ODC is unchanged.
 The QEMU witness does not substitute for a real graphical focus/caret test.
+
+### Plain-text source conversion
+
+The updated candidate includes original StdTextConv and the .cp file-type
+association in StdConfig. Extract and finalize it:
+
+```sh
+tar xzf Check/bbcp-arm64-textconv-candidate.tar.gz
+Dev/Arm64/build-application --finish "$PWD/BlackBox-textconv-candidate.app"
+open "$PWD/BlackBox-textconv-candidate.app"
+```
+
+Open the supplied HelloArm64.cp from the current versioned workspace (or
+a CP file with Hungarian characters in a comment). Check that it opens
+as an editable text view, then execute DevCompiler.Compile and
+DevHelloArm64.Run. Edit without saving, compile, and Save As a new .cp
+file. Confirm UTF-8 without BOM and LF line separators. Also test
+.txt Windows text, .utf8 with BOM, .utf UTF-16, and .dat hex import.
+The original UTF-8 converter maps supplementary characters to '?' and
+malformed UTF-8 falls back to Windows text. Native QEMU verified the
+actual converter lookup, import, compile, load and byte-exact export;
+the GUI file chooser and save dialog require physical testing.

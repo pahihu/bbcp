@@ -359,7 +359,8 @@ if [ "$fonts" != no ]; then
                 if [ "$workspace" = yes ]; then
                     python3 "$repo/Dev/Arm64/export-std-workspace.py" "$image"
                     cp "$tests/NativeMenuResources.cp" "$tests/NativeStdConfig.cp" "$image/"
-                    run 0 compile StdLog.cp StdGrids.cp StdTiles.cp StdColorDialog.cp StdConfig.cp NativeMenuResources.cp NativeStdConfig.cp
+                    python3 "$repo/Dev/Arm64/export-std-textconv.py" "$image"
+                    run 0 compile StdTextConv.cp StdLog.cp StdGrids.cp StdTiles.cp StdColorDialog.cp StdConfig.cp NativeMenuResources.cp NativeStdConfig.cp
                 fi
             fi
             if [ "$clipboard" = yes ]; then
