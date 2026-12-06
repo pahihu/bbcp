@@ -136,6 +136,26 @@ END LinGtk2Gdk.""")
         assert source.count(old) == 1
         source = source.replace(old, "gtk_file_chooser_set_filename* (fc: GtkDialog; filename: PString): INTEGER;")
     if name == "Gtk2GLib":
+        old = "PROCEDURE [ccall16] g_usleep (microseconds: INTEGER );"
+        assert source.count(old)==1
+        source=source.replace(old,"PROCEDURE [ccall] g_usleep* (microseconds: gulong);")
+        for flag in ("G_SPAWN_DO_NOT_REAP_CHILD", "G_SPAWN_SEARCH_PATH"):
+            source = source.replace(flag + " =", flag + "* =")
+        # Unix GPid and status are C int; argv is a raw NULL-terminated
+        # pointer vector, not a tagged CP open array.
+        start = source.index("PROCEDURE [ccall16] g_spawn_async (")
+        end = source.index(": gboolean;", start) + len(": gboolean;")
+        source = source[:start] + """PROCEDURE [ccall] g_spawn_async* (working_directory, argv, envp: SYSTEM.ADDRESS;
+            flags: INTEGER; child_setup, user_data: SYSTEM.ADDRESS;
+            OUT child_pid: INTEGER; OUT [nil] error: GError): gboolean;""" + source[end:]
+        for old,new in (
+            ("PROCEDURE [ccall16] g_spawn_close_pid (pid: GPid );",
+             "PROCEDURE [ccall] g_spawn_close_pid* (pid: INTEGER);"),
+            ("PROCEDURE [ccall16] g_child_watch_add ( pid: GPid; function: GChildWatchFunc; data: gpointer ): guint;",
+             "PROCEDURE [ccall] g_child_watch_add* (pid: INTEGER; function: SYSTEM.ADDRESS; data: gpointer): guint;"),
+        ):
+            assert source.count(old)==1, old
+            source=source.replace(old,new)
         old = "PROCEDURE [ccall16] g_markup_escape_text (text: PString; length: INTEGER ): PString;"
         assert source.count(old) == 1
         source = source.replace(old, "PROCEDURE [ccall] g_markup_escape_text* (text: PString; length: gssize): PString;")

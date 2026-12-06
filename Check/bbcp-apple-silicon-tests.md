@@ -2,7 +2,7 @@
 
 Target: native arm64 macOS with Homebrew GTK2/Quartz. Batch planned for Monday,
 7 December 2026. Run from the root of the BBCP 64bit checkout, after applying
-all patches through the GTK2 message/color/font stage. No new foundation archive is
+all patches through the GTK2 external-process and integrated LinDialog stage. No new foundation archive is
 required.
 
 ## Preparation
@@ -38,7 +38,7 @@ image=apple-silicon-check/foundation-image
   Check/DarwinArm64/run-native-meta "$image"
   Check/DarwinArm64/run-native-text "$image"
   Check/DarwinArm64/run-native-windows "$image"
-  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --loop --mechanisms --clipboard
+  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --loop --mechanisms --clipboard
 ) 2>&1 | tee apple-silicon-check/monday-test.log
 ```
 
@@ -46,7 +46,7 @@ If the image already has all document, text and shared window framework OCFs,
 the shortened invocation is:
 
 ```bash
-Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --loop --mechanisms --clipboard
+Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --loop --mechanisms --clipboard
 ```
 
 ## Expected results and physical observations
@@ -60,6 +60,9 @@ Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-p
 | Original LinDialog chooser | Real modal open/save/accented save/folder/cancel and native Files roundtrip OK | New physical check |
 | Original LinDialog framework hooks | Protected constructor recovery, Views open/register/cancel and deferred StdCmds actions | New physical check |
 | Original LinDialog messages and selection | Literal message text, real confirmation buttons, dirty-close, color and font OK | New physical check |
+| Original LinDialog external processes | Shell, UTF-8/CR, child reaping and deferred callbacks across GC | New physical check |
+| Integrated LinDialog | Unix hooks installed together, GTK beep and message/selection | New physical check |
+| Original StdMenus | Directory, main line, shortcut lookup, reflective command and status sink | New physical check |
 | Original Loop | Timer, immediate/scheduled actions, validation and exit OK | Previously passed on Apple Silicon |
 | GTK signal callbacks | Typed callbacks, full-width data, handler IDs, block/unblock/disconnect, GC OK | Previously passed on Apple Silicon |
 | Original LinFonts | Directory, cache, ANSI/Unicode shaping, metrics and Pango strings OK | Previously passed on Apple Silicon |
@@ -100,6 +103,20 @@ GTK label text and the actual response buttons (including explicit Cancel).
 It tests StdCmds guarded close with cancel and discard, not a real save.
 The color and font dialogs accept the current selection and cancel; no
 external document is written.
+
+The external-process regression runs short shell commands and checks a temporary
+UTF-8 output file. It verifies deferred callbacks after garbage collection,
+including a nonzero child exit. On macOS, separately exercise
+`Dialog.OpenExternal` with a harmless existing local file; it should invoke
+`/usr/bin/open` without shell expansion. On Linux the test substitutes a
+temporary xdg-open script to validate the argument without launching an app.
+The integrated message witness calls Dialog.Beep; listen for the system beep
+if enabled.
+
+The menu witness installs the original StdMenus directory, builds a small
+File menu, constructs its main-line view, resolves Ctrl+R, invokes a
+parameterless Component Pascal command and submits a mapped status message.
+It does not open the full BlackBox application or test interactive menus.
 
 ## Still to verify when interactive BlackBox startup is available
 

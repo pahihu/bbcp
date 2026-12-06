@@ -1,6 +1,6 @@
 MODULE NativeLinDialogMessages;
 IMPORT SYSTEM, Kernel, Files, Dialog, Views, Docs:=Documents, Windows, Ports,
- Fonts, StdCmds, LinBackends, LinDialogMessages,
+ Fonts, StdCmds, LinBackends, LinDialogMessages, LinDialog,
  Gtk:=LinGtk2Gtk, GObject:=LinGtk2GObject, GLib:=LinGtk2GLib, Log:=DevCompilerLog;
 TYPE TestView = POINTER TO RECORD (Views.View) END;
 VAR response,ticks,seen: INTEGER; kind: SYSTEM.ADDRESS; buttons: SET;
@@ -64,7 +64,7 @@ PROCEDURE Run*;
 VAR id: GLib.guint; r,c,sz,weight: INTEGER; set: BOOLEAN; style: SET; face: Fonts.Typeface;
  v: TestView; doc: Docs.Document; w: Windows.Window; cancelled,deferred: BOOLEAN;
 BEGIN
- LinDialogMessages.Install; LinDialogMessages.SetStatusSink(Status);
+ LinDialog.Init; ASSERT(Dialog.platform=Dialog.linux); Dialog.Beep; LinDialogMessages.SetStatusSink(Status);
  Dialog.ShowParamStatus("status ^0","ready","",""); ASSERT(status="status ready");
  Log.String("Message literal markup and parameters"); Log.Ln;
  id:=Start(Gtk.gtk_message_dialog_get_type(),Gtk.GTK_RESPONSE_OK,{Dialog.ok},"Message 100% <literal> & text");

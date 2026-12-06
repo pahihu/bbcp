@@ -854,3 +854,37 @@ temporary C structs) when changing metadata. For the currently selected
   retain existing LinFonts limitations. Fatal chooser construction
   message integration, external processes, beep and menu/status UI
   remain pending. Quartz execution remains unverified for this patch.
+
+- LinDialogProcess preserves the original shell command and deferred action
+  interface, but uses GLib g_spawn_async and g_child_watch_add rather than
+  executing CP heap allocation, logging and UTF conversion in a forked GTK
+  child. Keep argv a raw NULL-terminated vector of 64-bit C pointers;
+  GPid/status are 32-bit C integers. Convert UTF-16 and CR to UTF-8 and LF
+  before spawning; leave filename arguments literal. The traced child list
+  retains callback actions until GLib reaps the child; queue completion
+  via Services.DoLater on the GUI thread, even for a nonzero child exit.
+  Use /usr/bin/open -- on Darwin and xdg-open on Linux; prefix a leading
+  hyphen in a relative filename with ./ to prevent option interpretation.
+  The module also installs the original GDK beep hook.
+- LinDialog composes the shared chooser, locator, framework, message,
+  parameter, process and beep installers. Deliberately use the existing
+  Dialog.linux (Unix/non-Windows) framework branch, not a new platform ABI.
+  Load after GTK initialization, native HostCall and font directory setup.
+  --messages now includes --env and --processes; the headless process
+  regression can also run independently with --processes. The runbook
+  in Check/bbcp-apple-silicon-tests.md includes the new checks. The
+  status sink is connected to StdMenus.SetStatus by LinDialog.Init.
+  Original StdMenus compiles with only dynamic string concatenation
+  rewritten via tagged Join3, preserving the original ODC. --menus
+  implies --messages and verifies actual directory/shortcut/command and
+  status routing after GTK/font and original document/window setup.
+  Actual menu display/interaction, resource-driven configuration and
+  full application startup remain pending, as does physical macOS
+  opening via /usr/bin/open.
+  Verified with the rebuilt native compiler and linked image under ARM64
+  QEMU and real GTK2/Xvfb: process callbacks and UTF-8/CR output at two
+  mappings, Linux literal opener argument and reaping, integrated dialogs,
+  menu directory/main line/shortcut/command/status at two mappings, and
+  previous environment, locators, chooser, Loop, fonts, ports, signals,
+  backends and clipboard regressions. The existing >32767-pixel GTK
+  warning persists; physical Quartz results are still pending.

@@ -28,4 +28,6 @@ PROCEDURE Clipboard*;
 BEGIN Start("NativeLinClipboard") END Clipboard;
 PROCEDURE Messages*;
 BEGIN Start("NativeLinDialogMessages") END Messages;
+PROCEDURE Menus*;
+BEGIN Start("NativeStdMenus") END Menus;
 END NativeLinBackendsStart.
