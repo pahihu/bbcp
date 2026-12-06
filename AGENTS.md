@@ -1064,3 +1064,20 @@ temporary C structs) when changing metadata. For the currently selected
   --rasters additionally compiles a real screen-pixmap/cache witness;
   execution remains pending because Xvfb cannot bind display sockets here.
   No physical printer or complete GTK workspace execution is claimed.
+
+- Original LinPrinters and LinGtk2Print now export to native ARM64 using
+  the gtk2 resolver alias and fixed-prototype GLib, GTK and Cairo calls.
+  Preserve the original printer directory, StdDialog hook, page ranges,
+  temporary PDF/rename flow, trap-cleaner stack and native send callback.
+  Use the existing LP64 libc close interface, bounded UTF-8 printer-name
+  copy and explicit temporary-file suffix construction.
+  --headless-printers passed QEMU 10.0.13 at two independent mappings:
+  installed directory/hook, active-dialog guard, page orientation and
+  dimensions, direct PDF job, two pages and abort cleanup. The independent
+  PDF checker handles plain dictionaries and Cairo 1.18 compressed object
+  streams, checks landscape/portrait MediaBoxes and absence of residual
+  temporary files. Poppler independently decoded two A4 pages and text.
+  The existing headless GDK screen warnings are expected; graphical
+  dialogs, printer selection, actual submission/callback and Quartz
+  availability of the original GTK Unix-print symbols remain unverified.
+  No physical printing or full LinInit startup is claimed.

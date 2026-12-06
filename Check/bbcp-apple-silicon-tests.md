@@ -38,7 +38,7 @@ image=apple-silicon-check/foundation-image
   Check/DarwinArm64/run-native-meta "$image"
   Check/DarwinArm64/run-native-text "$image"
   Check/DarwinArm64/run-native-windows "$image"
-  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --rasters --loop --mechanisms --clipboard
+  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --printers --loop --mechanisms --clipboard
 ) 2>&1 | tee apple-silicon-check/monday-test.log
 ```
 
@@ -46,7 +46,7 @@ If the image already has all document, text and shared window framework OCFs,
 the shortened invocation is:
 
 ```bash
-Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --rasters --loop --mechanisms --clipboard
+Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --printers --loop --mechanisms --clipboard
 ```
 
 ## Expected results and physical observations
@@ -201,3 +201,15 @@ screen-pixmap witness across seven target resolutions (four cached scales
 and overflow). --headless-rasters omits the screen-pixmap witness and uses
 the isolated offscreen font fixture. The graphical screen witness is pending
 physical execution; no print job is sent.
+
+--printers includes --rasters and runs a native LinPrinters direct-output
+job, checking the directory and print hook, portrait/landscape page setup,
+two rendered PDF pages (including text), and abort cleanup. It generates
+and inspects temporary PDF files inside the test image and sends no jobs
+to a physical printer. --headless-printers runs the same direct-PDF check
+with the isolated PangoCairo fonts and skips real display tests.
+The existing Unix GTK print-dialog, selected-printer and asynchronous
+submission APIs must still be checked on the Homebrew Quartz build.
+Do not count a successful direct-PDF job as a verified print-dialog/send
+path. If the native loader reports a missing gtk_print_unix_dialog_* or
+gtk_print_job_* symbol, record the exact name and the GTK2 library path.

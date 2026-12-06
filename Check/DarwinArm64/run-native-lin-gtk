@@ -3,10 +3,10 @@
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
-[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--dialog-loc] [--chooser] [--dialog-hooks] [--messages] [--processes] [--menus] [--workspace] [--interpreter] [--preferences] [--gui] [--console] [--pixbuf] [--printports|--headless-printports] [--rasters|--headless-rasters] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--dialog-loc] [--chooser] [--dialog-hooks] [--messages] [--processes] [--menus] [--workspace] [--interpreter] [--preferences] [--gui] [--console] [--pixbuf] [--printports|--headless-printports] [--rasters|--headless-rasters] [--printers|--headless-printers] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
 image=$(CDPATH= cd -- "$1" && pwd)
 shift
-rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no; dialogLoc=no; chooser=no; dialogHooks=no; messages=no; processes=no; menus=no; workspace=no; interpreter=no; preferences=no; gui=no; console=no; pixbuf=no; printports=no; rasters=no
+rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no; dialogLoc=no; chooser=no; dialogHooks=no; messages=no; processes=no; menus=no; workspace=no; interpreter=no; preferences=no; gui=no; console=no; pixbuf=no; printports=no; rasters=no; printers=no
 for opt in "$@"; do
     case "$opt" in
         --rebuild) rebuild=yes;;
@@ -25,6 +25,8 @@ for opt in "$@"; do
         --dialog-hooks) dialogHooks=yes; chooser=yes; dialogLoc=yes; dialogPaths=yes; fonts=gtk;;
         --processes) processes=yes;;
         --interpreter) interpreter=yes;;
+        --printers) printers=yes; rasters=yes; pixbuf=yes; printports=yes; fonts=gtk; ports=yes; backends=yes; signals=yes; signalWindow=yes;;
+        --headless-printers) printers=yes; rasters=yes; pixbuf=yes; printports=yes; fonts=headless; ports=yes; backends=yes; signals=yes; signalWindow=yes;;
         --rasters) rasters=yes; pixbuf=yes; printports=yes; fonts=gtk; ports=yes;;
         --headless-rasters) rasters=yes; pixbuf=yes; printports=yes; fonts=headless; ports=yes;;
         --headless-printports) printports=yes; fonts=headless;;
@@ -315,6 +317,11 @@ if [ "$fonts" != no ]; then
             run 0 compile Console.cp StdDialog.cp StdApi.cp StdCmds.cp StdLinks.cp StdMenuTool.cp LinFileDrops.cp LinBackends.cp
             cp "$repo/Darwin/Mod/HostCall.cp" "$image/"
             run 0 compile HostCall.cp NativeLinBackends.cp NativeLinBackendsStart.cp NativeLinBackendDeps.cp
+            if [ "$printers" = yes ]; then
+                python3 "$repo/Dev/Arm64/export-lin-printers.py" "$image"
+                cp "$repo/Darwin/Mod/ConsoleNative.cp" "$tests/NativeLinPrinters.cp" "$image/"
+                run 0 compile ConsoleNative.cp LinGtk2Print.cp LinPrinters.cp NativeLinPrinters.cp
+            fi
             if [ "$messages" = yes ]; then
                 python3 "$repo/Dev/Arm64/export-lin-dialog-messages.py" "$image"
                 cp "$tests/NativeLinDialogMessages.cp" "$image/"
@@ -342,6 +349,34 @@ if [ "$fonts" != no ]; then
             fi
         fi
     fi
+    check_print() {
+        [ ! -e "$image/native-print-witness.pdf" ] && [ ! -e "$image/native-print-aborted.pdf" ]
+        run "$@"
+        python3 - "$image" <<'PYPDF'
+from pathlib import Path
+import sys, re, zlib
+root = Path(sys.argv[1])
+p = root / "native-print-witness.pdf"
+data = p.read_bytes()
+assert data.startswith(b"%PDF-") and data.rstrip().endswith(b"%%EOF")
+# Cairo 1.18 emits PDF 1.7 object streams; earlier Cairo emits plain
+# page dictionaries. Inspect both without introducing a PDF library.
+objects = data
+for m in re.finditer(rb"(?m)^\d+ 0 obj\r?\n(<<\s*/Type\s*/ObjStm\b.*?)>>\s*stream\r?\n(.*?)\r?\nendstream", data, re.S):
+    assert b"/FlateDecode" in m[1]
+    objects += b"\n" + zlib.decompress(m[2])
+pages = re.findall(rb"/Type\s*/Page\b", objects)
+assert len(pages) == 2, (len(pages), re.findall(rb"/MediaBox[^\n]*", objects))
+boxes = re.findall(rb"/MediaBox\s*\[\s*0\s+0\s+([0-9.]+)\s+([0-9.]+)\s*\]", objects)
+assert len(boxes) == 2, boxes
+assert float(boxes[0][0]) > float(boxes[0][1])
+assert float(boxes[1][0]) < float(boxes[1][1])
+assert not (root / "native-print-aborted.pdf").exists()
+assert not list(root.glob("native-print-*.pdf-??????"))
+p.unlink()
+print("Cairo PDF: two pages, landscape/portrait MediaBoxes, clean close and abort rollback OK")
+PYPDF
+    }
     if [ "$fonts" = headless ]; then
         python3 "$repo/Dev/Arm64/export-lin-fonts.py" "$image" --headless-fixture
         run 0 compile LinFonts.cp
@@ -367,6 +402,10 @@ if [ "$fonts" != no ]; then
         fi
         if [ "$backends" = yes ]; then
             run 0 NativeLinBackendDeps Run
+            if [ "$printers" = yes ]; then
+                check_print 0 NativeLinBackendDeps Printers
+                if [ "$(uname -s)" = Linux ]; then check_print 1 NativeLinBackendDeps Printers; fi
+            fi
             if [ "$(uname -s)" = Linux ]; then run 1 NativeLinBackendDeps Run; fi
             if [ "$clipboard" = yes ]; then
                 run 0 NativeLinBackendDeps Clipboard
@@ -391,6 +430,10 @@ if [ "$fonts" != no ]; then
             run 0 NativeLinFontsStart Signals
         fi
         if [ "$backends" = yes ]; then run 0 NativeLinBackendsStart Run; fi
+        if [ "$printers" = yes ]; then
+            check_print 0 NativeLinBackendsStart Printers
+            if [ "$(uname -s)" = Linux ]; then check_print 1 NativeLinBackendsStart Printers; fi
+        fi
         if [ "$clipboard" = yes ]; then run 0 NativeLinBackendsStart Clipboard; fi
         if [ "$messages" = yes ]; then
             run 0 NativeLinBackendsStart Messages

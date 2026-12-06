@@ -56,4 +56,6 @@ PROCEDURE Config*;
 BEGIN StartImpl("NativeStdConfig",FALSE,TRUE) END Config;
 PROCEDURE InterpreterMenus*;
 BEGIN StartImpl("NativeInterpreterMenus",TRUE,TRUE) END InterpreterMenus;
+PROCEDURE Printers*;
+BEGIN Start("NativeLinPrinters") END Printers;
 END NativeLinBackendsStart.

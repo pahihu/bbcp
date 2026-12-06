@@ -37,4 +37,10 @@ PROCEDURE Clipboard*;
 BEGIN Run; Load("NativeLinClipboard"); m:=Kernel.ThisLoadedMod("NativeLinClipboard");
  p:=Kernel.ThisCommand(m,"Run"); ASSERT(p#NIL); p()
 END Clipboard;
+PROCEDURE Printers*;
+VAR m: Kernel.Module; p: Kernel.Command;
+BEGIN
+ Run; Load("NativeLinPrinters"); m:=Kernel.ThisLoadedMod("NativeLinPrinters");
+ p:=Kernel.ThisCommand(m,"Run"); ASSERT(p#NIL); p()
+END Printers;
 END NativeLinBackendDeps.

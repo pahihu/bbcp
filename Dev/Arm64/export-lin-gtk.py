@@ -200,7 +200,7 @@ END LinGtk2Gdk.""")
     fixed = {
         "Gtk2GLib": ("g_utf16_to_utf8", "g_locale_to_utf8", "g_free",
                       "g_filename_from_uri", "g_filename_to_utf8", "g_ascii_strcasecmp",
-                      "g_file_test", "g_error_free", "g_strfreev", "g_list_free"),
+                      "g_file_test", "g_mkstemp", "g_rename", "g_unlink", "g_error_free", "g_strfreev", "g_list_free"),
         "Gtk2Pango": ("font_description_new", "font_description_set_size",
                       "font_description_get_size", "font_description_free",
                       "font_description_get_family", "font_description_get_weight", "font_description_get_style",
@@ -216,7 +216,7 @@ END LinGtk2Gdk.""")
                       "layout_set_attributes", "layout_line_index_to_x", "layout_line_x_to_index"),
         "CairoPango": ("pango_cairo_create_layout", "pango_cairo_show_layout",
                        "pango_cairo_show_layout_line"),
-        "Cairo": ("cairo_image_surface_create", "cairo_surface_status",
+        "Cairo": ("cairo_pdf_surface_create", "cairo_pdf_surface_set_size", "cairo_surface_finish", "cairo_show_page", "cairo_image_surface_create", "cairo_surface_status",
                   "cairo_create", "cairo_translate", "cairo_status",
                   "cairo_destroy", "cairo_surface_destroy", "cairo_save", "cairo_restore",
                   "cairo_scale", "cairo_rectangle", "cairo_arc", "cairo_clip",
