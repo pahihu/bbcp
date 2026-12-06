@@ -43,4 +43,12 @@ BEGIN
  Run; Load("NativeLinPrinters"); m:=Kernel.ThisLoadedMod("NativeLinPrinters");
  p:=Kernel.ThisCommand(m,"Run"); ASSERT(p#NIL); p()
 END Printers;
+PROCEDURE Config*;
+VAR m: Kernel.Module; p: Kernel.Command;
+BEGIN
+ Load("StdInterpreter"); Load("LinFonts"); ASSERT(Fonts.dir#NIL);
+ StdWindows.Init; StdDocuments.Install;
+ Load("NativeLinConfig"); m:=Kernel.ThisLoadedMod("NativeLinConfig");
+ p:=Kernel.ThisCommand(m,"Run"); ASSERT(p#NIL); p()
+END Config;
 END NativeLinBackendDeps.

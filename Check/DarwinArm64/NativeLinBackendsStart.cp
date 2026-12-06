@@ -1,6 +1,6 @@
 MODULE NativeLinBackendsStart;
 IMPORT Kernel, Fonts, Gtk:=DarwinGtk2Native, StdWindows, StdDocuments, Log:=DevCompilerLog;
-PROCEDURE StartImpl(IN name: ARRAY OF CHAR; initialize, interpret: BOOLEAN);
+PROCEDURE StartCommand(IN name, command: ARRAY OF CHAR; initialize, interpret: BOOLEAN);
  VAR m: Kernel.Module; p: Kernel.Command; res: INTEGER;
  importing,imported,obj: ARRAY 256 OF CHAR;
 BEGIN
@@ -38,8 +38,10 @@ BEGIN
   Log.String(importing); Log.String(" -> "); Log.String(imported); Log.String(" "); Log.String(obj); Log.Ln;
   Kernel.Quit(1); RETURN
  END;
- p:=Kernel.ThisCommand(m,"Run"); ASSERT(p#NIL); p()
-END StartImpl;
+ p:=Kernel.ThisCommand(m,command); ASSERT(p#NIL); p()
+END StartCommand;
+PROCEDURE StartImpl(IN name: ARRAY OF CHAR; initialize, interpret: BOOLEAN);
+BEGIN StartCommand(name,"Run",initialize,interpret) END StartImpl;
 PROCEDURE Start(IN name: ARRAY OF CHAR);
 BEGIN StartImpl(name,TRUE,FALSE) END Start;
 PROCEDURE Run*;
@@ -58,4 +60,6 @@ PROCEDURE InterpreterMenus*;
 BEGIN StartImpl("NativeInterpreterMenus",TRUE,TRUE) END InterpreterMenus;
 PROCEDURE Printers*;
 BEGIN Start("NativeLinPrinters") END Printers;
+PROCEDURE PlatformConfig*;
+BEGIN StartCommand("NativeStdConfig","Platform",FALSE,TRUE) END PlatformConfig;
 END NativeLinBackendsStart.

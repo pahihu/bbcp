@@ -38,7 +38,7 @@ image=apple-silicon-check/foundation-image
   Check/DarwinArm64/run-native-meta "$image"
   Check/DarwinArm64/run-native-text "$image"
   Check/DarwinArm64/run-native-windows "$image"
-  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --printers --loop --mechanisms --clipboard
+  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --config --loop --mechanisms --clipboard
 ) 2>&1 | tee apple-silicon-check/monday-test.log
 ```
 
@@ -46,7 +46,7 @@ If the image already has all document, text and shared window framework OCFs,
 the shortened invocation is:
 
 ```bash
-Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --printers --loop --mechanisms --clipboard
+Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --config --loop --mechanisms --clipboard
 ```
 
 ## Expected results and physical observations
@@ -213,3 +213,13 @@ submission APIs must still be checked on the Homebrew Quartz build.
 Do not count a successful direct-PDF job as a verified print-dialog/send
 path. If the native loader reports a missing gtk_print_unix_dialog_* or
 gtk_print_job_* symbol, record the exact name and the GTK2 library path.
+
+--config exercises the original LinConfig.SetupBefore and SetupAfter
+around StdConfig.Setup using LinInitConfig.Configure, which factors the
+configuration-command selection/call phase from original LinInit.
+It includes --printers and the graphical workspace checks. Without a
+display, use --headless-config to verify the selector's default, wrong-type
+rejection and application override with the real StdInterpreter and original
+raster/printer directories. The headless command intentionally uses an
+application configuration fixture rather than opening the StdConfig workspace.
+The complete LinInit module and its startup event loop remain separate work.

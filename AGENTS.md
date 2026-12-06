@@ -1081,3 +1081,23 @@ temporary C structs) when changing metadata. For the currently selected
   dialogs, printer selection, actual submission/callback and Quartz
   availability of the original GTK Unix-print symbols remain unverified.
   No physical printing or full LinInit startup is claimed.
+
+- LinConfig exports unchanged from original Lin/Mod/Config.odc; SetupBefore
+  installs the actual PNG raster and printer directories, SetupAfter is
+  intentionally empty. LinInitConfig factors the original LinInit config
+  selection/order into a separately callable phase: scan loaded modules for
+  the typed appConfigProcedure variable, fall back to StdConfig.Setup, and
+  call LinConfig.SetupBefore, the selected command, then SetupAfter through
+  the actual StdInterpreter. Use Kernel.GetModName to decode the UTF-8
+  module name and materialize the error message rather than dynamic string
+  concatenation. Preserve the original handling of Dialog.Call results.
+  --rebuild --headless-config passed QEMU 10.0.13 at two independent
+  mappings after two native compiler relinks and stable backend OSF:
+  default selection, wrong-type rejection, override execution, original
+  directory installation before custom setup, active printer hook, abort
+  cleanup and post-configuration GC, plus all preceding printer/raster
+  and interpreter regressions. --config uses the same configuration phase
+  around the real StdConfig.Setup workspace; NativeStdConfig and its new
+  startup command compiled via QEMU against the previous workspace image,
+  but the actual GTK windowed test remains pending. No complete LinInit
+  module-level startup or Apple Quartz execution is claimed.
