@@ -26,4 +26,6 @@ PROCEDURE Run*;
 BEGIN Start("NativeLinBackends") END Run;
 PROCEDURE Clipboard*;
 BEGIN Start("NativeLinClipboard") END Clipboard;
+PROCEDURE Messages*;
+BEGIN Start("NativeLinDialogMessages") END Messages;
 END NativeLinBackendsStart.

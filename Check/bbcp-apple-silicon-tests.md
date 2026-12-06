@@ -2,7 +2,7 @@
 
 Target: native arm64 macOS with Homebrew GTK2/Quartz. Batch planned for Monday,
 7 December 2026. Run from the root of the BBCP 64bit checkout, after applying
-all patches through the GTK2 dialog framework hooks stage. No new foundation archive is
+all patches through the GTK2 message/color/font stage. No new foundation archive is
 required.
 
 ## Preparation
@@ -38,7 +38,7 @@ image=apple-silicon-check/foundation-image
   Check/DarwinArm64/run-native-meta "$image"
   Check/DarwinArm64/run-native-text "$image"
   Check/DarwinArm64/run-native-windows "$image"
-  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --loop --mechanisms --clipboard
+  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --loop --mechanisms --clipboard
 ) 2>&1 | tee apple-silicon-check/monday-test.log
 ```
 
@@ -46,7 +46,7 @@ If the image already has all document, text and shared window framework OCFs,
 the shortened invocation is:
 
 ```bash
-Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --loop --mechanisms --clipboard
+Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --loop --mechanisms --clipboard
 ```
 
 ## Expected results and physical observations
@@ -59,6 +59,7 @@ Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-p
 | Original LinDialog locator hooks | Absolute/relative locators, rejection, GC and native Files roundtrip OK | New physical check |
 | Original LinDialog chooser | Real modal open/save/accented save/folder/cancel and native Files roundtrip OK | New physical check |
 | Original LinDialog framework hooks | Protected constructor recovery, Views open/register/cancel and deferred StdCmds actions | New physical check |
+| Original LinDialog messages and selection | Literal message text, real confirmation buttons, dirty-close, color and font OK | New physical check |
 | Original Loop | Timer, immediate/scheduled actions, validation and exit OK | Previously passed on Apple Silicon |
 | GTK signal callbacks | Typed callbacks, full-width data, handler IDs, block/unblock/disconnect, GC OK | Previously passed on Apple Silicon |
 | Original LinFonts | Directory, cache, ANSI/Unicode shaping, metrics and Pango strings OK | Previously passed on Apple Silicon |
@@ -92,6 +93,13 @@ protected chooser constructor. A trap report followed by
 The fixture then opens and cancels further real modal dialogs; it uses a
 test Views.ViewHook for file-read and register callbacks (no file writes),
 and exercises the actual non-Windows StdCmds.OpenDialog cancel path.
+
+The message fixture automatically responds to real informational,
+confirmation, dirty-window, color and font dialogs. It verifies the literal
+GTK label text and the actual response buttons (including explicit Cancel).
+It tests StdCmds guarded close with cancel and discard, not a real save.
+The color and font dialogs accept the current selection and cancel; no
+external document is written.
 
 ## Still to verify when interactive BlackBox startup is available
 

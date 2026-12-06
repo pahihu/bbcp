@@ -827,3 +827,30 @@ temporary C structs) when changing metadata. For the currently selected
   The complete rebuild and LinEnv, chooser, Loop, and framework-hook
   regressions passed under ARM64 QEMU with real GTK2/Xvfb at two
   independent mappings (font directory witness also passed).
+
+- LinDialogMessages extracts original ShowHook, GetOK, DirtyHook, GetColor
+  and GetFont methods and installs a complete Dialog.GetHook (including
+  the chooser-backed GetIntSpec/GetExtSpec). Use a NIL named format for
+  gtk_message_dialog_new, then g_markup_escape_text and the fixed
+  gtk_message_dialog_set_markup to preserve literal messages without
+  crossing the Darwin variadic ABI. Free GLib strings. Explicitly add
+  Cancel to yes/no/cancel and dirty-document questions; delete events
+  cancel when that response is offered. Use the public color selection
+  accessor and a raw gdouble buffer address, not a CP fixed-array VAR
+  foreign parameter. Copy/free the returned font-name allocation before
+  passing it to original LinFonts; free its temporary Pango description.
+- Run run-native-lin-gtk IMAGE --rebuild --env --messages --loop --clipboard.
+  --messages implies real GTK2 display, chooser/hooks, fonts, ports,
+  signals and backends. This complete run passed under ARM64 QEMU/Xvfb,
+  including actual message label inspection, response buttons, guarded
+  dirty-window cancel/discard, RGB roundtrip, font accept/cancel and
+  existing clipboard/backend tests. New modal tests ran at two independent
+  mappings. The GTK warning about windows larger than 32767 pixels was
+  observed during backend/dirty-window tests despite passing assertions;
+  window geometry still needs investigation. No actual document save is
+  tested. The original ShowParamStatus maps text and forwards it to an
+  installed status sink, otherwise logs it; wire StdMenus.SetStatus at
+  menu integration. Full font options and non-ASCII family handling
+  retain existing LinFonts limitations. Fatal chooser construction
+  message integration, external processes, beep and menu/status UI
+  remain pending. Quartz execution remains unverified for this patch.

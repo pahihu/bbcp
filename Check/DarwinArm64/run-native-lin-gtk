@@ -3,10 +3,10 @@
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
-[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--dialog-loc] [--chooser] [--dialog-hooks] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--dialog-loc] [--chooser] [--dialog-hooks] [--messages] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
 image=$(CDPATH= cd -- "$1" && pwd)
 shift
-rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no; dialogLoc=no; chooser=no; dialogHooks=no
+rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no; dialogLoc=no; chooser=no; dialogHooks=no; messages=no
 for opt in "$@"; do
     case "$opt" in
         --rebuild) rebuild=yes;;
@@ -23,6 +23,7 @@ for opt in "$@"; do
         --dialog-loc) dialogLoc=yes;;
         --chooser) chooser=yes; dialogLoc=yes; dialogPaths=yes;;
         --dialog-hooks) dialogHooks=yes; chooser=yes; dialogLoc=yes; dialogPaths=yes; fonts=gtk;;
+        --messages) messages=yes; dialogHooks=yes; chooser=yes; dialogLoc=yes; dialogPaths=yes; fonts=gtk; ports=yes; signals=yes; signalWindow=yes; backends=yes;;
         --loop) loop=yes;;
         --signals) signals=yes;;
         --signal-window) signals=yes; signalWindow=yes; fonts=gtk; ports=yes;;
@@ -178,6 +179,11 @@ if [ "$fonts" != no ]; then
             run 0 compile Console.cp StdDialog.cp StdApi.cp StdCmds.cp StdLinks.cp StdMenuTool.cp LinFileDrops.cp LinBackends.cp
             cp "$repo/Darwin/Mod/HostCall.cp" "$image/"
             run 0 compile HostCall.cp NativeLinBackends.cp NativeLinBackendsStart.cp NativeLinBackendDeps.cp
+            if [ "$messages" = yes ]; then
+                python3 "$repo/Dev/Arm64/export-lin-dialog-messages.py" "$image"
+                cp "$tests/NativeLinDialogMessages.cp" "$image/"
+                run 0 compile LinDialogMessages.cp NativeLinDialogMessages.cp
+            fi
             if [ "$clipboard" = yes ]; then
                 python3 "$repo/Dev/Arm64/export-lin-clipboard.py" "$image"
                 cp "$tests/NativeLinClipboard.cp" "$image/"
@@ -218,5 +224,9 @@ if [ "$fonts" != no ]; then
         fi
         if [ "$backends" = yes ]; then run 0 NativeLinBackendsStart Run; fi
         if [ "$clipboard" = yes ]; then run 0 NativeLinBackendsStart Clipboard; fi
+        if [ "$messages" = yes ]; then
+            run 0 NativeLinBackendsStart Messages
+            if [ "$(uname -s)" = Linux ]; then run 1 NativeLinBackendsStart Messages; fi
+        fi
     fi
 fi

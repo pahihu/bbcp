@@ -99,6 +99,26 @@ END LinGtk2Gdk.""")
         old = "destroy_func:GtkDestroyNotify; object_signal: INTEGER; after:INTEGER): INTEGER;"
         assert source.count(old) == 1
         source = source.replace(old, "destroy_func:GtkDestroyNotify; object_signal: INTEGER; after:INTEGER): SYSTEM.ADDRESS;")
+        # GdkColor's legacy floating-point API takes a raw gdouble*,
+        # not a Component Pascal fixed-array VAR descriptor.
+        old = "colorsel: GtkColorSelection; VAR color: GtkColors);"
+        assert source.count(old) == 2
+        source = source.replace(old, "colorsel: GtkColorSelection; color: SYSTEM.ADDRESS);")
+        # Message formatting is variadic too. Use NIL format and an escaped
+        # literal markup string through the fixed-prototype setter instead.
+        old = "type: GtkMessageType; buttons: GtkButtonsType; IN message_format: String; str: PString): GtkMessageDialog;"
+        assert source.count(old) == 1
+        source = source.replace(old, """type: GtkMessageType; buttons: GtkButtonsType; message_format: PString): GtkMessageDialog;
+        PROCEDURE [ccall] gtk_message_dialog_set_markup* (dialog: GtkMessageDialog; str: PString);
+        PROCEDURE [ccall] gtk_message_dialog_get_type* (): SYSTEM.ADDRESS;
+        PROCEDURE [ccall] gtk_message_dialog_get_message_area* (dialog: GtkMessageDialog): GtkWidget;
+        PROCEDURE [ccall] gtk_container_get_children* (container: GtkContainer): GLib.GList;
+        PROCEDURE [ccall] gtk_label_get_type* (): SYSTEM.ADDRESS;
+        PROCEDURE [ccall] gtk_label_get_text* (label: GtkLabel): PString;
+        PROCEDURE [ccall] gtk_dialog_get_widget_for_response* (dialog: GtkDialog; response: INTEGER): GtkWidget;
+        PROCEDURE [ccall] gtk_color_selection_dialog_get_color_selection* (dialog: GtkColorSelectionDialog): GtkColorSelection;
+        PROCEDURE [ccall] gtk_color_selection_dialog_get_type* (): SYSTEM.ADDRESS;
+        PROCEDURE [ccall] gtk_font_selection_dialog_get_type* (): SYSTEM.ADDRESS;""")
         # AAPCS64 Darwin puts variadic arguments on the stack. Pass a NIL
         # first button (no variadic arguments), then add buttons via fixed calls.
         start = source.index("PROCEDURE [ccall] gtk_file_chooser_dialog_new*")
@@ -116,6 +136,9 @@ END LinGtk2Gdk.""")
         assert source.count(old) == 1
         source = source.replace(old, "gtk_file_chooser_set_filename* (fc: GtkDialog; filename: PString): INTEGER;")
     if name == "Gtk2GLib":
+        old = "PROCEDURE [ccall16] g_markup_escape_text (text: PString; length: INTEGER ): PString;"
+        assert source.count(old) == 1
+        source = source.replace(old, "PROCEDURE [ccall] g_markup_escape_text* (text: PString; length: gssize): PString;")
         old = "PROCEDURE [ccall16] g_filename_from_utf8 (utf8string: PString; len: INTEGER; OUT bytes_read, bytes_written: INTEGER; OUT error: GError ): PString;"
         assert source.count(old) == 1
         source = source.replace(old, "PROCEDURE [ccall] g_filename_from_utf8* (utf8string: PString; len: gssize; OUT [nil] bytes_read, bytes_written: gsize; OUT [nil] error: GError ): PString;")

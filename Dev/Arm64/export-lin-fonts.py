@@ -49,6 +49,8 @@ helper = """\tPROCEDURE NarrowName (IN name: ARRAY OF CHAR; OUT short: ARRAY OF 
 
 """
 replace("\tPROCEDURE MakePangoString*", helper + "\tPROCEDURE MakePangoString*")
+# ParsePangoString owns the description created by Pango.
+replace("\tEND ParsePangoString;", "\t\tPango.font_description_free(fdesc)\n\tEND ParsePangoString;")
 replace('str := SHORT(typeface) + " " + s_weight + " " + s_slant + " " + s_size;',
         'JoinName(typeface, s_weight, s_slant, s_size, str);')
 replace("VAR metrics: Pango.PangoFontMetrics; language: Pango.PangoLanguage;",
