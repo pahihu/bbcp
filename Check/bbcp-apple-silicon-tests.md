@@ -38,7 +38,7 @@ image=apple-silicon-check/foundation-image
   Check/DarwinArm64/run-native-meta "$image"
   Check/DarwinArm64/run-native-text "$image"
   Check/DarwinArm64/run-native-windows "$image"
-  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --loop --mechanisms --clipboard
+  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --loop --mechanisms --clipboard
 ) 2>&1 | tee apple-silicon-check/monday-test.log
 ```
 
@@ -46,13 +46,14 @@ If the image already has all document, text and shared window framework OCFs,
 the shortened invocation is:
 
 ```bash
-Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --loop --mechanisms --clipboard
+Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --loop --mechanisms --clipboard
 ```
 
 ## Expected results and physical observations
 
 | Test | Expected result | Status before Monday |
 | --- | --- | --- |
+| Original LinGui | Shared GTK2 initialization, startup message title, literal markup and response mapping | New physical check |
 | Shared GTK2 interface ABI | LP64 offsets, real GLib/Pango/Cairo calls OK | Previously passed on Apple Silicon |
 | Original LinEnv | Native BootInfo, option precedence, Unicode, truncation and Dialog parameter hook OK | New physical check |
 | Original LinDialog paths | Root/relative path split, truncation rejection and converter lookup OK | New physical check |
@@ -135,6 +136,9 @@ The final test calls original StdConfig.Setup, lets the GTK workspace draw,
 runs scheduled services and validation, and checks that the root grid and
 GTK window remain valid after GC. Expect two framework windows (the tiled
 workspace and log). The short batch witness exits automatically.
+The LinGui witness opens five startup message boxes before the document framework
+is initialized and responds automatically. The workspace startup uses LinGui.Init
+through LinGui.Start. Kernel emergency trap presentation is not yet connected.
 The workspace startup now loads the original StdInterpreter before fonts
 and GUI modules. It loads LinRegistry before fonts and LinDates/LinLang
 after fonts. The preference regression and the workspace test use separate

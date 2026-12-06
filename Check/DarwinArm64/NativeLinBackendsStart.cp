@@ -4,7 +4,11 @@ PROCEDURE StartImpl(IN name: ARRAY OF CHAR; initialize, interpret: BOOLEAN);
  VAR m: Kernel.Module; p: Kernel.Command; res: INTEGER;
  importing,imported,obj: ARRAY 256 OF CHAR;
 BEGIN
- ASSERT(Gtk.InitCheck(0,0)#0);
+ IF name="NativeStdConfig" THEN
+  m:=Kernel.ThisMod("LinGui"); ASSERT(m#NIL,25);
+  p:=Kernel.ThisCommand(m,"Start"); ASSERT(p#NIL,26); p()
+ ELSE ASSERT(Gtk.InitCheck(0,0)#0)
+ END;
  (* The original TextModels initial attributes require Fonts.dir.
     Load the native GTK font directory before any menu/text imports. *)
  IF interpret THEN

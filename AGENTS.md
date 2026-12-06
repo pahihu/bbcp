@@ -986,3 +986,19 @@ temporary C structs) when changing metadata. For the currently selected
   LinRegistry before LinFonts and LinDates/LinLang after LinFonts, using a
   separate isolated HOME. Preserve the existing non-GUI bootstrap tests.
   Physical Quartz/locale and complete LinInit startup are pending.
+
+- The shared original LinGui message-box policy is exported with fixed
+  GTK2/GLib calls; the native resolver owns library loading and signal
+  handling. Preserve literal markup escaping, UTF-8 title ownership,
+  original response mapping, and graceful failure when GTK initialization
+  is unavailable. NativeLinGui drives real startup message dialogs before
+  loading Fonts or the document framework. --gui runs this witness and
+  --workspace implies it; the workspace startup calls LinGui.Start
+  before StdInterpreter. The native Kernel has no legacy LinKernel
+  SetMsgBoxProc hook: emergency trap messages still use the existing
+  native runtime path. Do not claim full LinInit or LinConfig startup.
+  The recovered preferences patch passed --preferences under QEMU 10.0.13.
+  The combined --workspace --loop --clipboard regression (including
+  --preferences and --gui) passed with real GTK2/Xvfb at two independent
+  ARM64 mappings. The existing GDK large-window warning and intentional
+  chooser assertion remain. No ARM64 compiler changes were necessary.
