@@ -228,4 +228,9 @@ END LinGtk2Gdk.""")
         old = f"PROCEDURE [ccall16] {proc}*"
         assert source.count(old) == 1, proc
         source = source.replace(old, f"PROCEDURE [ccall] {proc}*")
+    if name == "Cairo":
+        source = source.replace("END LinCairo.", """PROCEDURE [ccall] cairo_surface_flush* (s: cairo_surface_t);
+PROCEDURE [ccall] cairo_image_surface_get_data* (s: cairo_surface_t): SYSTEM.ADDRESS;
+PROCEDURE [ccall] cairo_image_surface_get_stride* (s: cairo_surface_t): INTEGER;
+END LinCairo.""")
     (out / ("Lin" + name + ".cp")).write_text(source, encoding="utf-8")

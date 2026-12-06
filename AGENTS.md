@@ -1019,3 +1019,21 @@ temporary C structs) when changing metadata. For the currently selected
   --clipboard regression, including the two independently mapped
   workspace startup runs. No compiler rebuild was required for this
   stage; the existing self-hosted backend compiled all new modules.
+
+- The shared raster foundation now exports original StdRasters, StdInflate,
+  StdRastersPng and LinGdkPixbuf. Replace x86 SwapRB with portable CP
+  bit composition; build a signed high byte before ASH(...,24) for PNG
+  CRC words and RGBA pixels, rather than disabling overflow checks.
+  Preserve the original signature/CRC checks and software decoder.
+  The GdkPixbuf resolver alias supports BBCP_GDK_PIXBUF_LIBRARY, resolving
+  the platform soname without embedding a Linux filename in native OCF.
+  Raw byte and GError** arguments use explicit addresses, gsize is LP64.
+  --pixbuf verifies a 2x1 RGBA PNG with DPI metadata, native scaling,
+  integer Cairo ARGB readback, invalid native image errors, and GC after
+  g_bytes_new copies the raw data. The same fixture verifies the
+  original software PNG scan/decode and channel-swapped nearest scaling.
+  Both witnesses pass on QEMU 10.0.13 at two independent mappings.
+  Combined --workspace --loop --clipboard --pixbuf (native Pixbuf
+  witness) passed under GTK2/Xvfb. LinRastersPng installation, raster
+  serialization and rendering via LinPorts/LinPrintPorts remain pending;
+  no dummy print port or raster directory is installed.

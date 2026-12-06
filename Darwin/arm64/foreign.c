@@ -113,6 +113,15 @@ int bbcp_kernel_load_library(long long address, int count)
             path = "libcairo.so.2";
 #endif
         }
+    } else if (!strcmp(name, "gdkpixbuf")) {
+        path = getenv("BBCP_GDK_PIXBUF_LIBRARY");
+        if (!path || !*path) {
+#ifdef __APPLE__
+            path = "libgdk_pixbuf-2.0.0.dylib";
+#else
+            path = "libgdk_pixbuf-2.0.so.0";
+#endif
+        }
     } else if (!strcmp(name, "pangocairo")) {
         path = getenv("BBCP_PANGOCAIRO_LIBRARY");
         if (!path || !*path) {

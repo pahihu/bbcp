@@ -3,10 +3,10 @@
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
-[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--dialog-loc] [--chooser] [--dialog-hooks] [--messages] [--processes] [--menus] [--workspace] [--interpreter] [--preferences] [--gui] [--console] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--dialog-loc] [--chooser] [--dialog-hooks] [--messages] [--processes] [--menus] [--workspace] [--interpreter] [--preferences] [--gui] [--console] [--pixbuf] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
 image=$(CDPATH= cd -- "$1" && pwd)
 shift
-rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no; dialogLoc=no; chooser=no; dialogHooks=no; messages=no; processes=no; menus=no; workspace=no; interpreter=no; preferences=no; gui=no; console=no
+rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no; dialogLoc=no; chooser=no; dialogHooks=no; messages=no; processes=no; menus=no; workspace=no; interpreter=no; preferences=no; gui=no; console=no; pixbuf=no
 for opt in "$@"; do
     case "$opt" in
         --rebuild) rebuild=yes;;
@@ -25,6 +25,7 @@ for opt in "$@"; do
         --dialog-hooks) dialogHooks=yes; chooser=yes; dialogLoc=yes; dialogPaths=yes; fonts=gtk;;
         --processes) processes=yes;;
         --interpreter) interpreter=yes;;
+        --pixbuf) pixbuf=yes;;
         --console) console=yes;;
         --gui) gui=yes;;
         --preferences) preferences=yes; interpreter=yes; env=yes;;
@@ -106,6 +107,18 @@ run 0 compile LinGtk2GLib.cp LinGtk2GObject.cp LinGtk2Pango.cp LinGtk2Gdk.cp Lin
 run 0 compile NativeLinGtk.cp
 run 0 NativeLinGtk Run
 if [ "$(uname -s)" = Linux ]; then run 1 NativeLinGtk Run; fi
+if [ "$pixbuf" = yes ]; then
+    python3 "$repo/Dev/Arm64/export-lin-pixbuf.py" "$image"
+    cp "$tests/NativeLinPixbuf.cp" "$image/"
+    python3 "$repo/Dev/Arm64/export-std-rasters.py" "$image"
+    cp "$tests/NativeStdRasters.cp" "$image/"
+    run 0 compile StdRasters.cp StdInflate.cp StdRastersPng.cp NativeStdRasters.cp
+    run 0 NativeStdRasters Run
+    if [ "$(uname -s)" = Linux ]; then run 1 NativeStdRasters Run; fi
+    run 0 compile LinGdkPixbuf.cp NativeLinPixbuf.cp
+    run 0 NativeLinPixbuf Run
+    if [ "$(uname -s)" = Linux ]; then run 1 NativeLinPixbuf Run; fi
+fi
 if [ "$console" = yes ]; then
     python3 "$repo/Dev/Arm64/export-lin-console.py" "$image"
     cp "$repo/Darwin/Mod/ConsoleNative.cp" "$tests/NativeLinConsole.cp" "$image/"

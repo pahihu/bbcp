@@ -38,7 +38,7 @@ image=apple-silicon-check/foundation-image
   Check/DarwinArm64/run-native-meta "$image"
   Check/DarwinArm64/run-native-text "$image"
   Check/DarwinArm64/run-native-windows "$image"
-  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --loop --mechanisms --clipboard
+  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --pixbuf --loop --mechanisms --clipboard
 ) 2>&1 | tee apple-silicon-check/monday-test.log
 ```
 
@@ -46,13 +46,14 @@ If the image already has all document, text and shared window framework OCFs,
 the shortened invocation is:
 
 ```bash
-Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --loop --mechanisms --clipboard
+Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --pixbuf --loop --mechanisms --clipboard
 ```
 
 ## Expected results and physical observations
 
 | Test | Expected result | Status before Monday |
 | --- | --- | --- |
+| Shared PNG raster foundation | Original software decoder and GdkPixbuf RGBA, scaling, DPI, Cairo readback and GC | New physical check |
 | Original LinConsole | Redirected UTF-8 stdin/stdout, byte-for-byte output, EOF and GC | New physical check |
 | Original LinGui | Shared GTK2 initialization, startup message title, literal markup and response mapping | New physical check |
 | Shared GTK2 interface ABI | LP64 offsets, real GLib/Pango/Cairo calls OK | Previously passed on Apple Silicon |
@@ -140,6 +141,10 @@ workspace and log). The short batch witness exits automatically.
 The LinGui witness opens five startup message boxes before the document framework
 is initialized and responds automatically. The workspace startup uses LinGui.Init
 through LinGui.Start. Kernel emergency trap presentation is not yet connected.
+The --pixbuf regression exercises the original shared software PNG decoder
+and GdkPixbuf on an embedded two-pixel RGBA image, including DPI and Cairo
+offscreen readback. It does not install LinRastersPng or exercise printers.
+If GdkPixbuf is not found, set BBCP_GDK_PIXBUF_LIBRARY to its installed dylib.
 The LinConsole witness uses redirected input/output and checks the original
 Console dispatch, newline and EOF semantics, literal percent signs, and
 three-byte UTF-8 output across chunk boundaries. No terminal input is needed.
