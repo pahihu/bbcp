@@ -38,7 +38,7 @@ image=apple-silicon-check/foundation-image
   Check/DarwinArm64/run-native-meta "$image"
   Check/DarwinArm64/run-native-text "$image"
   Check/DarwinArm64/run-native-windows "$image"
-  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --pixbuf --loop --mechanisms --clipboard
+  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --pixbuf --printports --loop --mechanisms --clipboard
 ) 2>&1 | tee apple-silicon-check/monday-test.log
 ```
 
@@ -46,7 +46,7 @@ If the image already has all document, text and shared window framework OCFs,
 the shortened invocation is:
 
 ```bash
-Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --pixbuf --loop --mechanisms --clipboard
+Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --pixbuf --printports --loop --mechanisms --clipboard
 ```
 
 ## Expected results and physical observations
@@ -187,3 +187,9 @@ Send the complete monday-test.log. If a physical test traps, include the last
 printed stage and LLDB trap address/backtrace if available; if the display
 looks wrong, attach a screenshot. A QEMU pass verifies the native ARM64
 compiler and Linux GTK2 code paths but is not proof of Quartz presentation.
+
+The --printports witness uses the original LinPrintPorts rider on a Cairo
+ARGB32 image surface. It checks pixel colors and clipping, line/oval/Bezier
+drawing, character position/index round trips, ANSI/Unicode text, and GC.
+No print dialog or physical printer is needed. --headless-printports uses
+the test-only PangoCairo font map instead of the GTK display.

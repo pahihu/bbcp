@@ -1037,3 +1037,16 @@ temporary C structs) when changing metadata. For the currently selected
   witness) passed under GTK2/Xvfb. LinRastersPng installation, raster
   serialization and rendering via LinPorts/LinPrintPorts remain pending;
   no dummy print port or raster directory is installed.
+
+- LinPrintPorts is exported from the original shared Lin/Mod/PrintPorts.odc.
+  Its Cairo/Pango print rider retains its existing virtual methods and color
+  encoding. Use fixed-prototype cairo_curve_to and tagged open-array
+  arguments for the copied text prefixes; explicitly NUL-terminate them.
+  --printports exercises the original rider using GTK-initialized fonts;
+  --headless-printports uses the existing isolated PangoCairo font fixture.
+  QEMU 10.0.13 passed --headless-printports --pixbuf at two independent
+  mappings, covering clipping, RGB, line/oval/Bezier, ANSI/Unicode text,
+  character index/position and GC, plus both raster decoder witnesses.
+  Xvfb could not open its display sockets in this session; no full GTK
+  workspace regression or physical printer/Quartz execution is claimed.
+  LinRastersPng installation and LinPrinters remain pending.

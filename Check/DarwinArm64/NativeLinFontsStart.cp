@@ -24,4 +24,6 @@ PROCEDURE Signals*;
 BEGIN Start("NativeLinSignalWindow") END Signals;
 PROCEDURE Mechanisms*;
 BEGIN Start("NativeLinMechanisms") END Mechanisms;
+PROCEDURE PrintPorts*;
+BEGIN Start("NativeLinPrintPorts") END PrintPorts;
 END NativeLinFontsStart.

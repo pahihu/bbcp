@@ -221,7 +221,7 @@ END LinGtk2Gdk.""")
                   "cairo_destroy", "cairo_surface_destroy", "cairo_save", "cairo_restore",
                   "cairo_scale", "cairo_rectangle", "cairo_arc", "cairo_clip",
                   "cairo_set_source_rgb", "cairo_move_to", "cairo_line_to",
-                  "cairo_close_path", "cairo_new_path", "cairo_set_line_width",
+                  "cairo_curve_to", "cairo_close_path", "cairo_new_path", "cairo_set_line_width",
                   "cairo_set_line_cap", "cairo_set_line_join", "cairo_stroke", "cairo_fill"),
     }
     for proc in fixed.get(name, ()):
