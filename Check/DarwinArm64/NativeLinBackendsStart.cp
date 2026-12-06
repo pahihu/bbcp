@@ -1,6 +1,6 @@
 MODULE NativeLinBackendsStart;
 IMPORT Kernel, Fonts, Gtk:=DarwinGtk2Native, StdWindows, StdDocuments, Log:=DevCompilerLog;
-PROCEDURE Start(IN name: ARRAY OF CHAR);
+PROCEDURE StartImpl(IN name: ARRAY OF CHAR; initialize: BOOLEAN);
  VAR m: Kernel.Module; p: Kernel.Command; res: INTEGER;
  importing,imported,obj: ARRAY 256 OF CHAR;
 BEGIN
@@ -11,8 +11,10 @@ BEGIN
  m:=Kernel.ThisMod("LinFonts"); ASSERT(m#NIL,20);
  ASSERT(Fonts.dir#NIL,21);
  Log.String("LinBackends font directory installed"); Log.Ln;
- StdWindows.Init; StdDocuments.Install;
- Log.String("LinBackends window/document framework initialized"); Log.Ln;
+ IF initialize THEN
+  StdWindows.Init; StdDocuments.Install;
+  Log.String("LinBackends window/document framework initialized"); Log.Ln
+ END;
  m:=Kernel.ThisMod(name);
  IF m=NIL THEN
   Kernel.GetLoaderResult(res,importing,imported,obj);
@@ -21,7 +23,9 @@ BEGIN
   Kernel.Quit(1); RETURN
  END;
  p:=Kernel.ThisCommand(m,"Run"); ASSERT(p#NIL); p()
-END Start;
+END StartImpl;
+PROCEDURE Start(IN name: ARRAY OF CHAR);
+BEGIN StartImpl(name,TRUE) END Start;
 PROCEDURE Run*;
 BEGIN Start("NativeLinBackends") END Run;
 PROCEDURE Clipboard*;
@@ -30,4 +34,8 @@ PROCEDURE Messages*;
 BEGIN Start("NativeLinDialogMessages") END Messages;
 PROCEDURE Menus*;
 BEGIN Start("NativeStdMenus") END Menus;
+PROCEDURE MenuResources*;
+BEGIN Start("NativeMenuResources") END MenuResources;
+PROCEDURE Config*;
+BEGIN StartImpl("NativeStdConfig",FALSE) END Config;
 END NativeLinBackendsStart.

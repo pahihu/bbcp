@@ -3,10 +3,10 @@
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
-[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--dialog-loc] [--chooser] [--dialog-hooks] [--messages] [--processes] [--menus] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--dialog-loc] [--chooser] [--dialog-hooks] [--messages] [--processes] [--menus] [--workspace] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
 image=$(CDPATH= cd -- "$1" && pwd)
 shift
-rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no; dialogLoc=no; chooser=no; dialogHooks=no; messages=no; processes=no; menus=no
+rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no; dialogLoc=no; chooser=no; dialogHooks=no; messages=no; processes=no; menus=no; workspace=no
 for opt in "$@"; do
     case "$opt" in
         --rebuild) rebuild=yes;;
@@ -24,7 +24,7 @@ for opt in "$@"; do
         --chooser) chooser=yes; dialogLoc=yes; dialogPaths=yes;;
         --dialog-hooks) dialogHooks=yes; chooser=yes; dialogLoc=yes; dialogPaths=yes; fonts=gtk;;
         --processes) processes=yes;;
-        --messages|--menus) [ "$opt" != --menus ] || menus=yes; messages=yes; env=yes; processes=yes; dialogHooks=yes; chooser=yes; dialogLoc=yes; dialogPaths=yes; fonts=gtk; ports=yes; signals=yes; signalWindow=yes; backends=yes;;
+        --messages|--menus|--workspace) [ "$opt" = --messages ] || menus=yes; [ "$opt" != --workspace ] || workspace=yes; messages=yes; env=yes; processes=yes; dialogHooks=yes; chooser=yes; dialogLoc=yes; dialogPaths=yes; fonts=gtk; ports=yes; signals=yes; signalWindow=yes; backends=yes;;
         --loop) loop=yes;;
         --signals) signals=yes;;
         --signal-window) signals=yes; signalWindow=yes; fonts=gtk; ports=yes;;
@@ -33,6 +33,9 @@ for opt in "$@"; do
         *) echo "Unknown option: $opt" >&2; exit 2;;
     esac
 done
+if [ "$workspace" = yes ] && [ "$fonts" = headless ]; then
+    echo "--workspace requires a real GTK display" >&2; exit 2
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 if [ "$fonts" = headless ]; then
@@ -217,6 +220,11 @@ if [ "$fonts" != no ]; then
                     cp "$tests/NativeStdMenus.cp" "$image/"
                     run 0 compile NativeStdMenus.cp
                 fi
+                if [ "$workspace" = yes ]; then
+                    python3 "$repo/Dev/Arm64/export-std-workspace.py" "$image"
+                    cp "$tests/NativeMenuResources.cp" "$tests/NativeStdConfig.cp" "$image/"
+                    run 0 compile StdLog.cp StdGrids.cp StdTiles.cp StdConfig.cp NativeMenuResources.cp NativeStdConfig.cp
+                fi
             fi
             if [ "$clipboard" = yes ]; then
                 python3 "$repo/Dev/Arm64/export-lin-clipboard.py" "$image"
@@ -265,6 +273,21 @@ if [ "$fonts" != no ]; then
         if [ "$menus" = yes ]; then
             run 0 NativeLinBackendsStart Menus
             if [ "$(uname -s)" = Linux ]; then run 1 NativeLinBackendsStart Menus; fi
+        fi
+        if [ "$workspace" = yes ]; then
+            # Use the untouched repository ODC resources in an isolated copy.
+            # Never replace a user's existing menu configuration.
+            cp -R "$image" "$work/workspace-image"
+            image="$work/workspace-image"
+            for resource in "$repo"/*/Rsrc/Menus.odc; do
+                relative=${resource#"$repo/"}
+                mkdir -p "$image/${relative%/*}"
+                cp "$resource" "$image/$relative"
+            done
+            run 0 NativeLinBackendsStart MenuResources
+            if [ "$(uname -s)" = Linux ]; then run 1 NativeLinBackendsStart MenuResources; fi
+            run 0 NativeLinBackendsStart Config
+            if [ "$(uname -s)" = Linux ]; then run 1 NativeLinBackendsStart Config; fi
         fi
     fi
 fi

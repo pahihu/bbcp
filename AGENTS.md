@@ -888,3 +888,36 @@ temporary C structs) when changing metadata. For the currently selected
   previous environment, locators, chooser, Loop, fonts, ports, signals,
   backends and clipboard regressions. The existing >32767-pixel GTK
   warning persists; physical Quartz results are still pending.
+
+- StdLog, StdGrids, StdTiles and StdConfig now export from their original
+  Std/Mod ODCs. Only fixed-array parameter adaptation is needed in
+  StdTiles.OpenAs/SaveAs and StdConfig.SetupWorkspace: use local
+  Views.Title and Files.Name values instead of passing dynamic string
+  views to fixed-array value parameters. Keep original signatures,
+  original files and resource bytes unchanged. Do not claim workspace
+  serialization or save/open commands are verified by this change.
+- --workspace implies --menus/--messages and performs two regressions
+  after the normal GTK2 suite. It copies the image into a temporary
+  directory and installs original repository */Rsrc/Menus.odc files
+  exclusively there. NativeMenuResources uses real StdDialog ViewHook,
+  StdDocuments document converter, TextViews and StdMenuTool.UpdateAllMenus
+  with explicit and wildcard subsystem includes: match Ctrl+N, Ctrl+D
+  (Dev) and F2 (Std) by command name and encoded key.
+- NativeStdConfig calls the original StdConfig.Setup without first
+  duplicating StdWindows.Init / StdDocuments.Install in the test starter.
+  Verify a two-tile StdGrids root, visible LinBackends GTK window, correct
+  title, log window, scheduled Services stepping / StdWindows.Validate,
+  and post-GC GTK visibility. The genuine setup calls
+  StdFilesBrowser.SetupPlaces and StdColorDialog.Init; these are not
+  available yet and the existing DarwinHostCall reports failures. Do
+  not replace those modules with stubs or suppress the diagnostics.
+  StdInterpreter compilation currently fails in CallProc on the
+  FixParams pointer-element open array (distinct anonymous POINTER TO
+  Meta.Value type descriptors); do not weaken compiler type checks.
+  Full LinInit, platform registry/language/dates, actual menu interaction,
+  parameterized commands, resource-driven tools, printers and raster
+  registration remain outstanding.
+  The full --rebuild --workspace --loop --clipboard regression passed
+  under ARM64 QEMU/Xvfb. Both new resource and workspace witnesses
+  completed at two independent mappings. Existing >32767-pixel GDK
+  warning remains in the earlier backend tests. Native Quartz is pending.
