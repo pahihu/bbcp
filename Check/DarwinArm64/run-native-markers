@@ -1,61 +1,6 @@
 #!/bin/sh
-# Verify original diagnostic views and native live editor compilation.
+# The options suite includes both original marker and module-list witnesses
+# and rebuilds the compiler APIs required by the current editor source.
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-repo=$(CDPATH= cd -- "$tests/../.." && pwd)
-[ "$#" = 1 ] || { echo "Usage: $0 prepared-textconv-image" >&2; exit 2; }
-image=$(CDPATH= cd -- "$1" && pwd)
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-python3 "$repo/Dev/Arm64/export-dev-markers.py" "$image"
-case "$(uname -s):$(uname -m)" in
- Darwin:arm64)
-    make -C "$repo/Darwin/arm64" kernel-shared BUILD="$work/kernel"
-    cp "$work/kernel/libbbcp-kernel.dylib" "$image/"
-    prepare() { chmod +x "$image/bbcp-command.macho"; codesign --verify --strict "$image/bbcp-command.macho"; }
-    run() ( shift; cd "$image"; ./bbcp-command.macho "$@" );;
- Linux:*)
-    cc=${AARCH64_DYNAMIC_CC:-aarch64-linux-gnu-gcc}
-    if [ -z "${AARCH64_DYNAMIC_CC:-}" ] && [ -x "$HOME/bbcp-cross/cc-dynamic" ]; then
-        cc="$HOME/bbcp-cross/cc-dynamic"
-        QEMU_AARCH64=${QEMU_AARCH64:-$HOME/bbcp-cross/qemu-dynamic}
-    fi
-    [ "$(uname -m)" != aarch64 ] || cc=${AARCH64_DYNAMIC_CC:-cc}
-    prepare() {
-    rm -rf "$work/audit"
-    python3 "$tests/check-linked-macho.py" "$image/bbcp-command.macho" "$work/audit"
-    "$cc" -O2 -fno-omit-frame-pointer -I"$repo/Darwin/arm64" -I"$work/audit" \
-        "$tests/command-macho-run.c" "$repo/Darwin/arm64/bootimage.c" \
-        "$repo/Darwin/arm64/kernel.c" "$repo/Darwin/arm64/platform.c" \
-        "$repo/Darwin/arm64/foreign.c" "$repo/Darwin/arm64/bootstrap.c" \
-        -lffi -ldl -lm -pthread -o "$work/audit/run"
-    }
-    run() (
-        cd "$image"
-        if [ "$(uname -m)" = aarch64 ]; then
-            "$work/audit/run" "$work/audit/mapped.bin" "$@"
-        else
-            "${QEMU_AARCH64:-qemu-aarch64}" "$work/audit/run" "$work/audit/mapped.bin" "$@"
-        fi
-    );;
- *) echo "Unsupported host" >&2; exit 1;;
-esac
-prepare
-python3 "$repo/Dev/Arm64/export-dev-commanders.py" "$image"
-run 0 compile Controls.cp DevCommanders.cp DevMarkers.cp
-cp "$repo/Dev/Arm64/Compiler.cp" "$image/"
-run 0 compile Compiler.cp
-
-production="$image"
-check() {
-    image="$work/witness-$1"
-    cp -R "$production" "$image"
-    cp "$tests/NativeEditorCompiler.cp" "$tests/NativeTextConv.cp" "$image/"
-    run "$1" compile NativeEditorCompiler.cp NativeTextConv.cp
-    run "$1" NativeEditorCompiler Run
-    run "$1" NativeTextConv Run
-    cmp "$image/NativeTextConvSource.cp" "$image/NativeTextConvExport.cp"
-}
-check 0
-if [ "$(uname -s)" = Linux ]; then check 1; fi
-echo "Original DevMarkers and editor/text conversion regression OK"
+exec sh "$tests/run-native-options" "$@"

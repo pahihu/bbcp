@@ -26,7 +26,7 @@ def prepare(s, editor=False):
     section("\tPROCEDURE CompileMode", "END DevCPVarm64.", """    PROCEDURE CompileOCF* (sourceName: Files.Name);
         VAR loc: Files.Locator; f: Files.File;
     BEGIN
-        failed:=FALSE; objectMode:=TRUE;
+        failed:=FALSE; objectMode:=TRUE; compileOptions:=defaultOptions;
         loc:=Files.dir.This(""); f:=Files.dir.Old(loc,sourceName,TRUE);
         IF f=NIL THEN Error("cannot open source"); RETURN END;
         DevCPM.Init(f); Translate; f.Close;
@@ -39,17 +39,21 @@ def prepare(s, editor=False):
     PROCEDURE CompileOCFChecked* (sourceName: Files.Name): BOOLEAN;
     BEGIN CompileOCF(sourceName); RETURN ~failed END CompileOCFChecked;
 
-    PROCEDURE CompileTextChecked* (IN source: ARRAY OF CHAR; n: INTEGER): BOOLEAN;
+    PROCEDURE CompileTextOptions* (IN source: ARRAY OF CHAR; n: INTEGER; opt: SET): BOOLEAN;
     BEGIN
-        failed:=FALSE; objectMode:=TRUE;
+        ASSERT(opt - (defaultOptions + {oberonMode}) = {},20);
+        failed:=FALSE; objectMode:=TRUE; compileOptions:=opt;
         DevCPM.InitText(source,n); Translate;
         RETURN ~failed
-    END CompileTextChecked;
+    END CompileTextOptions;
+
+    PROCEDURE CompileTextChecked* (IN source: ARRAY OF CHAR; n: INTEGER): BOOLEAN;
+    BEGIN RETURN CompileTextOptions(source,n,defaultOptions) END CompileTextChecked;
 
     PROCEDURE CompileStandalone* (sourceName: Files.Name; OUT result: C.Code);
         VAR loc: Files.Locator; f: Files.File;
     BEGIN
-        result:=NIL; failed:=FALSE; objectMode:=FALSE;
+        result:=NIL; failed:=FALSE; objectMode:=FALSE; compileOptions:=defaultOptions;
         loc:=Files.dir.This(""); f:=Files.dir.Old(loc,sourceName,TRUE);
         IF f=NIL THEN Error("cannot open source"); RETURN END;
         DevCPM.Init(f); Translate; f.Close;
@@ -57,7 +61,7 @@ def prepare(s, editor=False):
     END CompileStandalone;
 """)
     if not editor:
-        section("    PROCEDURE CompileTextChecked*", "    PROCEDURE CompileStandalone*", "")
+        section("    PROCEDURE CompileTextOptions*", "    PROCEDURE CompileStandalone*", "")
         s = s.replace("PROCEDURE Translate;", "PROCEDURE Translate (source: Files.File);", 1)
         s = s.replace("\t\t\n\t\tp := T.processor;", "\t\tDevCPM.Init(source);\n\t\tp := T.processor;", 1)
         s = s.replace("DevCPM.Init(f); Translate; f.Close;", "Translate(f); f.Close;")

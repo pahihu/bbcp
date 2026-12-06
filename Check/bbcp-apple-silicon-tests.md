@@ -377,3 +377,36 @@ Prepared native image regression:
 ```sh
 Check/DarwinArm64/run-native-modulelist "$PWD/markers-image"
 ```
+
+### Compiler options, source selectors and filename variants
+
+```sh
+tar xzf Check/bbcp-arm64-options-candidate.tar.gz
+Dev/Arm64/build-application --finish "$PWD/BlackBox-options-candidate.app"
+open "$PWD/BlackBox-options-candidate.app"
+```
+
+In a focused source view invoke DevCompiler.CompileOpt with "" and "!".
+Verify a nonconstant ASSERT expression is executed by default, omitted
+only when explicitly requested, and restored by the next default compile.
+An ordinary IF and HALT must not disappear. With "----", verify the OSF is
+generated without creating a new OCF; any previous OCF is left alone.
+With "$", verify the original Oberon mode rejects Component Pascal
+specific record attributes. Try an unsupported partial "-" or "!!" and
+confirm no compilation occurs.
+
+Create an ODC source with original DevSelectors left/middle/right views,
+then use a list entry such as DevExample ("Mode": "On"). Check the
+selected variant compiles; click the selectors to toggle and expand.
+Create an explicit subsystem with normal and __arm64 / __amd64 sources.
+Use DevCompiler.MakeList or CompileSubs with e.g. Example @arm64, and
+verify the selected source file appears in logical dependency order.
+Test + and * for their non-base and all-subsystem scopes respectively;
+use an isolated fixture workspace rather than attempting to build the
+entire remaining unported repository in one command.
+
+Prepared native image regression (includes two backend relinks):
+
+```sh
+Check/DarwinArm64/run-native-options "$PWD/modulelist-image"
+```

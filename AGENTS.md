@@ -1205,3 +1205,33 @@ temporary C structs) when changing metadata. For the currently selected
   Keep production images separate from all fixture sources, OCFs and OSFs.
   Physical focus/selection, commander clicking, control rendering and
   MakeList auxiliary-window display still require a graphical test.
+
+- Native editor compiler options use the original option numbers where
+  meaningful: one ! omits runtime ASSERT conditionals (AST subcl=assertfn),
+  matching CPVamd64; constant-folded unconditional traps and all HALT /
+  implicit checks remain emitted. Each compilation explicitly resets
+  options; never disable default assertions to make a regression pass.
+  ---- is symbol-only, allocating and exporting OSF without OCF generation;
+  it does not delete an existing OCF. $ enables the existing CPM Oberon
+  language mode; ? displays success diagnostics where the frontend emits
+  them, without inventing new hint analysis. Partial - (reference/source
+  metadata is not yet generated), +, !! and @ are explicitly rejected.
+  The native prepared backend exposes CompileTextOptions; old headless
+  seeds without InitText keep the file-only interface. Recompile and
+  relink twice and compare the extended backend OSF before editor tests.
+- Original DevSelectors exports unchanged. Validate all per-module flags
+  and selector pairs before compiling any list entry, and apply the real
+  ChangeTo operation to the source model before compiling. Subsystem +
+  selects non-base subsystems and * selects all named subsystems with Mod
+  directories (original exclusions); @variant chooses matching __variant
+  filenames with unsuffixed fallback, rejects competing matching variants,
+  and keeps the declared logical module name for dependency ordering.
+  No variant filter means unsuffixed sources only. Explicit selected
+  subsystem missing dependencies remain errors.
+- Check/DarwinArm64/run-native-options takes a prepared modulelist image,
+  regenerates/relinks the compiler twice and runs NativeOptions and prior
+  editor/module-list/converter witnesses in separate writable trees.
+  The marker/modulelist runners delegate to the current full suite so
+  their previous seeds can upgrade the required compiler API instead of
+  using stale symbols. Physical selector tracking, CompileOpt commands
+  and graphical build-list interaction remain unverified.

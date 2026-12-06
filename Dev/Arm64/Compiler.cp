@@ -2,13 +2,37 @@ MODULE DevCompiler;
 (** Native ARM64 implementation of the original editor-facing commands.
     Keep the live TextModels document and the headless compiler independent. *)
 IMPORT TextModels, TextViews, TextControllers, Dialog, Log, Kernel,
-       Utf, Views, Files, Converters, Librarian, Strings, LinDialogPaths, TextMappers, DevCommanders, DevMarkers, DevCPM, DevCPS, DevCPT, V:=DevCPVarm64;
+       Utf, Views, Files, Converters, Librarian, Strings, LinDialogPaths, TextMappers, DevCommanders, DevSelectors, DevMarkers, DevCPM, DevCPS, DevCPT, V:=DevCPVarm64;
 
-TYPE NameNode = POINTER TO RECORD name: Files.Name; next: NameNode; pos: INTEGER END;
- BuildNode = POINTER TO RECORD name: Files.Name; next: BuildNode; deps: NameNode; state: INTEGER END;
+TYPE Choice = POINTER TO RECORD title,entry: Files.Name; next: Choice END;
+ NameNode = POINTER TO RECORD name: Files.Name; next: NameNode; pos: INTEGER;
+  opt: SET; hints: BOOLEAN; choices: Choice
+ END;
+ BuildNode = POINTER TO RECORD name,source: Files.Name; next: BuildNode; deps: NameNode; state: INTEGER; variant: BOOLEAN END;
 VAR logMarks: BOOLEAN; failedAt: INTEGER;
 
-PROCEDURE CompileRange* (text: TextModels.Model; beg,end: INTEGER; OUT error: BOOLEAN; OUT pos: INTEGER);
+(* The native backend currently has no variable/source-position reference
+   emitter. Partial '-' modes and general check-elision are not silently
+   accepted. Four '-' switches mean original symbol-only compilation. *)
+PROCEDURE ParseOptions*(IN flags: ARRAY OF CHAR; OUT opt: SET; OUT hints: BOOLEAN): BOOLEAN;
+ VAR i,minus: INTEGER;
+BEGIN
+ opt:=V.defaultOptions; hints:=FALSE; minus:=0;
+ FOR i:=0 TO LEN(flags$)-1 DO
+  CASE flags[i] OF
+  | "!": IF ~(V.assertions IN opt) THEN RETURN FALSE END; EXCL(opt,V.assertions)
+  | "$": INCL(opt,V.oberonMode)
+  | "?": hints:=TRUE
+  | "-": INC(minus)
+  ELSE RETURN FALSE
+  END
+ END;
+ IF minus=4 THEN EXCL(opt,V.objectOutput)
+ ELSIF minus#0 THEN RETURN FALSE END;
+ RETURN TRUE
+END ParseOptions;
+
+PROCEDURE Range(text: TextModels.Model; beg,end: INTEGER; opt: SET; hints: BOOLEAN; OUT error: BOOLEAN; OUT pos: INTEGER);
  VAR source: POINTER TO ARRAY OF CHAR; r: TextModels.Reader;
      i,j,n,number,offset,first,last,oldBeg,oldEnd: INTEGER;
      view: Views.View; offsets: ARRAY 64 OF INTEGER;
@@ -36,9 +60,9 @@ BEGIN
   IF r.view#NIL THEN source[i]:=" " ELSE source[i]:=r.char END
  END;
  source[n]:=0X;
- error:=~V.CompileTextChecked(source^,n);
+ error:=~V.CompileTextOptions(source^,n,opt);
  i:=0;
- WHILE DevCPM.Diagnostic(i,number,offset) DO
+ WHILE (error OR hints) & DevCPM.Diagnostic(i,number,offset) DO
   offset:=first+MAX(0,MIN(n,offset));
   IF (pos<0) OR (offset<pos) THEN pos:=offset END;
   (* Earlier insertions shift subsequent model positions, not parser offsets. *)
@@ -55,7 +79,18 @@ BEGIN
  IF error THEN Log.String("ARM64 compilation failed")
  ELSE Log.String("ARM64 compilation succeeded") END;
  Log.Ln
-END CompileRange;
+END Range;
+
+PROCEDURE CompileRange*(text: TextModels.Model; beg,end: INTEGER; OUT error: BOOLEAN; OUT pos: INTEGER);
+BEGIN Range(text,beg,end,V.defaultOptions,FALSE,error,pos) END CompileRange;
+
+PROCEDURE CompileRangeOptions*(text: TextModels.Model; beg,end: INTEGER; IN flags: ARRAY OF CHAR; OUT error: BOOLEAN; OUT pos: INTEGER);
+ VAR opt: SET; hints: BOOLEAN;
+BEGIN
+ IF ParseOptions(flags,opt,hints) THEN Range(text,beg,end,opt,hints,error,pos)
+ ELSE error:=TRUE; pos:=-1; Dialog.ShowMsg("Unsupported ARM64 compiler option")
+ END
+END CompileRangeOptions;
 
 PROCEDURE CompileText* (text: TextModels.Model; beg: INTEGER; OUT error: BOOLEAN);
  VAR pos: INTEGER;
@@ -87,9 +122,16 @@ BEGIN
 END CompileSelection;
 
 PROCEDURE CompileOpt* (opt: ARRAY OF CHAR);
+ VAR text: TextModels.Model; error: BOOLEAN; pos: INTEGER;
 BEGIN
- IF opt="" THEN Compile
- ELSE Log.String("ARM64 compiler: non-default options are not implemented"); Log.Ln END
+ text:=TextViews.FocusText();
+ IF text=NIL THEN Dialog.ShowMsg("#Dev:NoTextViewFound")
+ ELSE
+  Dialog.ShowStatus("#Dev:Compiling");
+  CompileRangeOptions(text,0,text.Length(),opt,error,pos);
+  IF error THEN DevMarkers.ShowFirstError(text,TextViews.focusOnly)
+  ELSE Dialog.ShowStatus("#Dev:Ok") END
+ END
 END CompileOpt;
 
 PROCEDURE CompileAndUnload*;
@@ -154,7 +196,7 @@ BEGIN
  RETURN name[i]=0X
 END ValidName;
 
-PROCEDURE CompileNamed*(IN mod: ARRAY OF CHAR; OUT error: BOOLEAN);
+PROCEDURE Named(IN mod: ARRAY OF CHAR; opt: SET; hints: BOOLEAN; choices: Choice; OUT error: BOOLEAN);
  VAR v: Views.View; loc: Files.Locator; name: Files.Name;
      conv: Converters.Converter; t: TextModels.Model; pos: INTEGER;
 BEGIN
@@ -168,19 +210,23 @@ BEGIN
   Dialog.ShowParamMsg("#Dev:NoTextFileFound",name,"",""); RETURN
  END;
  t:=v(TextViews.View).ThisModel();
- CompileRange(t,0,t.Length(),error,pos);
+ WHILE choices#NIL DO DevSelectors.ChangeTo(t,choices.title,choices.entry); choices:=choices.next END;
+ Range(t,0,t.Length(),opt,hints,error,pos);
  IF error THEN
   IF logMarks THEN LogMarks(t,loc,name)
   ELSE Views.Open(v,loc,name,conv); DevMarkers.ShowFirstError(t,TextViews.any)
   END
  END
-END CompileNamed;
+END Named;
 
-(* Validate the whole bounded list before compiling anything. The legacy
-   suffix options and selectors are intentionally rejected, not ignored. *)
+PROCEDURE CompileNamed*(IN mod: ARRAY OF CHAR; OUT error: BOOLEAN);
+BEGIN Named(mod,V.defaultOptions,FALSE,NIL,error) END CompileNamed;
+
+(* Validate the entire bounded list, including flags and selectors, before compiling. *)
 PROCEDURE CompileList*(text: TextModels.Model; beg,end: INTEGER; OUT error: BOOLEAN);
  VAR copy: TextModels.Model; r: TextModels.Reader; w: TextModels.Writer;
-     s: TextMappers.Scanner; i: INTEGER; first,last,node: NameNode;
+     s: TextMappers.Scanner; i,k: INTEGER; first,last,node: NameNode;
+     flags: ARRAY 64 OF CHAR; choice,tail: Choice;
 BEGIN
  ASSERT(text#NIL); ASSERT((beg>=0)&(beg<=end)&(end<=text.Length()));
  error:=TRUE; failedAt:=beg; copy:=TextModels.dir.New(); w:=copy.NewWriter(NIL);
@@ -196,11 +242,34 @@ BEGIN
   END;
   NEW(node); node.name:=s.string$; node.pos:=beg+s.start;
   IF first=NIL THEN first:=node ELSE last.next:=node END;
-  last:=node; s.Scan
+  last:=node; s.Scan; k:=0; tail:=NIL;
+  WHILE s.type=TextMappers.char DO
+   IF s.char="(" THEN
+    s.Scan;
+    LOOP
+     IF (s.type#TextMappers.string) OR (s.len>=LEN(Files.Name)) THEN Dialog.ShowMsg("#Dev:NotOnlyFileNames"); RETURN END;
+     NEW(choice); choice.title:=s.string$; s.Scan;
+     IF (s.type#TextMappers.char) OR (s.char#":") THEN Dialog.ShowMsg("#Dev:NotOnlyFileNames"); RETURN END;
+     s.Scan;
+     IF (s.type#TextMappers.string) OR (s.len>=LEN(Files.Name)) THEN Dialog.ShowMsg("#Dev:NotOnlyFileNames"); RETURN END;
+     choice.entry:=s.string$;
+     IF tail=NIL THEN node.choices:=choice ELSE tail.next:=choice END; tail:=choice;
+     s.Scan;
+     IF (s.type=TextMappers.char)&(s.char=")") THEN s.Scan; EXIT END;
+     IF (s.type#TextMappers.char) OR (s.char#",") THEN Dialog.ShowMsg("#Dev:NotOnlyFileNames"); RETURN END;
+     s.Scan
+    END
+   ELSE
+    IF k>=LEN(flags)-1 THEN Dialog.ShowMsg("Unsupported ARM64 compiler option"); RETURN END;
+    flags[k]:=s.char; INC(k); s.Scan
+   END
+  END;
+  flags[k]:=0X;
+  IF ~ParseOptions(flags,node.opt,node.hints) THEN Dialog.ShowMsg("Unsupported ARM64 compiler option"); RETURN END
  END;
  IF first=NIL THEN Dialog.ShowMsg("#Dev:NotOnlyFileNames"); RETURN END;
  error:=FALSE; node:=first;
- WHILE (node#NIL)&~error DO failedAt:=node.pos; CompileNamed(node.name,error); node:=node.next END
+ WHILE (node#NIL)&~error DO failedAt:=node.pos; Named(node.name,node.opt,node.hints,node.choices,error); node:=node.next END
 END CompileList;
 
 PROCEDURE CompileModuleList*;
@@ -238,7 +307,7 @@ PROCEDURE Header(node: BuildNode; OUT error: BOOLEAN);
      source: POINTER TO ARRAY OF CHAR; i,n,res: INTEGER; sym: BYTE;
      item: NameNode;
 BEGIN
- error:=TRUE; GetSource(node.name,v,loc,name,conv);
+ error:=TRUE; GetSource(node.source,v,loc,name,conv);
  IF (v=NIL) OR ~(v IS TextViews.View) THEN RETURN END;
  t:=v(TextViews.View).ThisModel(); n:=t.Length();
  IF n>=1000000H THEN RETURN END;
@@ -322,18 +391,54 @@ BEGIN
  END;
  IF ~error THEN
   node.state:=2;
-  FOR i:=0 TO LEN(node.name$)-1 DO w.WriteChar(node.name[i]) END;
+  FOR i:=0 TO LEN(node.source$)-1 DO w.WriteChar(node.source[i]) END;
   w.WriteChar(TextModels.line)
  END
 END Visit;
 
-(* Explicit subsystem names, with normal CP/ODC source names.
-   Wildcard and variant selectors are not yet supported. *)
+PROCEDURE AddSub(VAR subs: NameNode; IN name: ARRAY OF CHAR);
+ VAR node,last: NameNode;
+BEGIN
+ IF Contains(subs,name) THEN RETURN END;
+ NEW(node); node.name:=name$;
+ IF subs=NIL THEN subs:=node
+ ELSE last:=subs; WHILE last.next#NIL DO last:=last.next END; last.next:=node
+ END
+END AddSub;
+
+PROCEDURE Wildcard(VAR subs: NameNode; userOnly: BOOLEAN);
+ CONST excluded=":Code:Docu:Sym:";
+       base=":Com:Comm:Ctl:Dev:Form:Host:Obx:Ole:Sql:Std:System:Text:Win:Xhtml:";
+ VAR dirs: Files.LocInfo; loc: Files.Locator; info: Files.LocInfo; key: Files.Name;
+     i,n,pos: INTEGER;
+BEGIN
+ dirs:=Files.dir.LocList(Files.dir.This(""));
+ WHILE dirs#NIL DO
+  IF ValidName(dirs.name) THEN
+   n:=LEN(dirs.name$);
+   key[0]:=":";
+   FOR i:=0 TO n-1 DO key[i+1]:=dirs.name[i] END;
+   key[n+1]:=":"; key[n+2]:=0X;
+   Strings.Find(excluded,key,0,pos);
+   IF (pos<0)&userOnly THEN Strings.Find(base,key,0,pos) END;
+   IF pos<0 THEN
+    loc:=Files.dir.This(dirs.name); info:=Files.dir.LocList(loc);
+    WHILE (info#NIL)&(info.name#"Mod") DO info:=info.next END;
+    IF info#NIL THEN AddSub(subs,dirs.name) END
+   END
+  END;
+  dirs:=dirs.next
+ END
+END Wildcard;
+
+(* @variant chooses physical __variant sources for a logical module.
+   A matching specific source overrides an unsuffixed fallback. *)
 PROCEDURE BuildList*(text: TextModels.Model; beg,end: INTEGER;
  OUT result: TextModels.Model; OUT error: BOOLEAN);
  VAR copy: TextModels.Model; r: TextModels.Reader; w: TextModels.Writer;
      s: TextMappers.Scanner; loc: Files.Locator; fi: Files.FileInfo;
-     sub,mod: Files.Name; i,n,j: INTEGER; all,last,node: BuildNode; subs,entry: NameNode;
+     sub,mod,physical,filter: Files.Name; i,n,j,k,at: INTEGER;
+     all,last,node: BuildNode; subs,entry: NameNode; variant,selected: BOOLEAN;
 BEGIN
  ASSERT(text#NIL); ASSERT((beg>=0)&(beg<=end)&(end<=text.Length()));
  result:=NIL; error:=TRUE; copy:=TextModels.dir.New(); w:=copy.NewWriter(NIL);
@@ -341,35 +446,55 @@ BEGIN
  FOR i:=beg TO end-1 DO
   r.Read; IF r.view#NIL THEN RETURN END; w.WriteChar(r.char)
  END;
- s.ConnectTo(copy); s.Scan; all:=NIL; last:=NIL; subs:=NIL;
+ s.ConnectTo(copy); s.Scan; all:=NIL; last:=NIL; subs:=NIL; filter:="";
  WHILE s.type#TextMappers.eot DO
-  IF (s.type#TextMappers.string) OR ~ValidName(s.string) THEN
-   Dialog.ShowMsg("#Dev:NotOnlyFileNames"); RETURN END;
-  sub:=s.string$; NEW(entry); entry.name:=sub$; entry.next:=subs; subs:=entry;
-  loc:=Files.dir.This(sub); loc:=loc.This("Mod");
-  fi:=Files.dir.FileList(loc);
+  IF (s.type=TextMappers.string)&ValidName(s.string) THEN AddSub(subs,s.string)
+  ELSIF (s.type=TextMappers.char)&((s.char="+") OR (s.char="*")) THEN Wildcard(subs,s.char="+")
+  ELSIF (s.type=TextMappers.char)&(s.char="@")&(filter="") THEN
+   s.Scan;
+   IF (s.type#TextMappers.string) OR ~ValidName(s.string) THEN Dialog.ShowMsg("#Dev:NotOnlyFileNames"); RETURN END;
+   filter:=s.string$
+  ELSE Dialog.ShowMsg("#Dev:NotOnlyFileNames"); RETURN END;
+  s.Scan
+ END;
+ entry:=subs;
+ WHILE entry#NIL DO
+  sub:=entry.name$; loc:=Files.dir.This(sub); loc:=loc.This("Mod"); fi:=Files.dir.FileList(loc);
   IF loc.res#0 THEN Dialog.ShowParamMsg("#Dev:SourcefileNotFound",sub,"",""); RETURN END;
   WHILE fi#NIL DO
    IF (fi.type=Files.docType) OR (fi.type="cp") THEN
     n:=LEN(fi.name$)-LEN(fi.type$)-1;
     IF sub="System" THEN j:=0 ELSE j:=LEN(sub$) END;
     IF (n>0)&(j+n<LEN(mod)) THEN
-     mod:=sub$; FOR i:=0 TO n-1 DO mod[j+i]:=fi.name[i] END; mod[j+n]:=0X;
-     IF ValidName(mod) & (FindNode(all,mod)=NIL) THEN
-      NEW(node); node.name:=mod$;
-      IF all=NIL THEN all:=node ELSE last.next:=node END; last:=node
+     physical:=sub$; FOR i:=0 TO n-1 DO physical[j+i]:=fi.name[i] END; physical[j+n]:=0X;
+     Strings.Find(physical,"__",j,at); variant:=at>=0; selected:=~variant;
+     IF variant THEN
+      IF filter#"" THEN Strings.Find(physical,filter,at+2,k); selected:=k=at+2 END
+     END;
+     IF selected & ValidName(physical) THEN
+      mod:=physical$; IF variant THEN mod[at]:=0X END;
+      IF ValidName(mod) THEN
+       node:=FindNode(all,mod);
+       IF node=NIL THEN
+        NEW(node); node.name:=mod$; node.source:=physical$; node.variant:=variant;
+        IF all=NIL THEN all:=node ELSE last.next:=node END; last:=node
+       ELSIF variant & ~node.variant THEN node.source:=physical$; node.variant:=TRUE
+       ELSIF variant & node.variant & (node.source#physical) THEN
+        Dialog.ShowParamMsg("Ambiguous source variant: ^0",mod,"",""); RETURN
+       END
+      END
      END
     END
    END;
    fi:=fi.next
   END;
-  s.Scan
+  entry:=entry.next
  END;
  IF all=NIL THEN Dialog.ShowMsg("#Dev:NotOnlyFileNames"); RETURN END;
  node:=all; error:=FALSE;
  WHILE (node#NIL)&~error DO
   Header(node,error);
-  IF error THEN Dialog.ShowParamMsg("#Dev:CannotOpenFile",node.name,"","") END;
+  IF error THEN Dialog.ShowParamMsg("#Dev:CannotOpenFile",node.source,"","") END;
   node:=node.next
  END;
  IF error THEN RETURN END;

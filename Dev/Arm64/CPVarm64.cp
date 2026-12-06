@@ -18,6 +18,8 @@ MODULE DevCPVarm64;
 		member = 15; is = 16; ash = 17; msk = 18; len = 19; odd = 23; adr = 24; bit = 26; lsh = 27; rot = 28; val = 29; not = 33;
 		getfn = 24; thisRecord = 45; putfn = 25; getrfn = 26; movefn = 31;
 		processor* = 13;
+        assertions* = 2; objectOutput* = 3; oberonMode* = 30;
+        defaultOptions* = {assertions, objectOutput};
         (* Existing LP64 symbol-file/frontend dialect, not the OCF processor.
            The writer always emits processor 13. *)
         lp64Symbols = 12;
@@ -39,6 +41,7 @@ MODULE DevCPVarm64;
 	VAR code: C.Code; alloc: C.Allocator; procs: Proc;
 		failed, objectMode, interfaceMode: BOOLEAN; locals, globals, returnLabel, level, closeOffset: INTEGER; refs: CodeRef;
 		interfaceName: T.Name;
+        compileOptions: SET;
 		rootCount, interfaceCount: INTEGER;
 		rootOffsets, interfaceOffsets: ARRAY maxRoots OF INTEGER;
 
@@ -1604,7 +1607,9 @@ MODULE DevCPVarm64;
 			| nComp: Statements(n.left,exit); Statements(n.right,exit)
 			| nCall: a := Call(n,TRUE)
 			| nIf,nWith:
-				done := C.NewLabel(code); IfParts(n.left,n.right,exit,done,(n.class = nWith) & (n.subcl = 0)); C.Bind(code,done)
+				IF (n.class # nIf) OR (n.subcl # T.assertfn) OR (assertions IN compileOptions) THEN
+                    done := C.NewLabel(code); IfParts(n.left,n.right,exit,done,(n.class = nWith) & (n.subcl = 0)); C.Bind(code,done)
+                END
 			| nCase: CaseStatement(n,exit)
 			| nWhile:
 				start := C.NewLabel(code); done := C.NewLabel(code); C.Bind(code,start);
@@ -1916,7 +1921,8 @@ MODULE DevCPVarm64;
 		reader := source.NewReader(NIL); DevCPM.Init(reader,StdLog.text);
 		p := T.processor;
 		IF p # lp64Symbols THEN T.processor := lp64Symbols; T.InitDefault END;
-		T.Init({2}); typeSize := DevCPB.typSize; DevCPB.typSize := DevCPLP64.TypeSize;
+		IF oberonMode IN compileOptions THEN INCL(DevCPM.options, DevCPM.oberon) END;
+		T.Init(compileOptions); typeSize := DevCPB.typSize; DevCPB.typSize := DevCPLP64.TypeSize;
 		DevCPP.Module(program);
 		interfaceMode := objectMode & (T.libName # ""); interfaceName := T.SelfName;
 		IF DevCPM.noerr THEN
@@ -1924,12 +1930,12 @@ MODULE DevCPVarm64;
 				DevCPLP64.Allocate
 			END;
 			IF DevCPM.noerr THEN
-				IF (T.libName = "") OR ~objectMode THEN Generate(program) END
+				IF ((T.libName = "") & (objectOutput IN compileOptions)) OR ~objectMode THEN Generate(program) END
 			ELSE Error("type allocation failed") END;
 			IF objectMode & ~failed THEN
 				T.Export(ext,new);
 				IF DevCPM.noerr THEN
-					IF T.libName = "" THEN EmitObject END
+					IF (T.libName = "") & (objectOutput IN compileOptions) THEN EmitObject END
 				ELSE Error("symbol export failed") END;
 				(* Even an unchanged interface must be present in the isolated
 				   target tree: never depend on the host's symbol file path. *)
@@ -1947,7 +1953,7 @@ MODULE DevCPVarm64;
 		VAR loc: Files.Locator; f: Files.File; store: Stores.Store;
 			target: TextModels.Model; out: TextMappers.Formatter; i,res: INTEGER;
 	BEGIN
-		failed := FALSE; objectMode := obj;
+		failed := FALSE; objectMode := obj; compileOptions := defaultOptions;
 		loc := Files.dir.This(""); f := Files.dir.Old(loc,sourceName,TRUE);
 		IF f = NIL THEN Error("cannot open source"); RETURN END;
 		IF f.type = Files.docType THEN Documents.ImportDocument(f,store)

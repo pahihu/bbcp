@@ -22,7 +22,8 @@ required = (
     "Std/Code/Log.ocf System/Code/Kernel.ocf Std/Code/Loader.ocf "
     "Dev/Code/CPVarm64.ocf Dev/Code/GuiCompile.ocf Dev/Sym/GuiCompile.osf "
     "Dev/Code/Compiler.ocf Dev/Sym/Compiler.osf Dev/Code/Markers.ocf Dev/Sym/Markers.osf "
-    "System/Code/Controls.ocf System/Sym/Controls.osf Dev/Code/Commanders.ocf Dev/Sym/Commanders.osf"
+    "System/Code/Controls.ocf System/Sym/Controls.osf Dev/Code/Commanders.ocf Dev/Sym/Commanders.osf "
+    "Dev/Code/Selectors.ocf Dev/Sym/Selectors.osf"
 ).split()
 for name in required:
     if not (image / name).is_file():

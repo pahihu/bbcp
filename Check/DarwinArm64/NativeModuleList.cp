@@ -29,7 +29,7 @@ BEGIN
  Documents.ExportDocument(TextViews.dir.New(t),f);
  f.Register("BatchB","odc",FALSE,res); ASSERT(res=0);
  (* Validate whole list before compiling a valid first entry. *)
- t:=TextModels.dir.NewFromString("DevBatchA !");
+ t:=TextModels.dir.NewFromString("DevBatchA !!");
  DevCompiler.CompileList(t,0,t.Length(),error); ASSERT(error & ~Exists("BatchA.ocf"));
  (* Bounded selection ignores source outside it. *)
  t:=TextModels.dir.NewFromString("xxx DevBatchA DevBatchB !");
