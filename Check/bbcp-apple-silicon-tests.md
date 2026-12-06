@@ -234,3 +234,40 @@ the isolated headless GTK-start/event-iterator and font/port fixtures
 in a temporary image only. The bounded witness is not the default
 StdConfig interactive application. The original interactive startup and
 Quartz window lifecycle still require a real graphical session.
+
+### Standalone ARM64 application bundle (candidate)
+
+From the repository root, using a prepared text-interaction image with the
+original Windows foundation already built:
+
+```sh
+Dev/Arm64/build-application "$PWD/text-interaction-image" "$PWD/BlackBox.app"
+open "$PWD/BlackBox.app"
+```
+
+The bundle requires an installed ARM64 GTK2 Quartz stack and its dependent
+GLib, GObject, GdkPixbuf, Pango and Cairo libraries. Default resolution now
+also checks /opt/homebrew/lib, /opt/local/lib and /usr/local/lib; explicit
+BBCP_*_LIBRARY overrides are still supported when launched from Terminal.
+Launch directly with BlackBox.app/Contents/MacOS/BlackBox to see diagnostics.
+The original LinInit startup must open the StdConfig workspace and log.
+Check that menus display, a text document opens and can be edited, and
+closing the last window exits normally. No headless fixture is acceptable.
+
+The launcher copies the sealed seed once into
+~/Library/Application Support/BBCP/<image-id>, keeping compiler output and
+changes outside the signed bundle. Reopening the same image must not discard
+user modifications. In BlackBox command text execute DevGuiCompile.Compile,
+select HelloArm64.cp in that directory, and execute DevHelloArm64.Run; expect
+the successful compilation status and Hello ARM64 in the log. Confirm
+Dev/Code/HelloArm64.ocf and Dev/Sym/HelloArm64.osf in the writable workspace.
+The chooser and original DevCompiler menu integration are not yet verified.
+
+For a transferred staged application (containing the direct Mach-O and
+resource seed but not the native launcher or kernel dylib), finalize it
+without rebuilding the CP modules:
+
+```sh
+Dev/Arm64/build-application --finish "$PWD/BlackBox-candidate.app"
+open "$PWD/BlackBox-candidate.app"
+```

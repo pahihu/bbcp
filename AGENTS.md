@@ -1117,3 +1117,17 @@ temporary C structs) when changing metadata. For the currently selected
   Xvfb could not bind display sockets. --init is the graphical variant;
   neither physical Quartz nor the default interactive LinInit window
   lifecycle is claimed verified. Headless substitutions are test-only.
+
+- Standalone application candidate: `Dev/Arm64/build-application` builds a
+  signed ARM64 macOS app using the direct compiler Mach-O and the original
+  LinInit dynamic startup. The native LaunchServices launcher initializes
+  a content-versioned writable resource root under Application Support,
+  not the signed bundle. Packaging copies native Code/Sym and original
+  ODC resources, excludes Native test code, and audits Mach-O signature
+  hashes. The external GTK2 Quartz dependencies are not bundled; the
+  resolver searches common installation prefixes for unqualified names.
+  DevGuiCompile exposes a native compile command using the original CPV
+  backend and GTK chooser. The compiler helper and its loaded output
+  passed two QEMU mappings; actual chooser, native app signing, full
+  workspace startup and interactive shutdown require Apple Silicon
+  validation. Optional resource-driven menu modules remain unported.

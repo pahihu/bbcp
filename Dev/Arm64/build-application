@@ -1,0 +1,27 @@
+#!/bin/sh
+# Build a standalone native application on Apple Silicon from a prepared
+# text-interaction image (with the original Windows foundation installed).
+set -eu
+repo=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+[ "$#" = 2 ] || { echo "Usage: $0 prepared-image /absolute/path/BlackBox.app | --finish /absolute/path/BlackBox.app" >&2; exit 2; }
+[ "$(uname -s):$(uname -m)" = Darwin:arm64 ] || { echo "Final bundle build requires Apple Silicon macOS" >&2; exit 1; }
+app=$2
+if [ "$1" != --finish ]; then
+    image=$(CDPATH= cd -- "$1" && pwd)
+    [ ! -e "$app" ] || { echo "Bundle already exists: $app" >&2; exit 1; }
+    "$repo/Check/DarwinArm64/run-native-lin-gtk" "$image" --rebuild --build-application
+    python3 "$repo/Dev/Arm64/package-application.py" "$image" "$app"
+fi
+test -s "$app/Contents/Info.plist"
+test -s "$app/Contents/Resources/BlackBox/image-id"
+codesign --verify --strict "$app/Contents/MacOS/bbcp-command.macho"
+macos=$(CDPATH= cd -- "$app/Contents/MacOS" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+make -C "$repo/Darwin/arm64" kernel-shared BUILD="$work"
+cp "$work/libbbcp-kernel.dylib" "$macos/"
+clang -arch arm64 -O2 -Wall -Wextra "$repo/Darwin/arm64/launch-app.c" -o "$macos/BlackBox"
+codesign --force --sign - "$macos/libbbcp-kernel.dylib"
+codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"
+echo "Launch with: open \"$app\""

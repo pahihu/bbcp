@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+repo=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+app="$work/BlackBox test.app/Contents"
+mkdir -p "$app/MacOS" "$app/Resources/BlackBox" "$work/home"
+printf '%064d' 0 > "$app/Resources/BlackBox/image-id"
+printf 'seed\n' > "$app/Resources/BlackBox/test.txt"
+cc -std=c11 -Wall -Wextra -Werror "$repo/Darwin/arm64/launch-app.c" -o "$app/MacOS/BlackBox"
+cat > "$app/MacOS/bbcp-command.macho" <<'SH'
+#!/bin/sh
+set -eu
+test "$#" = 1
+test "$1" = LinInit
+test -f image-id
+printf 'modified\n' >> test.txt
+SH
+chmod +x "$app/MacOS/bbcp-command.macho"
+HOME="$work/home" "$app/MacOS/BlackBox"
+HOME="$work/home" "$app/MacOS/BlackBox"
+test "$(cat "$app/Resources/BlackBox/test.txt")" = seed
+expected=$(printf 'seed\nmodified\nmodified')
+test "$(cat "$work/home/Library/Application Support/BBCP/$(printf '%064d' 0)/test.txt")" = "$expected"
+echo "Application launcher: original LinInit argument, paths with spaces, immutable seed and persistent workspace OK"

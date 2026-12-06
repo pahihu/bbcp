@@ -3,11 +3,12 @@
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
-[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--dialog-loc] [--chooser] [--dialog-hooks] [--messages] [--processes] [--menus] [--workspace] [--interpreter] [--preferences] [--gui] [--console] [--pixbuf] [--printports|--headless-printports] [--rasters|--headless-rasters] [--printers|--headless-printers] [--config|--headless-config] [--init|--headless-init] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--dialog-loc] [--chooser] [--dialog-hooks] [--messages] [--processes] [--menus] [--workspace] [--interpreter] [--preferences] [--gui] [--console] [--pixbuf] [--printports|--headless-printports] [--rasters|--headless-rasters] [--printers|--headless-printers] [--config|--headless-config] [--init|--headless-init|--build-application] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
 image=$(CDPATH= cd -- "$1" && pwd)
 shift
-rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no; dialogLoc=no; chooser=no; dialogHooks=no; messages=no; processes=no; menus=no; workspace=no; interpreter=no; preferences=no; gui=no; console=no; pixbuf=no; printports=no; rasters=no; printers=no; config=no; init=no
+rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no; dialogLoc=no; chooser=no; dialogHooks=no; messages=no; processes=no; menus=no; workspace=no; interpreter=no; preferences=no; gui=no; console=no; pixbuf=no; printports=no; rasters=no; printers=no; config=no; init=no; buildApplication=no
 for opt in "$@"; do
+    if [ "$opt" = --build-application ]; then buildApplication=yes; opt=--init; fi
     case "$opt" in
         --rebuild) rebuild=yes;;
         --fonts) fonts=gtk;;
@@ -48,6 +49,9 @@ for opt in "$@"; do
         *) echo "Unknown option: $opt" >&2; exit 2;;
     esac
 done
+if [ "$buildApplication" = yes ] && [ "$fonts" != gtk ]; then
+    echo "--build-application requires production GTK modules" >&2; exit 2
+fi
 if [ "$workspace" = yes ] && [ "$fonts" = headless ]; then
     echo "--workspace requires a real GTK display" >&2; exit 2
 fi
@@ -62,7 +66,8 @@ python3 "$repo/Dev/Arm64/export-lin-gtk.py" "$image"
 cp "$tests/NativeLinGtk.cp" "$image/"
 case "$(uname -s):$(uname -m)" in
  Darwin:arm64)
-    make -C "$repo/Darwin/arm64" kernel-shared BUILD="$image"
+    make -C "$repo/Darwin/arm64" kernel-shared BUILD="$work/kernel"
+    cp "$work/kernel/libbbcp-kernel.dylib" "$image/"
     prepare() { chmod +x "$image/bbcp-command.macho"; codesign --verify --strict "$image/bbcp-command.macho"; }
     run() ( shift; cd "$image"; ./bbcp-command.macho "$@" );;
  Linux:*)
@@ -153,7 +158,7 @@ if [ "$gui" = yes ]; then
     python3 "$repo/Dev/Arm64/export-lin-gui.py" "$image"
     cp "$repo/Darwin/Mod/Gtk2Native.cp" "$tests/NativeLinGui.cp" "$image/"
     run 0 compile Gtk2Native.cp LinGui.cp NativeLinGui.cp
-    if [ "$fonts" != headless ]; then
+    if [ "$fonts" != headless ] && [ "$buildApplication" = no ]; then
         run 0 NativeLinGui Run
         if [ "$(uname -s)" = Linux ]; then run 1 NativeLinGui Run; fi
     fi
@@ -260,7 +265,7 @@ if [ "$chooser" = yes ]; then
     python3 "$repo/Dev/Arm64/export-lin-dialog-chooser.py" "$image"
     cp "$repo/Darwin/Mod/Gtk2Native.cp" "$tests/NativeLinDialogChooser.cp" "$image/"
     run 0 compile Gtk2Native.cp LinDialogChooser.cp NativeLinDialogChooser.cp
-    if [ "$fonts" != headless ]; then
+    if [ "$fonts" != headless ] && [ "$buildApplication" = no ]; then
         run 0 NativeLinDialogChooser Run
         if [ "$(uname -s)" = Linux ]; then run 1 NativeLinDialogChooser Run; fi
     fi
@@ -298,7 +303,7 @@ if [ "$fonts" != no ]; then
         python3 "$repo/Dev/Arm64/export-lin-dialog-hooks.py" "$image"
         cp "$repo/Darwin/Mod/HostCall.cp" "$tests/NativeLinDialogHooks.cp" "$tests/NativeLinDialogHooksStart.cp" "$image/"
         run 0 compile Console.cp StdDialog.cp StdApi.cp StdCmds.cp HostCall.cp LinDialogHooks.cp NativeLinDialogHooks.cp NativeLinDialogHooksStart.cp
-        if [ "$fonts" != headless ]; then
+        if [ "$fonts" != headless ] && [ "$buildApplication" = no ]; then
             run 0 NativeLinDialogHooksStart Run
             if [ "$(uname -s)" = Linux ]; then run 1 NativeLinDialogHooksStart Run; fi
         fi
@@ -368,6 +373,22 @@ if [ "$fonts" != no ]; then
         python3 "$repo/Dev/Arm64/export-lin-init.py" "$image"
         cp "$tests/NativeLinInitSelect.cp" "$tests/NativeLinInitWitness.cp" "$image/"
         run 0 compile LinGuiStart.cp LinInit.cp NativeLinInitSelect.cp NativeLinInitWitness.cp
+        if [ "$buildApplication" = yes ]; then
+            cp "$repo/Dev/Arm64/GuiCompile.cp" "$image/"
+            run 0 compile GuiCompile.cp
+            cp "$tests/NativeGuiCompile.cp" "$image/"
+            # Use a separate scratch tree, preserving the user's production OCFs.
+            cp -R "$image" "$work/application-witness"
+            image="$work/application-witness"
+            printf '%s\n' 'MODULE DevHelloArm64; IMPORT Log; PROCEDURE Run*; BEGIN Log.String("Hello ARM64"); Log.Ln END Run; END DevHelloArm64.' > "$image/HelloArm64.cp"
+            run 0 compile NativeGuiCompile.cp
+            run 0 NativeGuiCompile Run
+            if [ "$(uname -s)" = Linux ]; then run 1 NativeGuiCompile Run; fi
+            test -s "$image/Dev/Code/HelloArm64.ocf"
+            test -s "$image/Dev/Sym/HelloArm64.osf"
+            echo "Application compiler command: compile and load native OCF OK"
+            exit 0
+        fi
     fi
     check_init() {
         initHome="$work/init-home-$1"; mkdir "$initHome"

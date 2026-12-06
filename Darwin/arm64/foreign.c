@@ -143,6 +143,22 @@ int bbcp_kernel_load_library(long long address, int count)
     Library *p = calloc(1, sizeof *p);
     if (!p) return 0;
     p->handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+#ifdef __APPLE__
+    /* Finder does not inherit shell DYLD_LIBRARY_PATH. Only search known
+       installation prefixes for unqualified defaults, never override an
+       explicitly supplied absolute path. */
+    if (!p->handle && !strchr(path, '/')) {
+        const char *prefixes[] = {"/opt/homebrew/lib", "/opt/local/lib", "/usr/local/lib"};
+        char candidate[4096];
+        for (size_t i = 0; i < sizeof prefixes / sizeof prefixes[0]; ++i) {
+            int n = snprintf(candidate, sizeof candidate, "%s/%s", prefixes[i], path);
+            if (n > 0 && (size_t)n < sizeof candidate) {
+                p->handle = dlopen(candidate, RTLD_NOW | RTLD_LOCAL);
+                if (p->handle) break;
+            }
+        }
+    }
+#endif
     if (!p->handle) {
         const char *err = dlerror();
         fprintf(stderr, "BBCP: cannot load foreign library %s (%s): %s\n",
