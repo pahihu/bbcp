@@ -1,0 +1,92 @@
+#!/bin/sh
+# Verify original commander and dependency-ordered native compiler commands.
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+[ "$#" = 1 ] || { echo "Usage: $0 prepared-markers-image" >&2; exit 2; }
+image=$(CDPATH= cd -- "$1" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 "$repo/Dev/Arm64/export-dev-commanders.py" "$image"
+case "$(uname -s):$(uname -m)" in
+ Darwin:arm64)
+    make -C "$repo/Darwin/arm64" kernel-shared BUILD="$work/kernel"
+    cp "$work/kernel/libbbcp-kernel.dylib" "$image/"
+    prepare() { chmod +x "$image/bbcp-command.macho"; codesign --verify --strict "$image/bbcp-command.macho"; }
+    run() ( shift; cd "$image"; ./bbcp-command.macho "$@" );;
+ Linux:*)
+    cc=${AARCH64_DYNAMIC_CC:-aarch64-linux-gnu-gcc}
+    if [ -z "${AARCH64_DYNAMIC_CC:-}" ] && [ -x "$HOME/bbcp-cross/cc-dynamic" ]; then
+        cc="$HOME/bbcp-cross/cc-dynamic"
+        QEMU_AARCH64=${QEMU_AARCH64:-$HOME/bbcp-cross/qemu-dynamic}
+    fi
+    [ "$(uname -m)" != aarch64 ] || cc=${AARCH64_DYNAMIC_CC:-cc}
+    prepare() {
+    rm -rf "$work/audit"
+    python3 "$tests/check-linked-macho.py" "$image/bbcp-command.macho" "$work/audit"
+    "$cc" -O2 -fno-omit-frame-pointer -I"$repo/Darwin/arm64" -I"$work/audit" \
+        "$tests/command-macho-run.c" "$repo/Darwin/arm64/bootimage.c" \
+        "$repo/Darwin/arm64/kernel.c" "$repo/Darwin/arm64/platform.c" \
+        "$repo/Darwin/arm64/foreign.c" "$repo/Darwin/arm64/bootstrap.c" \
+        -lffi -ldl -lm -pthread -o "$work/audit/run"
+    }
+    run() (
+        cd "$image"
+        if [ "$(uname -m)" = aarch64 ]; then
+            "$work/audit/run" "$work/audit/mapped.bin" "$@"
+        else
+            "${QEMU_AARCH64:-qemu-aarch64}" "$work/audit/run" "$work/audit/mapped.bin" "$@"
+        fi
+    );;
+ *) echo "Unsupported host" >&2; exit 1;;
+esac
+prepare
+run 0 compile Controls.cp DevCommanders.cp
+cp "$repo/Dev/Arm64/Compiler.cp" "$image/"
+run 0 compile Compiler.cp
+production="$image"
+check() {
+ image="$work/witness-$1"
+ cp -R "$production" "$image"
+ mkdir -p "$image/Dev/Mod" "$image/Build/Mod" "$image/Build/Code" "$image/Build/Sym" "$image/Cycle/Mod" "$image/Bad/Mod" "$image/Missing/Mod"
+ cat > "$image/Dev/Mod/BatchA.cp" <<'CP'
+MODULE DevBatchA; PROCEDURE Value*(): INTEGER; BEGIN RETURN 42 END Value; END DevBatchA.
+CP
+ cat > "$image/Dev/Mod/BatchC.cp" <<'CP'
+MODULE DevBatchC; END DevBatchC.
+CP
+ cat > "$image/Dev/Mod/BatchBad.cp" <<'CP'
+MODULE DevBatchBad;
+BEGIN unknown:=1 END DevBatchBad.
+CP
+ cat > "$image/Dev/Mod/BatchAfter.cp" <<'CP'
+MODULE DevBatchAfter; END DevBatchAfter.
+CP
+ cat > "$image/Build/Mod/AUse.cp" <<'CP'
+MODULE BuildAUse; (* imports follow *) IMPORT Base := BuildZBase; PROCEDURE Check*; BEGIN ASSERT(Base.Value()=42) END Check; END BuildAUse.
+CP
+ cat > "$image/Build/Mod/ZBase.cp" <<'CP'
+MODULE BuildZBase; IMPORT SYSTEM; PROCEDURE Value*(): INTEGER; BEGIN RETURN 42 END Value; END BuildZBase.
+CP
+ cat > "$image/Cycle/Mod/A.cp" <<'CP'
+MODULE CycleA; IMPORT CycleB; END CycleA.
+CP
+ cat > "$image/Cycle/Mod/B.cp" <<'CP'
+MODULE CycleB; IMPORT CycleA; END CycleB.
+CP
+ cat > "$image/Bad/Mod/Header.cp" <<'CP'
+MODULE BadHeader; IMPORT ; END BadHeader.
+CP
+ cat > "$image/Missing/Mod/A.cp" <<'CP'
+MODULE MissingA; IMPORT MissingB; END MissingA.
+CP
+ cp "$tests/NativeModuleList.cp" "$tests/NativeEditorCompiler.cp" "$tests/NativeTextConv.cp" "$image/"
+ run "$1" compile NativeModuleList.cp NativeEditorCompiler.cp NativeTextConv.cp
+ run "$1" NativeModuleList Run
+ run "$1" NativeEditorCompiler Run
+ run "$1" NativeTextConv Run
+ cmp "$image/NativeTextConvSource.cp" "$image/NativeTextConvExport.cp"
+}
+check 0
+if [ "$(uname -s)" = Linux ]; then check 1; fi
+echo "Native module list and previous editor regressions OK"

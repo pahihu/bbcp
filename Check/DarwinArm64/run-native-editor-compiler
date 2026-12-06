@@ -56,7 +56,8 @@ run 0 NativeLinkCommand Link
 prepare
 cp "$repo/Dev/Arm64/Compiler.cp" "$image/"
 python3 "$repo/Dev/Arm64/export-dev-markers.py" "$image"
-run 0 compile DevMarkers.cp Compiler.cp
+python3 "$repo/Dev/Arm64/export-dev-commanders.py" "$image"
+run 0 compile Controls.cp DevCommanders.cp DevMarkers.cp Compiler.cp
 # Witness modules and compiled output are never included in the application.
 cp -R "$image" "$work/editor-witness"
 image="$work/editor-witness"

@@ -348,3 +348,32 @@ For the prepared native image regression:
 ```sh
 Check/DarwinArm64/run-native-markers "$PWD/textconv-production-image"
 ```
+
+### Native module lists and subsystem builds
+
+```sh
+tar xzf Check/bbcp-arm64-modulelist-candidate.tar.gz
+Dev/Arm64/build-application --finish "$PWD/BlackBox-modulelist-candidate.app"
+open "$PWD/BlackBox-modulelist-candidate.app"
+```
+
+Create normal CP or ODC module sources under a writable subsystem's Mod
+directory. Select two module names in dependency order and invoke
+DevCompiler.CompileModuleList. Check that a later module sees the first
+module's newly generated symbol file. Introduce a diagnostic in the
+second source and verify the selected list stops and the source opens
+at the first error. With DevCompiler.InitLogMarks, verify the diagnostic
+instead appears in the log with its filename, line, column and description.
+
+Use a commander View with DevCompiler.CompileThis followed by module
+names, then one with DevCompiler.MakeList and an explicit subsystem name.
+Check the generated auxiliary view lists dependencies before clients.
+DevCompiler.CompileSubs should compile that subsystem in the same order.
+Wildcard and variant selectors and non-default compile flags are not yet
+supported. Verify actual mouse tracking of the commander View.
+
+Prepared native image regression:
+
+```sh
+Check/DarwinArm64/run-native-modulelist "$PWD/markers-image"
+```

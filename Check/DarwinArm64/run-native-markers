@@ -41,7 +41,8 @@ case "$(uname -s):$(uname -m)" in
  *) echo "Unsupported host" >&2; exit 1;;
 esac
 prepare
-run 0 compile DevMarkers.cp
+python3 "$repo/Dev/Arm64/export-dev-commanders.py" "$image"
+run 0 compile Controls.cp DevCommanders.cp DevMarkers.cp
 cp "$repo/Dev/Arm64/Compiler.cp" "$image/"
 run 0 compile Compiler.cp
 

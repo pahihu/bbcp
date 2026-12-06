@@ -1,5 +1,5 @@
 MODULE NativeTextConv;
-IMPORT NativeTestFonts, Files, Stores, TextModels, TextViews, StdTextConv,
+IMPORT NativeTestFonts, StdWindows, Files, Stores, TextModels, TextViews, StdTextConv,
        Converters, LinDialogPaths, Kernel, DevCompiler, DevCompilerLog;
 PROCEDURE Byte(w: Files.Writer; x: INTEGER);
 BEGIN ASSERT((x>=0)&(x<=255)); w.WriteByte(SHORT(SHORT((x+128) MOD 256-128))) END Byte;
@@ -30,6 +30,7 @@ PROCEDURE Run*;
      conv: Converters.Converter; res,i: INTEGER; error: BOOLEAN;
      m: Kernel.Module; cmd: Kernel.Command;
 BEGIN
+ StdWindows.Init;
  (* UTF-8 BOM, CRLF/CR/LF, Hungarian text, 4-byte scalar. *)
  a[0]:=239; a[1]:=187; a[2]:=191; a[3]:=65; a[4]:=13; a[5]:=10;
  a[6]:=197; a[7]:=145; a[8]:=13; a[9]:=195; a[10]:=161; a[11]:=10;

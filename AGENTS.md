@@ -1185,3 +1185,23 @@ temporary C structs) when changing metadata. For the currently selected
   it uses the actual StdDialog/StdWindows resource import, a headless
   status reporter, and isolated editor/text conversion witnesses. Physical
   marker drawing, tracking and focus navigation require the Quartz test.
+
+- Native module-list and subsystem build commands now use the original
+  Controls and DevCommanders ODC exports (no source changes), the existing
+  Librarian lookup, registered document/plain-text converters and live
+  view hook. CompileNamed, CompileList, CompileThis, CompileModuleList and
+  InitLogMarks preserve compiler diagnostics and stop at the first failure.
+  Validate a bounded list in full before starting compilation. Unsupported
+  legacy suffix flags and selector syntax must be rejected, not ignored.
+  Use explicit converter type when resolving already open CP documents.
+  BuildList scans actual module headers via DevCPM.InitText/DevCPS, closes
+  the scanner before traversing dependencies, and topologically orders
+  explicit subsystem source names. Fail on a cycle, malformed/mismatched
+  header or missing dependency within a requested subsystem; dependencies
+  outside those subsystems use the existing symbol files when compiled.
+  MakeList and CompileSubs consume the original DevCommanders parameter
+  once. Wildcard/variant selectors and compiler options remain pending.
+  Run Check/DarwinArm64/run-native-modulelist with a prepared markers image.
+  Keep production images separate from all fixture sources, OCFs and OSFs.
+  Physical focus/selection, commander clicking, control rendering and
+  MakeList auxiliary-window display still require a graphical test.
