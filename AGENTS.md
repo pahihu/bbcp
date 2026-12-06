@@ -1235,3 +1235,16 @@ temporary C structs) when changing metadata. For the currently selected
   their previous seeds can upgrade the required compiler API instead of
   using stale symbols. Physical selector tracking, CompileOpt commands
   and graphical build-list interaction remain unverified.
+
+- ARM64 OCF debug references use the original DevCPE delta encoding and
+  procedure end/name records. Collect debug events in code emission order,
+  rather than AST declaration order; replay alongside GenWord so DevCPE.pc
+  equals each recorded instruction offset. No instruction or loader ABI
+  change. Statement positions are the parser's character offsets; synthetic
+  prologues/epilogues and individual expression instructions are not mapped
+  independently. BEGIN and CLOSE have their own procedure records.
+  NativeDebugRefs in run-native-options uses Kernel.GetRefProc and
+  Kernel.SourcePos on a dynamically loaded module and locates the real
+  instruction encoding of HALT(77). Local/parameter references, qualified
+  nested/method names, trap-view integration and metadata option flags
+  remain future work; do not emit inaccurate frame offsets.

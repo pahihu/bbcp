@@ -33,6 +33,9 @@ MODULE DevCPVarm64;
 		CodeRef = POINTER TO RECORD
 			obj: T.Object; site, offset: INTEGER; next: CodeRef
 		END;
+		DebugRef = POINTER TO RECORD
+			site, pos: INTEGER; name: T.String; next: DebugRef
+		END;
 		CaseBranch = POINTER TO RECORD
 			node: T.Node; target: INTEGER; next: CaseBranch
 		END;
@@ -40,7 +43,7 @@ MODULE DevCPVarm64;
 
 	VAR code: C.Code; alloc: C.Allocator; procs: Proc;
 		failed, objectMode, interfaceMode: BOOLEAN; locals, globals, returnLabel, level, closeOffset: INTEGER; refs: CodeRef;
-		interfaceName: T.Name;
+		interfaceName: T.Name; debugFirst, debugLast: DebugRef;
         compileOptions: SET;
 		rootCount, interfaceCount: INTEGER;
 		rootOffsets, interfaceOffsets: ARRAY maxRoots OF INTEGER;
@@ -1532,10 +1535,21 @@ MODULE DevCPVarm64;
 	END SystemMemory;
 
 
+	PROCEDURE DebugMark(pos: INTEGER; name: T.String);
+		VAR d: DebugRef;
+	BEGIN
+		IF objectMode THEN
+			NEW(d); d.site := C.Position(code); d.pos := pos; d.name := name;
+			IF debugLast = NIL THEN debugFirst := d ELSE debugLast.next := d END;
+			debugLast := d
+		END
+	END DebugMark;
+
 	PROCEDURE Statements (n: T.Node; exit: INTEGER);
 		VAR a,r,start,done,old,q,d,rd,length: INTEGER; item: L.Item; t: T.Struct;
 	BEGIN
 		WHILE (n # NIL) & ~failed DO
+			IF (n.class # nInitType) & (n.conval # NIL) THEN DebugMark(n.conval.intval,NIL) END;
 			CASE n.class OF
 			| nInitType: (* Static storage only; no descriptor-dependent operation is enabled. *)
 			| nAssign:
@@ -1786,7 +1800,7 @@ MODULE DevCPVarm64;
 		rootCount := 0; interfaceCount := 0;
 		GlobalRoots(T.topScope.right); IF failed THEN RETURN END;
 		IF objectMode THEN BiasGlobals(T.topScope.right) END;
-		code := C.New(262144,32768,32768,8192); procs := NIL; main := NIL; refs := NIL; closeOffset := 0;
+		code := C.New(262144,32768,32768,8192); procs := NIL; main := NIL; refs := NIL; closeOffset := 0; debugFirst := NIL; debugLast := NIL;
 		Register(program.left,main); IF failed THEN RETURN END;
 		IF ~objectMode & ((main = NIL) OR (main.mode # exportedProc) OR (main.link # NIL) OR (main.typ.form # T.Int32)) THEN
 			Error("expected Main*(): INTEGER"); RETURN
@@ -1805,12 +1819,12 @@ MODULE DevCPVarm64;
 		IF objectMode THEN
 			C.BeginAllocator(code,8,maxValues,alloc);
 			returnLabel := C.NewLabel(code); Statements(program.right,-1); IF failed THEN RETURN END;
-			C.Bind(code,returnLabel); C.FinishAllocator(alloc);
+			C.Bind(code,returnLabel); C.FinishAllocator(alloc); DebugMark(0,T.NewName("BEGIN"));
 			IF program.link # NIL THEN
 				closeOffset := C.Position(code);
 				C.BeginAllocator(code,8,maxValues,alloc); returnLabel := C.NewLabel(code);
 				Statements(program.link,-1); IF failed THEN RETURN END;
-				C.Bind(code,returnLabel); C.FinishAllocator(alloc)
+				C.Bind(code,returnLabel); C.FinishAllocator(alloc); DebugMark(0,T.NewName("CLOSE"))
 			END
 		ELSE
 		C.BeginAllocator(code,globals+16,maxValues,alloc);
@@ -1882,7 +1896,7 @@ MODULE DevCPVarm64;
 			returnLabel := C.NewLabel(code); Statements(info.node.right,-1);
 			IF failed THEN StdLog.String("in procedure "); StdLog.String(LONG(p.name^)); StdLog.Ln; RETURN END;
 			IF p.typ.form # T.NoTyp THEN C.Emit(code,L.Trap(131)) END;
-			C.Bind(code,returnLabel); C.FinishAllocator(alloc); info := info.next
+			C.Bind(code,returnLabel); C.FinishAllocator(alloc); DebugMark(0,p.name); info := info.next
 		END;
 		IF objectMode THEN
 			FOR i := 1 TO T.nofGmod-1 DO
@@ -1899,13 +1913,21 @@ MODULE DevCPVarm64;
 	END Generate;
 
 	PROCEDURE EmitObject;
-		VAR i: INTEGER; ref: CodeRef;
+		VAR i: INTEGER; ref: CodeRef; d: DebugRef;
 	BEGIN
-		E.Init(processor,{3}); E.dsize := globals; E.closeLbl := closeOffset;
+		E.Init(processor,{3,6}); E.dsize := globals; E.closeLbl := closeOffset;
 		DevCPM.NewObj(T.SelfName);
 		IF DevCPM.noerr THEN
 			E.OutHeader;
-			FOR i := 0 TO C.Count(code)-1 DO E.GenWord(C.WordAt(code,i)) END;
+			d := debugFirst;
+			FOR i := 0 TO C.Count(code) DO
+				WHILE (d # NIL) & (d.site = 4*i) DO
+					IF d.name # NIL THEN E.OutRefName(d.name^) ELSE E.OutSourceRef(d.pos) END;
+					d := d.next
+				END;
+				IF i < C.Count(code) THEN E.GenWord(C.WordAt(code,i)) END
+			END;
+			ASSERT(d = NIL);
 			ref := refs;
 			WHILE ref # NIL DO E.CodeReference(ref.obj,ref.offset,ref.site); ref := ref.next END;
 			E.OutCode

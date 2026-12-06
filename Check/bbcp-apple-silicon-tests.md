@@ -410,3 +410,18 @@ Prepared native image regression (includes two backend relinks):
 ```sh
 Check/DarwinArm64/run-native-options "$PWD/modulelist-image"
 ```
+
+### ARM64 OCF source and procedure references
+
+Run the prepared-image regression on Apple Silicon (use a disposable
+copy of the previous prepared options image):
+
+```sh
+Check/DarwinArm64/run-native-options "$PWD/options-image"
+```
+
+The NativeDebugRefs witness compiles and dynamically loads an ARM64
+module, uses the original Kernel reference reader to verify procedure
+ranges, and checks the exact source offset of a generated HALT instruction
+without executing the trap. Full interactive trap inspection and local
+variable display are not covered by this stage.

@@ -82,9 +82,11 @@ CP
  cat > "$image/Variant/Mod/AUse.cp" <<'CP'
 MODULE VariantAUse; IMPORT VariantZBase; PROCEDURE Check*; BEGIN ASSERT(VariantZBase.Value=42) END Check; END VariantAUse.
 CP
- cp "$tests/NativeOptions.cp" "$image/"
+ cp "$tests/NativeOptions.cp" "$tests/NativeDebugRefs.cp" "$image/"
  run "$1" compile NativeOptions.cp
  run "$1" NativeOptions Run
+ run "$1" compile NativeDebugRefs.cp
+ run "$1" NativeDebugRefs Run
 }
 checkOptions 0
 if [ "$(uname -s)" = Linux ]; then checkOptions 1; fi
