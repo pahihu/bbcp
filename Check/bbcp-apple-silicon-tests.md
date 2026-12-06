@@ -326,3 +326,25 @@ The original UTF-8 converter maps supplementary characters to '?' and
 malformed UTF-8 falls back to Windows text. Native QEMU verified the
 actual converter lookup, import, compile, load and byte-exact export;
 the GUI file chooser and save dialog require physical testing.
+
+### Compiler diagnostic markers
+
+```sh
+tar xzf Check/bbcp-arm64-markers-candidate.tar.gz
+Dev/Arm64/build-application --finish "$PWD/BlackBox-markers-candidate.app"
+open "$PWD/BlackBox-markers-candidate.app"
+```
+
+In a focused source document introduce two undeclared identifiers on
+separate lines and invoke DevCompiler.Compile. Verify embedded graphical
+markers, the first diagnostic status from Dev/Rsrc/Errors.odc and caret
+navigation. Click a marker, toggle its message with a double-click,
+and invoke DevMarkers.NextError. Correct the source and recompile:
+obsolete markers should disappear without deleting other embedded views.
+Repeat with DevCompiler.CompileSelection, including a stale marker before
+the selected range. Verify markers are not persisted when saving the ODC.
+For the prepared native image regression:
+
+```sh
+Check/DarwinArm64/run-native-markers "$PWD/textconv-production-image"
+```

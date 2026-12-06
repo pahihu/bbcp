@@ -1171,3 +1171,17 @@ temporary C structs) when changing metadata. For the currently selected
   model via DevCompiler, loads and executes its OCF, compares the .cp
   export byte-for-byte, and collects. No test files enter the application.
   Interactive chooser/Save As and physical Quartz remain pending.
+
+- Original DevMarkers is exported by export-dev-markers.py without changing
+  the original ODC or diagnostic resource. Preserve graphical drawing,
+  sizing, mode changes, nonpersistent markers and original navigation.
+  Guard missing windows/focus and prevent toggling a different document.
+  The native CompileRange removes stale markers using the original clean
+  modification API, adjusts both selection boundaries, retains unrelated
+  embedded views and inserts diagnostics accounting for previous positions.
+  The 64-entry offset array matches the existing CPM diagnostic bound.
+  CompileText and CompileSelection call ShowFirstError on failure.
+  Run Check/DarwinArm64/run-native-markers with a prepared textconv image;
+  it uses the actual StdDialog/StdWindows resource import, a headless
+  status reporter, and isolated editor/text conversion witnesses. Physical
+  marker drawing, tracking and focus navigation require the Quartz test.
