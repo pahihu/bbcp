@@ -921,3 +921,38 @@ temporary C structs) when changing metadata. For the currently selected
   under ARM64 QEMU/Xvfb. Both new resource and workspace witnesses
   completed at two independent mappings. Existing >32767-pixel GDK
   warning remains in the earlier backend tests. Native Quartz is pending.
+
+- The StdInterpreter blocker in the previous stage is resolved. ARM64
+  open-array lowering now accepts equivalent pointer element types using
+  DevCPT.EqualType, with the same pointer form, sysflag and untagged state
+  and scalar layout. This mirrors CPB.DynArrParCheck for equivalent
+  anonymous pointers instead of requiring identical Struct objects.
+  Do not remove the existing scalar, tag, rank or incompatible-type
+  checks. NativePointerArrays verifies IN, VAR and value-copy semantics,
+  lengths, mutation isolation and GC; NativePointerArraysBad must fail
+  with frontend diagnostic 66 for different record base types.
+- StdInterpreter exports unchanged from Std/Mod/Interpreter.odc except
+  materialization of the original composed diagnostic string. The
+  native command witness uses original Meta.ParamCallVal and Kernel.Call
+  for integer widths, REAL/SHORTREAL, BOOLEAN and open CHAR arguments,
+  command sequences, rejected arguments, missing procedures and error
+  reporting. NativeInterpreterMenus exercises original StdDialog
+  parameterized guard and StdMenus.Execute with integer/string command
+  arguments and the original CallHook.
+- --interpreter runs the compiler and interpreter witnesses; --workspace
+  implies it. The workspace starter now loads StdInterpreter before
+  LinFonts (DarwinHostCall remains available for earlier bootstrap-only
+  witnesses). Original StdColorDialog compiles unchanged and
+  StdConfig.Setup installs its asynchronous GetColorHook. Verify the
+  color tool window opens; interactive selection is pending. The
+  separate synchronous GTK2 color hook remains unchanged.
+  StdFilesBrowser.SetupPlaces is still absent; original StdConfig
+  supplies an empty error message to the interpreter for this optional
+  command. LinRegistry, LinLang, LinDates, LinGui, LinConfig and actual
+  LinInit startup remain outstanding.
+  Rebuilt and relinked the native compiler twice (stable backend OSF),
+  then ran --workspace --interpreter --loop --clipboard under ARM64
+  QEMU/Xvfb. Both independent mappings completed the pointer-array,
+  interpreter, parameterized menu and workspace/color witnesses; the
+  incompatible-array rejection and previous GUI regressions passed.
+  The existing large-window GDK warning persists; Quartz not yet tested.

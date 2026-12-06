@@ -815,7 +815,14 @@ MODULE DevCPVarm64;
 					StringView(arg,id,lens[0],size); IF failed THEN RETURN -1 END
 				ELSE
 					at := ArrayElement(arg.typ,rank);
-					IF (at # rt) & ~((at # NIL) & Integral(at) & Integral(rt) & (at.form = rt.form) & (Bytes(at) = Bytes(rt))) THEN
+					(* The frontend DynArrParCheck uses EqualType, not
+                       descriptor identity. Anonymous pointers to the same
+                       record can have distinct Struct objects. Preserve the
+                       pointer representation and GC ownership as well. *)
+                    IF (at # rt) & ~((at # NIL) & Integral(at) & Integral(rt) & (at.form = rt.form) & (Bytes(at) = Bytes(rt))) &
+                        ~((at # NIL) & (at.form = T.Pointer) & (rt.form = T.Pointer) &
+                           (at.sysflag = rt.sysflag) & (at.untagged = rt.untagged) &
+                           Scalar(at) & Scalar(rt) & T.EqualType(at,rt)) THEN
                         StdLog.String("open array formal "); StdLog.String(LONG(formal.name^));
                         StdLog.String(" actual form "); StdLog.Int(arg.typ.form);
                         StdLog.String(" class "); StdLog.Int(arg.class); StdLog.Ln;

@@ -1,13 +1,17 @@
 MODULE NativeLinBackendsStart;
 IMPORT Kernel, Fonts, Gtk:=DarwinGtk2Native, StdWindows, StdDocuments, Log:=DevCompilerLog;
-PROCEDURE StartImpl(IN name: ARRAY OF CHAR; initialize: BOOLEAN);
+PROCEDURE StartImpl(IN name: ARRAY OF CHAR; initialize, interpret: BOOLEAN);
  VAR m: Kernel.Module; p: Kernel.Command; res: INTEGER;
  importing,imported,obj: ARRAY 256 OF CHAR;
 BEGIN
  ASSERT(Gtk.InitCheck(0,0)#0);
  (* The original TextModels initial attributes require Fonts.dir.
     Load the native GTK font directory before any menu/text imports. *)
- m:=Kernel.ThisMod("DarwinHostCall"); ASSERT(m#NIL,19);
+ IF interpret THEN
+  m:=Kernel.ThisMod("StdInterpreter")
+ ELSE m:=Kernel.ThisMod("DarwinHostCall")
+ END;
+ ASSERT(m#NIL,19);
  m:=Kernel.ThisMod("LinFonts"); ASSERT(m#NIL,20);
  ASSERT(Fonts.dir#NIL,21);
  Log.String("LinBackends font directory installed"); Log.Ln;
@@ -25,7 +29,7 @@ BEGIN
  p:=Kernel.ThisCommand(m,"Run"); ASSERT(p#NIL); p()
 END StartImpl;
 PROCEDURE Start(IN name: ARRAY OF CHAR);
-BEGIN StartImpl(name,TRUE) END Start;
+BEGIN StartImpl(name,TRUE,FALSE) END Start;
 PROCEDURE Run*;
 BEGIN Start("NativeLinBackends") END Run;
 PROCEDURE Clipboard*;
@@ -37,5 +41,7 @@ BEGIN Start("NativeStdMenus") END Menus;
 PROCEDURE MenuResources*;
 BEGIN Start("NativeMenuResources") END MenuResources;
 PROCEDURE Config*;
-BEGIN StartImpl("NativeStdConfig",FALSE) END Config;
+BEGIN StartImpl("NativeStdConfig",FALSE,TRUE) END Config;
+PROCEDURE InterpreterMenus*;
+BEGIN StartImpl("NativeInterpreterMenus",TRUE,TRUE) END InterpreterMenus;
 END NativeLinBackendsStart.

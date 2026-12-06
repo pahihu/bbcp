@@ -1,12 +1,15 @@
 MODULE NativeStdConfig;
-IMPORT Kernel, Dialog, Windows, StdWindows, StdConfig, StdTiles, StdGrids, StdCmds, StdMenus, Views, Services,
+IMPORT Kernel, Dialog, Ports, Windows, StdWindows, StdConfig, StdTiles, StdGrids, StdCmds, StdMenus, Views, Services,
     LinDialog, LinBackends, StdLog, Gtk:=LinGtk2Gtk, Log:=DevCompilerLog;
+TYPE ColorAction=POINTER TO RECORD (Dialog.GetColorAction) END;
+PROCEDURE (a: ColorAction) Do;
+BEGIN END Do;
 PROCEDURE Pump;
 VAR i,j: INTEGER;
 BEGIN i:=0; WHILE Gtk.gtk_events_pending()&(i<500) DO j:=Gtk.gtk_main_iteration(); INC(i) END
 END Pump;
 PROCEDURE Run*;
-VAR w,root: Windows.Window; count: INTEGER; title: Views.Title; backend: LinBackends.Backend;
+VAR w,root: Windows.Window; count: INTEGER; title: Views.Title; backend: LinBackends.Backend; color: ColorAction; found: BOOLEAN;
 BEGIN
     Dialog.appName:="BBCP ARM64";
     StdWindows.guardedCloseHook:=StdCmds.CloseThis;
@@ -31,6 +34,16 @@ BEGIN
     Kernel.Collect;
     Services.actionHook.Step; StdWindows.Validate(NIL); Pump;
     ASSERT(backend.wnd#NIL); ASSERT(Gtk.gtk_widget_get_visible(backend.wnd)#0);
+    ASSERT(Dialog.getcolorhook#NIL);
+    NEW(color); color.title:="Color witness";
+    Dialog.GetCol(Ports.red,color); Pump;
+    w:=Windows.dir.First(); found:=FALSE;
+    WHILE w#NIL DO
+        w.GetTitle(title); IF title="Color witness" THEN found:=TRUE END;
+        w:=Windows.dir.Next(w)
+    END;
+    ASSERT(found); Kernel.Collect; Pump;
+    Log.String("Original StdColorDialog hook opened"); Log.Ln;
     Log.String("Original StdConfig: tiled workspace and menu/status initialization OK"); Log.Ln
 END Run;
 END NativeStdConfig.

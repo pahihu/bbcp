@@ -2,7 +2,7 @@
 
 Target: native arm64 macOS with Homebrew GTK2/Quartz. Batch planned for Monday,
 7 December 2026. Run from the root of the BBCP 64bit checkout, after applying
-all patches through the GTK2 resource-menu and original StdConfig workspace stage. No new foundation archive is
+all patches through the GTK2 resource-menu, original interpreter and StdConfig workspace stage. No new foundation archive is
 required.
 
 ## Preparation
@@ -38,7 +38,7 @@ image=apple-silicon-check/foundation-image
   Check/DarwinArm64/run-native-meta "$image"
   Check/DarwinArm64/run-native-text "$image"
   Check/DarwinArm64/run-native-windows "$image"
-  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --loop --mechanisms --clipboard
+  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --loop --mechanisms --clipboard
 ) 2>&1 | tee apple-silicon-check/monday-test.log
 ```
 
@@ -46,7 +46,7 @@ If the image already has all document, text and shared window framework OCFs,
 the shortened invocation is:
 
 ```bash
-Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --loop --mechanisms --clipboard
+Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --loop --mechanisms --clipboard
 ```
 
 ## Expected results and physical observations
@@ -65,6 +65,10 @@ Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-p
 | Original StdMenus | Directory, main line, shortcut lookup, reflective command and status sink | New physical check |
 | Original menu resources | Actual ODC converter, explicit and wildcard includes, Ctrl+N, Ctrl+D and F2 lookup | New physical check |
 | Original StdConfig | Visible GTK tiled workspace, log window, menu/status setup, event processing and GC | New physical check |
+| Original StdInterpreter | Parameterized numeric/boolean/string commands, sequences, rejection and diagnostic text | New physical check |
+| Equivalent pointer arrays | IN/VAR/value snapshots with GC; incompatible record-pointer array rejected | New physical check |
+| Parameterized menu | Original guard and command dispatch via StdInterpreter | New physical check |
+| StdColorDialog | Original startup registers and opens asynchronous color-action view | New physical check |
 | Original Loop | Timer, immediate/scheduled actions, validation and exit OK | Previously passed on Apple Silicon |
 | GTK signal callbacks | Typed callbacks, full-width data, handler IDs, block/unblock/disconnect, GC OK | Previously passed on Apple Silicon |
 | Original LinFonts | Directory, cache, ANSI/Unicode shaping, metrics and Pango strings OK | Previously passed on Apple Silicon |
@@ -128,10 +132,14 @@ The final test calls original StdConfig.Setup, lets the GTK workspace draw,
 runs scheduled services and validation, and checks that the root grid and
 GTK window remain valid after GC. Expect two framework windows (the tiled
 workspace and log). The short batch witness exits automatically.
-The diagnostic lines "StdFilesBrowser.SetupPlaces: command failed" and
-"StdColorDialog.Init: command failed" are expected in this stage; those two
-optional setup commands are not ported yet. This is not full LinInit startup
-and does not yet include the original StdInterpreter.
+The workspace startup now loads the original StdInterpreter before fonts
+and GUI modules. StdConfig.Setup installs the original StdColorDialog
+hook; the witness opens the asynchronous color-action view. It does not
+select a color interactively. StdFilesBrowser.SetupPlaces is still absent;
+the original interpreter honors the empty error message used by StdConfig
+for this optional command. This is not full LinInit startup.
+The incompatible-pointer-array compilation deliberately fails with
+compiler diagnostic 66. This is an expected negative regression.
 
 ## Still to verify when interactive BlackBox startup is available
 

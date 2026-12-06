@@ -12,7 +12,7 @@ def replace(source, old, new):
     assert source.count(old) == 1, old
     return source.replace(old, new)
 
-for short in ("Log", "Grids", "Tiles", "Config"):
+for short in ("Log", "Grids", "Tiles", "ColorDialog", "Config"):
     module = "Std" + short
     source = read(repo / "Std/Mod" / (short + ".odc")).replace("\ufffc", "")
     end = "END " + module + "."

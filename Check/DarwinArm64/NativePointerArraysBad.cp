@@ -1,0 +1,9 @@
+MODULE NativePointerArraysBad;
+TYPE A = RECORD n: INTEGER END;
+     B = RECORD n: INTEGER END;
+PROCEDURE Change(VAR a: ARRAY OF POINTER TO A);
+BEGIN a[0]:=NIL END Change;
+PROCEDURE Run*;
+VAR b: ARRAY 1 OF POINTER TO B;
+BEGIN Change(b) END Run;
+END NativePointerArraysBad.
