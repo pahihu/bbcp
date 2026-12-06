@@ -1,5 +1,5 @@
 MODULE NativeStdConfig;
-IMPORT Kernel, Dialog, Ports, Windows, StdWindows, StdConfig, StdTiles, StdGrids, StdCmds, StdMenus, Views, Services,
+IMPORT Kernel, Dialog, Ports, StdRegistry, Dates, Windows, StdWindows, StdConfig, StdTiles, StdGrids, StdCmds, StdMenus, Views, Services,
     LinDialog, LinBackends, StdLog, Gtk:=LinGtk2Gtk, Log:=DevCompilerLog;
 TYPE ColorAction=POINTER TO RECORD (Dialog.GetColorAction) END;
 PROCEDURE (a: ColorAction) Do;
@@ -11,6 +11,7 @@ END Pump;
 PROCEDURE Run*;
 VAR w,root: Windows.Window; count: INTEGER; title: Views.Title; backend: LinBackends.Backend; color: ColorAction; found: BOOLEAN;
 BEGIN
+    ASSERT(StdRegistry.Ready()); ASSERT(Dialog.metricSystem);
     Dialog.appName:="BBCP ARM64";
     StdWindows.guardedCloseHook:=StdCmds.CloseThis;
     Log.String("calling original StdConfig.Setup"); Log.Ln;

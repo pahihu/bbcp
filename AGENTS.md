@@ -956,3 +956,33 @@ temporary C structs) when changing metadata. For the currently selected
   interpreter, parameterized menu and workspace/color witnesses; the
   incompatible-array rejection and previous GUI regressions passed.
   The existing large-window GDK warning persists; Quartz not yet tested.
+
+- LinRegistry, LinLang and LinDates now export from original Lin/Mod ODCs.
+  LinRegistry retains the version-1 Stores.Reader/Writer file format,
+  original typed read/write hooks, startup-command lookup and metric-system
+  initialization. Use LinEnv.GetParFrom(0,0,"HOME",...) for actual process
+  environment (not CLI override), decode UTF-8 module names before
+  Meta.Lookup, construct the registry locator with tagged arrays and
+  reject overlong path/key/value or caller read buffers rather than
+  truncating. Registry format compatibility is preserved; malformed
+  pre-existing registry data is not covered by this witness.
+- LinLang uses the original LANG parsing and persistent language hooks,
+  with bounded UTF-8 environment decoding; default C locale maps to
+  empty language and ASCII as before. LinDates uses original date
+  conversions and platform strftime, with LP64 time_t/size_t and C
+  struct tm layout. DarwinDateNative explicitly pads after nine C ints
+  (the untagged CP record otherwise measured 52 bytes); tm_gmtoff is
+  signed 64-bit at 40 and tm_zone is a pointer at 48. Verify 56 bytes,
+  local/UTC times, known leap-day formatting and both zero and nonzero
+  timezone bias. Original locale date formatting semantics are retained.
+- --preferences implies --env and --interpreter, and --workspace implies
+  --preferences. NativeLinPreferences tests original registry writes,
+  overwrite/unchanged values, string/integer/boolean/list reads, UTF-8 HOME,
+  persisted language on new process startup, reflected appStartupProcedure
+  (NativePrefStartup), small read buffer rejection, C fallback and date
+  formatting. The test sets only the QEMU guest HOME via QEMU_SET_ENV
+  because the host wrapper needs its own HOME to find the sysroot. On
+  native Darwin it sets HOME directly. The workspace starter loads
+  LinRegistry before LinFonts and LinDates/LinLang after LinFonts, using a
+  separate isolated HOME. Preserve the existing non-GUI bootstrap tests.
+  Physical Quartz/locale and complete LinInit startup are pending.

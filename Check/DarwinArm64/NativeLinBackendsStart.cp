@@ -12,8 +12,15 @@ BEGIN
  ELSE m:=Kernel.ThisMod("DarwinHostCall")
  END;
  ASSERT(m#NIL,19);
+ IF name="NativeStdConfig" THEN
+  m:=Kernel.ThisMod("LinRegistry"); ASSERT(m#NIL,22)
+ END;
  m:=Kernel.ThisMod("LinFonts"); ASSERT(m#NIL,20);
  ASSERT(Fonts.dir#NIL,21);
+ IF name="NativeStdConfig" THEN
+  m:=Kernel.ThisMod("LinDates"); ASSERT(m#NIL,23);
+  m:=Kernel.ThisMod("LinLang"); ASSERT(m#NIL,24)
+ END;
  Log.String("LinBackends font directory installed"); Log.Ln;
  IF initialize THEN
   StdWindows.Init; StdDocuments.Install;

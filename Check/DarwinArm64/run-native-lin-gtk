@@ -3,10 +3,10 @@
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
-[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--dialog-loc] [--chooser] [--dialog-hooks] [--messages] [--processes] [--menus] [--workspace] [--interpreter] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "Usage: $0 /path/to/text-interaction-image [--rebuild] [--fonts|--headless-fonts|--ports|--headless-ports] [--loop] [--env] [--dialog-paths] [--dialog-loc] [--chooser] [--dialog-hooks] [--messages] [--processes] [--menus] [--workspace] [--interpreter] [--preferences] [--clipboard|--headless-clipboard] [--mechanisms|--headless-mechanisms] [--signals|--signal-window|--backends|--headless-backends]" >&2; exit 2; }
 image=$(CDPATH= cd -- "$1" && pwd)
 shift
-rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no; dialogLoc=no; chooser=no; dialogHooks=no; messages=no; processes=no; menus=no; workspace=no; interpreter=no
+rebuild=no; fonts=no; ports=no; signals=no; signalWindow=no; backends=no; loop=no; mechanisms=no; clipboard=no; env=no; dialogPaths=no; dialogLoc=no; chooser=no; dialogHooks=no; messages=no; processes=no; menus=no; workspace=no; interpreter=no; preferences=no
 for opt in "$@"; do
     case "$opt" in
         --rebuild) rebuild=yes;;
@@ -25,7 +25,8 @@ for opt in "$@"; do
         --dialog-hooks) dialogHooks=yes; chooser=yes; dialogLoc=yes; dialogPaths=yes; fonts=gtk;;
         --processes) processes=yes;;
         --interpreter) interpreter=yes;;
-        --messages|--menus|--workspace) [ "$opt" = --messages ] || menus=yes; [ "$opt" != --workspace ] || { workspace=yes; interpreter=yes; }; messages=yes; env=yes; processes=yes; dialogHooks=yes; chooser=yes; dialogLoc=yes; dialogPaths=yes; fonts=gtk; ports=yes; signals=yes; signalWindow=yes; backends=yes;;
+        --preferences) preferences=yes; interpreter=yes; env=yes;;
+        --messages|--menus|--workspace) [ "$opt" = --messages ] || menus=yes; [ "$opt" != --workspace ] || { workspace=yes; interpreter=yes; preferences=yes; }; messages=yes; env=yes; processes=yes; dialogHooks=yes; chooser=yes; dialogLoc=yes; dialogPaths=yes; fonts=gtk; ports=yes; signals=yes; signalWindow=yes; backends=yes;;
         --loop) loop=yes;;
         --signals) signals=yes;;
         --signal-window) signals=yes; signalWindow=yes; fonts=gtk; ports=yes;;
@@ -156,6 +157,36 @@ if [ "$env" = yes ]; then
     run 0 NativeLinEnv Run
     if [ "$(uname -s)" = Linux ]; then run 1 NativeLinEnv Run; fi
     unset BBCP_ENV_WITNESS
+fi
+# Isolate registry writes and reads from the user's actual home. On QEMU
+# only change the guest HOME, since the host wrapper may use its own HOME.
+runprefs() (
+    prefHome=$1; prefLang=$2; prefTZ=$3; shift 3
+    export LANG="$prefLang" LC_ALL=C TZ="$prefTZ"
+    if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" != aarch64 ]; then
+        export QEMU_SET_ENV="${QEMU_SET_ENV:+$QEMU_SET_ENV,}HOME=$prefHome"
+    else
+        export HOME="$prefHome"
+    fi
+    run "$@"
+)
+if [ "$preferences" = yes ]; then
+    python3 "$repo/Dev/Arm64/export-lin-preferences.py" "$image"
+    cp "$repo/Darwin/Mod/DateNative.cp" "$tests/NativePrefStartup.cp" "$tests/NativeLinPreferences.cp" "$image/"
+    run 0 compile DateNative.cp LinRegistry.cp LinLang.cp LinDates.cp NativePrefStartup.cp NativeLinPreferences.cp
+    prefHome="$work/hôme"; fallbackHome="$work/fallback-home"
+    mkdir "$prefHome" "$fallbackHome"
+    runprefs "$prefHome" hu_HU.UTF-8 UTC0 0 NativeLinPreferences Write
+    test -s "$prefHome/.BlackBox/registry"
+    runprefs "$prefHome" hu_HU.UTF-8 UTC0 0 NativeLinPreferences Read
+    runprefs "$prefHome" hu_HU.UTF-8 UTC0 0 NativeLinPreferences DateTime
+    runprefs "$prefHome" hu_HU.UTF-8 EST5 0 NativeLinPreferences Bias
+    runprefs "$fallbackHome" C UTC0 0 NativeLinPreferences Fallback
+    if [ "$(uname -s)" = Linux ]; then
+        runprefs "$prefHome" hu_HU.UTF-8 UTC0 1 NativeLinPreferences Read
+        runprefs "$prefHome" hu_HU.UTF-8 UTC0 1 NativeLinPreferences DateTime
+        runprefs "$prefHome" hu_HU.UTF-8 EST5 1 NativeLinPreferences Bias
+    fi
 fi
 if [ "$dialogLoc" = yes ]; then
     python3 "$repo/Dev/Arm64/export-lin-dialog-loc.py" "$image"
@@ -312,8 +343,9 @@ if [ "$fonts" != no ]; then
             done
             run 0 NativeLinBackendsStart MenuResources
             if [ "$(uname -s)" = Linux ]; then run 1 NativeLinBackendsStart MenuResources; fi
-            run 0 NativeLinBackendsStart Config
-            if [ "$(uname -s)" = Linux ]; then run 1 NativeLinBackendsStart Config; fi
+            workspaceHome="$work/workspace-home"; mkdir "$workspaceHome"
+            runprefs "$workspaceHome" C UTC0 0 NativeLinBackendsStart Config
+            if [ "$(uname -s)" = Linux ]; then runprefs "$workspaceHome" C UTC0 1 NativeLinBackendsStart Config; fi
         fi
     fi
 fi
