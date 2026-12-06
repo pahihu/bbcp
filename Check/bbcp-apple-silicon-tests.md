@@ -271,3 +271,36 @@ without rebuilding the CP modules:
 Dev/Arm64/build-application --finish "$PWD/BlackBox-candidate.app"
 open "$PWD/BlackBox-candidate.app"
 ```
+
+### Original editor compiler commands
+
+Upgrade the prepared application image, or extract the updated editor
+candidate and finish its application bundle:
+
+```sh
+Check/DarwinArm64/run-native-editor-compiler "$PWD/text-interaction-image"
+Dev/Arm64/build-application --finish "$PWD/BlackBox-editor-candidate.app"
+open "$PWD/BlackBox-editor-candidate.app"
+```
+
+In a focused BlackBox text view enter an unsaved module, for example:
+
+```
+MODULE DevEditorDemo;
+IMPORT Log;
+PROCEDURE Run*;
+BEGIN Log.String("Editor compilation OK"); Log.Ln END Run;
+END DevEditorDemo.
+```
+
+Execute the normal DevCompiler.Compile command (original Dev menu);
+then execute DevEditorDemo.Run. Edit the text without saving, compile
+again, and check that the OCF and OSF were recreated in the workspace.
+For a loaded module use DevCompiler.CompileAndUnload; existing reference
+counts must still prevent unsafe unloading. Select a complete module in
+a larger document and invoke DevCompiler.CompileSelection. Introduce an
+undeclared identifier and retry; the graphical log should report the
+diagnostic number and document position, and the caret should move to
+that position. Correct it and compile again. Open an ODC source document
+and repeat without saving the ODC. Confirm the original ODC is unchanged.
+The QEMU witness does not substitute for a real graphical focus/caret test.

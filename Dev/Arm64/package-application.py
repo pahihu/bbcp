@@ -20,7 +20,8 @@ required = (
     "Lin/Code/Clipboard.ocf Lin/Code/Printers.ocf Lin/Code/Dialog.ocf "
     "Std/Code/Config.ocf Std/Code/Menus.ocf Std/Code/Interpreter.ocf "
     "Std/Code/Log.ocf System/Code/Kernel.ocf Std/Code/Loader.ocf "
-    "Dev/Code/CPVarm64.ocf Dev/Code/GuiCompile.ocf Dev/Sym/GuiCompile.osf"
+    "Dev/Code/CPVarm64.ocf Dev/Code/GuiCompile.ocf Dev/Sym/GuiCompile.osf "
+    "Dev/Code/Compiler.ocf Dev/Sym/Compiler.osf"
 ).split()
 for name in required:
     if not (image / name).is_file():
@@ -64,6 +65,7 @@ for subsystem in sorted(repo.iterdir()):
                 dest = seed / subsystem.name / kind / f.relative_to(source)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(f, dest)
+shutil.copyfile(repo / "Dev/Arm64/Compiler.cp", seed / "Dev/Mod/CompilerArm64.cp")
 # Give users a small source file for the in-application compile command.
 (seed / "HelloArm64.cp").write_text(
     'MODULE DevHelloArm64; IMPORT Log; PROCEDURE Run*; BEGIN Log.String("Hello ARM64"); Log.Ln END Run; END DevHelloArm64.\n')

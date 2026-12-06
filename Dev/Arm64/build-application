@@ -10,6 +10,7 @@ if [ "$1" != --finish ]; then
     image=$(CDPATH= cd -- "$1" && pwd)
     [ ! -e "$app" ] || { echo "Bundle already exists: $app" >&2; exit 1; }
     "$repo/Check/DarwinArm64/run-native-lin-gtk" "$image" --rebuild --build-application
+    "$repo/Check/DarwinArm64/run-native-editor-compiler" "$image"
     python3 "$repo/Dev/Arm64/package-application.py" "$image" "$app"
 fi
 test -s "$app/Contents/Info.plist"

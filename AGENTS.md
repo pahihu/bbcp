@@ -1131,3 +1131,24 @@ temporary C structs) when changing metadata. For the currently selected
   passed two QEMU mappings; actual chooser, native app signing, full
   workspace startup and interactive shutdown require Apple Silicon
   validation. Optional resource-driven menu modules remain unported.
+
+- Native editor compiler migration: `Check/DarwinArm64/run-native-editor-compiler
+  /path/to/prepared-application-image` extends the prepared DevCPM with
+  bounded character-array input and its existing diagnostic table API.
+  DevCPVarm64 reuses the same parser, allocator, emitter and output
+  registration for file and live-model input. Rebuild and relink twice;
+  compare both extended OSFs after restarting with the new compiler.
+  DevCompiler.Compile, CompileText, CompileSelection and CompileAndUnload
+  use the actual TextModels reader (one model position per character/view)
+  and report frontend diagnostic offsets in the original document.
+  Selection input is bounded; embedded views become spaces, not deleted
+  characters. Never close a lazily read ODC's backing file while the
+  imported model still needs it. Test sources and generated OCFs stay
+  outside the packaged production image. Legacy seed backends without the
+  extended CPM interface retain the old file-only preparation.
+  Native editor-compiler QEMU witness covers a bounded selection with
+  Unicode and an embedded view, a known absolute error position of 48,
+  failed object output, recovery, and compilation/execution from an
+  unsaved edit to a real imported ODC. GUI focus/caret behavior needs a
+  physical display. Non-default CompileOpt switches, DevMarkers,
+  CompileModuleList, CompileThis, MakeList and CompileSubs are pending.
