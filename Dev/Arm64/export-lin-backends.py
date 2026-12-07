@@ -77,7 +77,15 @@ for d, n in (("System","Console"), ("Std","Dialog"), ("Std","Api"), ("Std","Cmds
         block = source[a:b]
         old = "Converters.Export(loc, name, conv, v);"
         assert block.count(old) == 1
-        source = source[:a] + block.replace(old, "Converters.ExportWithPolicy(loc, name, conv, v, rename);") + source[b:]
+        source = source[:a] + block.replace(old, """DevCompilerLog.String("SAVE: "); DevCompilerLog.String(name);
+                    DevCompilerLog.String(" rename=");
+                    IF rename THEN DevCompilerLog.String("TRUE") ELSE DevCompilerLog.String("FALSE") END;
+                    DevCompilerLog.Ln;
+                    Converters.ExportWithPolicy(loc, name, conv, v, rename);
+                    DevCompilerLog.String("SAVE result="); DevCompilerLog.Int(loc.res);
+                    DevCompilerLog.Ln;""") + source[b:]
+        assert source.count("IMPORT Kernel,") == 1
+        source = source.replace("IMPORT Kernel,", "IMPORT DevCompilerLog, Kernel,", 1)
     if name == "LinBackends":
         old = "adr: SYSTEM.ADDRESS): SYSTEM.ADDRESS;"
         assert source.count(old) == 1
