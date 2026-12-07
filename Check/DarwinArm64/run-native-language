@@ -14,7 +14,7 @@ if [ -d "$source/Contents/Resources/BlackBox" ]; then
 else
     cp -R "$source" "$image"
 fi
-modules="NativeControlFlow NativeCase NativePrimitives NativeArrays NativeTypes NativeGuards NativeCallbacks NativeIndirect NativeHeap NativeMethods NativeLanguageBatch NativeLanguageTraps"
+modules="NativeControlFlow NativeCase NativePrimitives NativeArrays NativeTypes NativeGuards NativeCallbacks NativeIndirect NativeHeap NativeMethods NativeLanguageBatch NativeLanguageTraps DirectCompound DirectParams DirectStrings NativeLanguageNumeric"
 for m in $modules; do cp "$tests/$m.cp" "$image/"; done
 case "$(uname -s):$(uname -m)" in
  Darwin:arm64)
@@ -57,5 +57,6 @@ for mode in 0 1; do
     run "$mode" NativeControlFlow Run
     run "$mode" NativeLanguageBatch Run
     run "$mode" NativeLanguageTraps Run
+    run "$mode" NativeLanguageNumeric Run
 done
 echo "Native ARM64 language regression suite passed"
