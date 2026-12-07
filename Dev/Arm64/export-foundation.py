@@ -215,6 +215,21 @@ def main():
                 source = source.replace(decl, f"VAR i, j: INTEGER; p: {ptr};")
             source = source.replace(old,
                 "THEN FOR j := 0 TO i DO p[j] := x[j] END; ok := TRUE")
+        if name == "Converters":
+            # Existing-document Save explicitly permits replacement.
+            # Leave the original Export entry point's ask policy intact.
+            old = "PROCEDURE Export* (loc: Files.Locator; name: Files.Name; conv: Converter; s: Stores.Store);"
+            assert source.count(old) == 1
+            source = source.replace(old, old.replace("Export*", "ExportWithPolicy*").replace("s: Stores.Store);", "s: Stores.Store; ask: BOOLEAN);"))
+            old = "file.Register(name, conv.fileType, Files.ask, res);"
+            assert source.count(old) == 1
+            source = source.replace(old, "file.Register(name, conv.fileType, ask, res);")
+            old = "END Export;"
+            assert source.count(old) == 1
+            source = source.replace(old, """END ExportWithPolicy;
+
+    PROCEDURE Export* (loc: Files.Locator; name: Files.Name; conv: Converter; s: Stores.Store);
+    BEGIN ExportWithPolicy(loc, name, conv, s, Files.ask) END Export;""")
         if name == "Properties":
             # Property lists sort by complete descriptor address, not
             # the low 32 bits of the LP64 SYSTEM.TYP frontend result.

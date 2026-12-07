@@ -100,6 +100,10 @@ case "$(uname -s):$(uname -m)" in
  *) echo "Unsupported host" >&2; exit 1;;
 esac
 prepare
+mkdir -p "$work/save-exports"
+python3 "$repo/Dev/Arm64/export-foundation.py" "$work/save-exports"
+cp "$work/save-exports/Converters.cp" "$image/"
+run 0 compile Converters.cp
 if [ "$rebuild" = yes ]; then
     python3 "$repo/Dev/Arm64/prepare-native-backend.py" "$repo/Dev/Arm64/CPVarm64.cp" "$image/CPVarm64.cp"
     cp "$tests/NativeLinkCommand.cp" "$repo/Dev/Arm64/CPMachO.cp" "$image/"

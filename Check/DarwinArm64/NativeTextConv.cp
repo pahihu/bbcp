@@ -97,6 +97,16 @@ BEGIN
  m:=Kernel.ThisMod("DevTextConvSource"); ASSERT(m#NIL); cmd:=Kernel.ThisCommand(m,"Check"); ASSERT(cmd#NIL); cmd();
  name:="NativeTextConvExport.cp"; Converters.Export(loc,name,conv,s); ASSERT(loc.res=0);
  f:=Files.dir.Old(loc,name,TRUE); ASSERT(f#NIL); ASSERT(f.Length()=t.Length()); f.Close;
+ (* Existing document save may replace; the original Export must not. *)
+ s:=TextViews.dir.New(TextModels.dir.NewFromString("new"));
+ Converters.Export(loc,name,conv,s); ASSERT(loc.res#0);
+ f:=Files.dir.Old(loc,name,TRUE); ASSERT(f#NIL); ASSERT(f.Length()=t.Length()); f.Close;
+ Converters.ExportWithPolicy(loc,name,conv,s,Files.dontAsk); ASSERT(loc.res=0);
+ f:=Files.dir.Old(loc,name,TRUE); ASSERT(f#NIL);
+ a[0]:=110; a[1]:=101; a[2]:=119; CheckBytes(f,a,3); f.Close;
+ (* Restore original content for the runner's byte comparison. *)
+ Converters.ExportWithPolicy(loc,name,conv,TextViews.dir.New(t),Files.dontAsk); ASSERT(loc.res=0);
+ DevCompilerLog.String("Existing document replacement and no-overwrite protection OK"); DevCompilerLog.Ln;
  Kernel.Collect;
  DevCompilerLog.String("Reflective .cp import, native editor compilation, export and GC OK"); DevCompilerLog.Ln
 END Run;

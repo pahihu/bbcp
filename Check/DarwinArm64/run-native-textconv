@@ -42,6 +42,10 @@ case "$(uname -s):$(uname -m)" in
  *) echo "Unsupported host" >&2; exit 1;;
 esac
 prepare
+mkdir -p "$work/save-exports"
+python3 "$repo/Dev/Arm64/export-foundation.py" "$work/save-exports"
+cp "$work/save-exports/Converters.cp" "$image/"
+run 0 compile Converters.cp
 run 0 compile StdTextConv.cp StdConfig.cp
 production="$image"
 # Each mapping has its own writable directory. No overwrite prompt, test

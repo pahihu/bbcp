@@ -69,6 +69,15 @@ for d, n in (("System","Console"), ("Std","Dialog"), ("Std","Api"), ("Std","Cmds
         for old,new,count in edits:
             assert source.count(old) == count, old
             source = source.replace(old,new)
+    if name == "StdCmds":
+        # SaveWindow's established locator/name is already user-approved.
+        # Save As and SaveCopyAs retain their existing no-overwrite policy.
+        a = source.index("PROCEDURE SaveWindow (")
+        b = source.index("END SaveWindow;", a)
+        block = source[a:b]
+        old = "Converters.Export(loc, name, conv, v);"
+        assert block.count(old) == 1
+        source = source[:a] + block.replace(old, "Converters.ExportWithPolicy(loc, name, conv, v, rename);") + source[b:]
     if name == "LinBackends":
         old = "adr: SYSTEM.ADDRESS): SYSTEM.ADDRESS;"
         assert source.count(old) == 1
