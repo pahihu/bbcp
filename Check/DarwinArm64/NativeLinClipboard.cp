@@ -1,16 +1,19 @@
 MODULE NativeLinClipboard;
 IMPORT SYSTEM, Kernel, TextModels, TextViews, LinClipboard, StdCmds,
- Gtk:=LinGtk2Gtk, GLib:=LinGtk2GLib, Log:=DevCompilerLog;
+ Gtk:=LinGtk2Gtk, GLib:=LinGtk2GLib, Native:=LinClipboardNative, Log:=DevCompilerLog;
 PROCEDURE Run*;
  VAR v: TextViews.View; t: TextModels.Model;
  s,back: POINTER TO ARRAY OF CHAR; utf: POINTER TO ARRAY OF SHORTCHAR;
- raw: Gtk.GtkSelectionData; marker: SHORTCHAR; markerIndex: INTEGER; lines: ARRAY 4 OF SHORTCHAR;
+ target: Native.Target; raw: Gtk.GtkSelectionData; marker: SHORTCHAR; markerIndex: INTEGER; lines: ARRAY 4 OF SHORTCHAR;
 BEGIN
  Log.String("Clipboard install"); Log.Ln;
  LinClipboard.Install; ASSERT(StdCmds.clipboardHook#NIL);
  Log.String("Clipboard layout"); Log.Ln;
  Log.Int(SIZE(Gtk.GtkSelectionData)); Log.Ln;
  ASSERT(SIZE(Gtk.GtkSelectionData)=56);
+ ASSERT(SIZE(Native.Target)=16);
+ ASSERT(SYSTEM.ADR(target.flags)-SYSTEM.ADR(target)=8);
+ ASSERT(SYSTEM.ADR(target.info)-SYSTEM.ADR(target)=12);
  ASSERT(SYSTEM.ADR(raw.display)-SYSTEM.ADR(raw)=48);
  ASSERT(SYSTEM.ADR(raw.data)-SYSTEM.ADR(raw)=32);
  ASSERT(SYSTEM.ADR(raw.length)-SYSTEM.ADR(raw)=40);

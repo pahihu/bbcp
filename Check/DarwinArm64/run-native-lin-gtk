@@ -366,7 +366,7 @@ if [ "$fonts" != no ]; then
             if [ "$clipboard" = yes ]; then
                 python3 "$repo/Dev/Arm64/export-lin-clipboard.py" "$image"
                 cp "$tests/NativeLinClipboard.cp" "$image/"
-                run 0 compile LinClipboard.cp NativeLinClipboard.cp
+                run 0 compile LinClipboardNative.cp LinClipboard.cp NativeLinClipboard.cp
             fi
         fi
     fi

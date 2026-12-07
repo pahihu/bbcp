@@ -99,4 +99,99 @@ replace("msg.view := TextViews.dir.New(", '''NEW(bytes, selection_data.length + 
                     END;
                     bytes[selection_data.length] := 0X;
                     msg.view := TextViews.dir.New(''')
+# Use GTK's clipboard object API on both X11 and Quartz. Its owner
+# identity prevents stale snapshots from shadowing external text.
+replace("SYSTEM, Utf,", "SYSTEM, Utf, Native := LinClipboardNative, GLib := LinGtk2GLib,")
+start = source.index("    PROCEDURE Register* (")
+end = source.index("\n\tPROCEDURE (hook: ClipboardHook) Register*", start)
+source = source[:start] + """    PROCEDURE [ccall] ClipboardGet(c: Gtk.GtkClipboard; VAR data: Gtk.GtkSelectionData;
+        info: INTEGER; owner: SYSTEM.ADDRESS);
+    BEGIN ConvertCopyData(data) END ClipboardGet;
+
+    PROCEDURE [ccall] ClipboardClear(c: Gtk.GtkClipboard; owner: SYSTEM.ADDRESS);
+    BEGIN curClip := NIL END ClipboardClear;
+
+    PROCEDURE Register* (v: Views.View; w,h: INTEGER; isSingle: BOOLEAN);
+        VAR c: Gtk.GtkClipboard; targets: ARRAY 2 OF Native.Target;
+            textName: ARRAY 12 OF SHORTCHAR; viewName: ARRAY 28 OF SHORTCHAR;
+            owner: SYSTEM.ADDRESS; n: INTEGER;
+    BEGIN
+        owner := SYSTEM.VAL(SYSTEM.ADDRESS, HostWindows.first);
+        IF owner = 0 THEN RETURN END;
+        c := Gtk.gtk_clipboard_get(clipboardAtom);
+        viewName := "application/x-blackbox-view";
+        targets[0].name := SYSTEM.ADR(viewName[0]); targets[0].flags := 0; targets[0].info := 0;
+        n := 1;
+        IF v IS TextViews.View THEN
+            textName := "UTF8_STRING";
+            targets[1].name := SYSTEM.ADR(textName[0]); targets[1].flags := 0; targets[1].info := 1;
+            n := 2
+        END;
+        IF Native.gtk_clipboard_set_with_owner(c, SYSTEM.ADR(targets[0]), n,
+            SYSTEM.ADR(ClipboardGet), SYSTEM.ADR(ClipboardClear), owner) # 0 THEN
+            Remember(v,w,h,isSingle)
+        ELSE Dialog.ShowMsg("HostClipboard.Register CLIPBOARD failed")
+        END
+    END Register;
+""" + source[end:]
+# Callbacks must be declared after ConvertCopyData.
+a = source.index("    PROCEDURE [ccall] ClipboardGet")
+b = source.index("\n\t(* \"selection-clear-event\" *)", a)
+block = source[a:b]
+source = source[:a] + source[b:]
+a = source.index("\n\tPROCEDURE AtoD*")
+source = source[:a] + "\n" + block + "\n" + source[a:]
+a = source.index("\tPROCEDURE (hook: ClipboardHook) Paste;")
+b = source.index("\n\tPROCEDURE Init;", a)
+source = source[:a] + """    PROCEDURE PasteClipboard;
+        VAR c: Gtk.GtkClipboard; p: SYSTEM.ADDRESS; n,i: INTEGER; ch: SHORTCHAR;
+            bytes: POINTER TO ARRAY OF SHORTCHAR; msg: Controllers.EditMsg;
+            ops: Controllers.PollOpsMsg;
+    BEGIN
+        Controllers.PollOps(ops);
+        IF ~(Controllers.paste IN ops.valid) THEN RETURN END;
+        c := Gtk.gtk_clipboard_get(clipboardAtom);
+        msg.clipboard := TRUE; msg.view := NIL;
+        IF (curClip # NIL) & (Native.gtk_clipboard_get_owner(c) # 0)
+            & (Native.gtk_clipboard_get_owner(c) = SYSTEM.VAL(SYSTEM.ADDRESS, HostWindows.first)) THEN
+            msg.view := Views.CopyOf(curClip.view, Views.deep);
+            msg.isSingle := curClip.isSingle; msg.w := curClip.w; msg.h := curClip.h
+        ELSE
+            p := Native.gtk_clipboard_wait_for_text(c);
+            IF p # 0 THEN
+                n := 0; SYSTEM.GET(p, ch);
+                WHILE (ch # 0X) & (n < 16777216) DO INC(n); SYSTEM.GET(p+n,ch) END;
+                IF ch = 0X THEN
+                    NEW(bytes,n+1);
+                    FOR i := 0 TO n-1 DO SYSTEM.GET(p+i,bytes[i]) END;
+                    bytes[n] := 0X
+                ELSE bytes := NIL END;
+                GLib.g_free(p);
+                IF bytes # NIL THEN
+                    msg.view := TextViews.dir.New(TextModels.dir.NewFromString(AtoD(bytes^, targetUTF8_STRING)));
+                    msg.isSingle := FALSE; msg.w := 0; msg.h := 0
+                END
+            END
+        END;
+        IF msg.view # NIL THEN msg.op := Controllers.paste; Controllers.Forward(msg)
+        ELSE Log.String("can't paste"); Log.Ln END
+    END PasteClipboard;
+
+    PROCEDURE (hook: ClipboardHook) Paste;
+    BEGIN PasteClipboard END Paste;
+""" + source[b:]
+a = source.index("\tPROCEDURE SetSignals*;")
+b = source.index("\n\tPROCEDURE Install*", a)
+source = source[:a] + """    PROCEDURE SetSignals*;
+    BEGIN (* GTK clipboard object owns the callbacks. *) END SetSignals;
+""" + source[b:]
+(Path(sys.argv[1]) / "LinClipboardNative.cp").write_text("""MODULE LinClipboardNative ["gtk2"];
+IMPORT SYSTEM;
+TYPE Target* = RECORD [untagged] name*: SYSTEM.ADDRESS; flags*,info*: INTEGER END;
+PROCEDURE [ccall] gtk_clipboard_set_with_owner*(clipboard, targets: SYSTEM.ADDRESS;
+    n: INTEGER; get, clear, owner: SYSTEM.ADDRESS): INTEGER;
+PROCEDURE [ccall] gtk_clipboard_get_owner*(clipboard: SYSTEM.ADDRESS): SYSTEM.ADDRESS;
+PROCEDURE [ccall] gtk_clipboard_wait_for_text*(clipboard: SYSTEM.ADDRESS): SYSTEM.ADDRESS;
+END LinClipboardNative.
+""", encoding="utf-8")
 (Path(sys.argv[1]) / "LinClipboard.cp").write_text(source, encoding="utf-8")
