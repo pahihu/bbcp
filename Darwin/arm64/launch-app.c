@@ -1,6 +1,7 @@
 /* Native LaunchServices entry point. Keep the installed bundle immutable;
  * the original Files implementation uses a writable working-directory root. */
 #define _XOPEN_SOURCE 700
+#define _DARWIN_C_SOURCE
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
