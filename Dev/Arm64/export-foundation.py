@@ -287,6 +287,16 @@ def main():
                 raise ValueError("TextRulers facade marker changed")
             source = source.replace(old, "(*property-based facade procedures *)")
 
+        if name == "Controllers":
+            # TrackMarks uses none = -1 for ordinary clicks. Avoid passing
+            # that sentinel as a checked SET membership index.
+            for old, new, count in (
+                ("mode IN {chars, words, lines}", "((mode = chars) OR (mode = words) OR (mode = lines))", 2),
+                ("mode IN {words, lines}", "((mode = words) OR (mode = lines))", 1),
+            ):
+                if source.count(old) != count:
+                    raise ValueError("TextControllers tracking mode changed: " + old)
+                source = source.replace(old, new)
         (out / ("Text"+name+".cp")).write_text(source, encoding="utf-8")
 
 if __name__ == "__main__":
