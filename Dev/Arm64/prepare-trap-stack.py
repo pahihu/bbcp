@@ -257,7 +257,7 @@ def prepare_packed_reader(source):
     return source
 
 
-def prepare(source):
+def prepare_array_reader(source):
     if "\tPROCEDURE GetTrapArray* " in source:
         return source
     source = prepare_packed_reader(source)
@@ -345,6 +345,89 @@ def prepare(source):
 \t\tEND;
 \t\tRETURN TRUE
 \tEND GetTrapArray;""" + source[end:]
+    return source
+
+
+def prepare(source):
+    if "\tPROCEDURE GetTrapRecord* " in source:
+        return source
+    source = prepare_array_reader(source)
+
+    def replace(old, new):
+        nonlocal source
+        if source.count(old) != 1:
+            raise ValueError(f"Kernel record snapshot anchor changed: {old!r}")
+        source = source.replace(old, new)
+
+    replace("\t\tUtf8Name* = ARRAY nameLen OF SHORTCHAR;", """\t\tUtf8Name* = ARRAY nameLen OF SHORTCHAR;
+\t\tTrapField* = RECORD
+\t\t\tname*: Name; form*: SHORTCHAR; value*: LONGINT; available*: BOOLEAN
+\t\tEND;""")
+    replace("(form = 12X) OR (form = 13X)", "(form = 11X) OR (form = 12X) OR (form = 13X)")
+    replace("For form 12X use GetTrapArray to read elements.",
+            "Use GetTrapRecord for form 11X and GetTrapArray for form 12X.")
+    replace("1: value or array,", "1: value or aggregate,")
+    replace("(status # 1) OR (form = 12X) THEN RETURN status END;",
+            "(status # 1) OR (form = 11X) OR (form = 12X) THEN RETURN status END;")
+    replace("\t(** Read a prefix of a one-dimensional fixed scalar array.", """\tPROCEDURE ReadTrapSlot (index, offset, displacement, width: INTEGER; mode: SHORTCHAR; OUT value: LONGINT): BOOLEAN;
+\tBEGIN
+\t\tvalue := 0;
+\t\tIF (mode = 0FDX) & (nativeTrapValue # NIL) & (offset <= -displacement) THEN
+\t\t\tRETURN nativeTrapValue(index, offset + displacement, width, value) # 0
+\t\tELSIF (mode = 0FFX) & (nativeTrapIndirectAt # NIL) THEN
+\t\t\tRETURN nativeTrapIndirectAt(index, offset, displacement, width, value) # 0
+\t\tEND;
+\t\tRETURN FALSE
+\tEND ReadTrapSlot;
+
+\t(** Read a prefix of a one-dimensional fixed scalar array.""")
+    replace("offset, width, pos, i, status: INTEGER;", "offset, width, i: INTEGER;")
+    replace("""\t\t\tpos := i * width; status := 0;
+\t\t\tIF (mode = 0FDX) & (nativeTrapValue # NIL) & (offset <= -pos) THEN
+\t\t\t\tstatus := nativeTrapValue(index, offset + pos, width, values[i])
+\t\t\tELSIF (mode = 0FFX) & (nativeTrapIndirectAt # NIL) THEN
+\t\t\t\tstatus := nativeTrapIndirectAt(index, offset, pos, width, values[i])
+\t\t\tEND;
+\t\t\tIF status # 0 THEN INCL(available, i) ELSE values[i] := 0 END""", """\t\t\tIF ReadTrapSlot(index, offset, i * width, width, mode, values[i]) THEN INCL(available, i) END""")
+    replace("\tEND GetTrapArray;", """\tEND GetTrapArray;
+
+\tPROCEDURE TrapMetadataReadable (address, bytes: S.ADDRESS): BOOLEAN;
+\tBEGIN
+\t\tRETURN (address > 0) & (bytes > 0) & (address <= MAX(S.ADDRESS) - (bytes - 1)) &
+\t\t\tIsReadable(address, address + (bytes - 1))
+\tEND TrapMetadataReadable;
+
+\t(** Return scalar fields from the declared record type, beginning with
+\t    inherited fields. An unavailable field retains its name and form. *)
+\tPROCEDURE GetTrapRecord* (index, ordinal: INTEGER; OUT fields: ARRAY OF TrapField; OUT more: BOOLEAN): INTEGER;
+\t\tVAR name: Utf8Name; form, mode: SHORTCHAR; offset, level, i, count, width: INTEGER;
+\t\t\tdesc, base: Type; dir: Directory; obj: Object; address, element: S.ADDRESS;
+\tBEGIN
+\t\tmore := FALSE;
+\t\tIF (FindTrapLocal(index, ordinal, name, form, mode, offset, desc) # 1) OR (form # 11X) THEN RETURN -1 END;
+\t\tIF ~TrapMetadataReadable(S.VAL(S.ADDRESS, desc), 152) THEN RETURN -1 END;
+\t\tcount := 0;
+\t\tFOR level := 0 TO LevelOf(desc) DO
+\t\t\tbase := desc.base[level];
+\t\t\tIF ~TrapMetadataReadable(S.VAL(S.ADDRESS, base), 160) THEN RETURN -1 END;
+\t\t\tIF (base.mod = NIL) OR (base.mod.refcnt < 0) THEN RETURN -1 END;
+\t\t\tdir := base.fields; address := S.VAL(S.ADDRESS, dir);
+\t\t\tIF ~TrapMetadataReadable(address, 8) OR (dir.num < 0) THEN RETURN -1 END;
+\t\t\tIF ~TrapMetadataReadable(address, 8 + LONG(dir.num) * SIZE(ObjDesc)) THEN RETURN -1 END;
+\t\t\tFOR i := 0 TO dir.num - 1 DO
+\t\t\t\tobj := S.VAL(Object, S.ADR(dir.obj[i])); element := S.VAL(S.ADDRESS, obj.struct);
+\t\t\t\tIF (element >= 0) & ((element <= 10) OR (element = 34)) THEN
+\t\t\t\t\tIF count >= LEN(fields) THEN more := TRUE; RETURN count END;
+\t\t\t\t\tform := SHORT(CHR(SHORT(element))); width := TrapValueWidth(form);
+\t\t\t\t\tIF (obj.offs < 0) OR (base.size < width) OR (obj.offs > base.size - width) THEN RETURN -1 END;
+\t\t\t\t\tGetObjName(base.mod, obj, fields[count].name); fields[count].form := form;
+\t\t\t\t\tfields[count].available := ReadTrapSlot(index, offset, obj.offs, width, mode, fields[count].value);
+\t\t\t\t\tINC(count)
+\t\t\t\tEND
+\t\t\tEND
+\t\tEND;
+\t\tRETURN count
+\tEND GetTrapRecord;""")
     return source
 
 

@@ -2,17 +2,20 @@ MODULE NativeStdDebugProbe;
 IMPORT SYSTEM, Kernel, Strings, TextModels;
 
 TYPE Payload = POINTER TO RECORD value: INTEGER END;
+ SampleBase = EXTENSIBLE RECORD count: INTEGER END;
+ Sample = RECORD (SampleBase) ready: BOOLEAN END;
 
 VAR outside: INTEGER;
 
 PROCEDURE Leaf(input: INTEGER; VAR indirect, external: INTEGER; VAR raw: SYSTEM.PTR);
  VAR flag: BOOLEAN; ratio: SHORTREAL; small: BYTE; wide: LONGINT; tag: CHAR;
      payload: Payload; anything: ANYPTR; action: PROCEDURE;
-     preview: ARRAY 10 OF INTEGER;
+     preview: ARRAY 10 OF INTEGER; sample: Sample;
 BEGIN
  flag := TRUE; ratio := 1.25; small := -21; wide := 100000002L; tag := 03A9X;
  NEW(payload); anything := payload; action := NIL;
  preview[0] := 3; preview[1] := -4; preview[2] := 5;
+ sample.count := 18; sample.ready := TRUE;
  raw := SYSTEM.VAL(SYSTEM.PTR, 123456789ABCL);
  INC(indirect, 5);
  HALT(77)
@@ -45,10 +48,10 @@ BEGIN
  FOR i := 0 TO n - 1 DO reader.ReadChar(text[i]) END;
  text[n] := 0X;
  Strings.Find(text, "77", 0, pos); ASSERT(pos >= 0);
- Strings.Find(text, "0: NativeStdDebugProbe.Leaf [@=663]", pos, next); ASSERT(next > pos);
+ Strings.Find(text, "0: NativeStdDebugProbe.Leaf [@=824]", pos, next); ASSERT(next > pos);
  pos := next;
- Strings.Find(text, "1: NativeStdDebugProbe.Middle [@=768]", pos, middle); ASSERT(middle > pos);
- Strings.Find(text, "2: NativeStdDebugProbe.Entry [@=935]", middle, entry); ASSERT(entry > middle);
+ Strings.Find(text, "1: NativeStdDebugProbe.Middle [@=929]", pos, middle); ASSERT(middle > pos);
+ Strings.Find(text, "2: NativeStdDebugProbe.Entry [@=1096]", middle, entry); ASSERT(entry > middle);
  IF values THEN
   Strings.Find(text, "flag = TRUE", pos, match); ASSERT((match > pos) & (match < middle));
   Strings.Find(text, "indirect = -9871", pos, match); ASSERT((match > pos) & (match < middle));
@@ -72,6 +75,8 @@ BEGIN
    END;
    ASSERT(text[match] = "H");
    Strings.Find(text, "preview = [3, -4, 5, 0, 0, 0, 0, 0, ...]", pos, match);
+   ASSERT((match > pos) & (match < middle));
+   Strings.Find(text, "sample = {count = 18, ready = TRUE}", pos, match);
    ASSERT((match > pos) & (match < middle))
   END;
   Strings.Find(text, "raw = 123456789ABCH", pos, match); ASSERT((match > pos) & (match < middle));

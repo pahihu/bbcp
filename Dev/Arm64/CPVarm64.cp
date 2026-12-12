@@ -1956,8 +1956,8 @@ MODULE DevCPVarm64;
 		IF (o.mode IN {var,varPar}) &
 			((o.typ.form IN {T.Byte .. T.Set,T.Char16,T.Int64,T.ProcTyp}) OR
 			(o.typ.form = T.Pointer) & (packedRefs OR (o.typ = T.anyptrtyp) OR (o.typ = T.sysptrtyp) OR o.typ.untagged) OR
-			packedRefs & (o.typ.comp = arr) & ~o.typ.untagged &
-				(o.typ.BaseTyp.form IN {T.Byte .. T.Set,T.Char16,T.Int64})) THEN
+			packedRefs & ~o.typ.untagged & ((o.typ.comp = rec) OR
+				(o.typ.comp = arr) & (o.typ.BaseTyp.form IN {T.Byte .. T.Set,T.Char16,T.Int64}))) THEN
 			(* CPE expects FP-relative offsets. Pass a detached symbol so the
 			   original tree retains its allocator offsets. *)
 			slot.mode := o.mode; slot.history := o.history; slot.name := o.name;

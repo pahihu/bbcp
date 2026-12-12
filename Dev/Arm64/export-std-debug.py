@@ -71,6 +71,21 @@ locals = """\tPROCEDURE Signed (value, modulus: LONGINT): LONGINT;
 \t\tout.WriteChar("]")
 \tEND WriteTrapArray;
 
+\tPROCEDURE WriteTrapRecord (frame, ordinal: INTEGER);
+\t\tVAR fields: ARRAY 8 OF Kernel.TrapField; count, i: INTEGER; more: BOOLEAN;
+\tBEGIN
+\t\tcount := Kernel.GetTrapRecord(frame, ordinal, fields, more);
+\t\tIF count <= 0 THEN out.WriteString("<unavailable>"); RETURN END;
+\t\tout.WriteChar("{");
+\t\tFOR i := 0 TO count - 1 DO
+\t\t\tIF i > 0 THEN out.WriteString(", ") END;
+\t\t\tout.WriteString(fields[i].name); out.WriteString(" = ");
+\t\t\tIF fields[i].available THEN WriteLocalValue(fields[i].form, fields[i].value) ELSE out.WriteChar("?") END
+\t\tEND;
+\t\tIF more THEN out.WriteString(", ...") END;
+\t\tout.WriteChar("}")
+\tEND WriteTrapRecord;
+
 \tPROCEDURE ShowLocals (frame: INTEGER);
 \t\tCONST displayLimit = 32;
 \t\tVAR index, status, res: INTEGER; raw: Kernel.Utf8Name; name: Kernel.Name;
@@ -81,7 +96,8 @@ locals = """\tPROCEDURE Signed (value, modulus: LONGINT): LONGINT;
 \t\tWHILE (status # 0) & (index < displayLimit) DO
 \t\t\tUtf.Utf8ToString(raw, name, res);
 \t\t\tout.WriteString("    "); out.WriteString(name); out.WriteString(" = ");
-\t\t\tIF (status = 1) & (form = 12X) THEN WriteTrapArray(frame, index)
+\t\t\tIF (status = 1) & (form = 11X) THEN WriteTrapRecord(frame, index)
+\t\t\tELSIF (status = 1) & (form = 12X) THEN WriteTrapArray(frame, index)
 \t\t\tELSIF status = 1 THEN WriteLocalValue(form, value)
 \t\t\tELSE out.WriteString("<unavailable>")
 \t\t\tEND;

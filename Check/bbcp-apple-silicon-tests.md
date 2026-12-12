@@ -433,7 +433,7 @@ variable display are not covered by this stage.
 
 ### ARM64 hardware trap backtraces
 
-Run this batch with the fixed-array debug metadata changes. The runner
+Run this batch with the record-field debug changes. The runner
 uses the Apple command-line tools and libffi to build the Darwin kernel dylib.
 It rebuilds the Kernel, platform hooks, StdLoader and native compiler in a
 disposable copy. The two archives supply the runtime sources and the
@@ -481,6 +481,10 @@ real GTK2/Quartz trap window. Use `--std-debug` in place of
   prints `Trap arrays: fixed locals, value and VAR parameters, and unavailable external storage OK`.
   The test checks a bounded prefix for Boolean and INTEGER arrays, including
   the caller's updated VAR array, and rejects values outside the stack snapshot.
+- [ ] `NativeTrapRecords.Fault` reports its intentional `HALT(77)` and the log
+  prints `Trap records: inherited scalar fields, value and VAR parameters, and unavailable external storage OK`.
+  The test checks inherited scalar fields, the declared base-only view of a
+  derived VAR record, the preview limit, and unavailable external fields.
 - [ ] The intentional `HALT(77)` reports `NativeTrapStack.Leaf` at source
   offset 362, `NativeTrapStack.Middle` at 407, and `NativeTrapStack.Entry`
   at 469, in that order. PC and FP addresses vary by run. The report header
@@ -504,8 +508,8 @@ real GTK2/Quartz trap window. Use `--std-debug` in place of
 - [ ] The text-model check also prints
   `StdDebug: saved scalar and address values displayed`.
 - [ ] The GTK trap window displays `TRAP 77` and the
-  `NativeStdDebugProbe.Leaf`, `Middle` and `Entry` frames at offsets 663,
-  768 and 935. In Leaf, check `input = -123456`, `flag = TRUE`, `ratio = 1.25`,
+  `NativeStdDebugProbe.Leaf`, `Middle` and `Entry` frames at offsets 824,
+  929 and 1096. In Leaf, check `input = -123456`, `flag = TRUE`, `ratio = 1.25`,
   `small = -21`, `tag = U+03A9`, `wide = 4294967298`, `indirect = -9871`
   and `external = <unavailable>`. In Middle and Entry, check `caller = -9871`.
   Leaf changed Entry's local through a forwarded `VAR` parameter. Check
@@ -513,7 +517,8 @@ real GTK2/Quartz trap window. Use `--std-debug` in place of
   `payload`, and `raw = 123456789ABCH` in Leaf. The raw pointer value is
   also written through a forwarded `VAR` parameter.
   Check `preview = [3, -4, 5, 0, 0, 0, 0, 0, ...]`, showing eight of the
-  array's ten elements.
+  array's ten elements, and `sample = {count = 18, ready = TRUE}`, showing
+  an inherited field and a field declared on the derived record.
   Verify that the window fits on screen. Close the window
   and confirm that the terminal prints
   `StdDebug: trap window closed`.
@@ -522,10 +527,10 @@ real GTK2/Quartz trap window. Use `--std-debug` in place of
   dyld, signing, or backtrace error. The strict runner fails if the snapshot
   is unavailable, the frames or offsets differ, or recovery fails.
 
-The previous Apple Silicon batches passed, including tagged-pointer values,
-both qualified stacks, and the Quartz trap window. Physical verification of
-fixed-array previews is pending. The trap window shows values copied before
-hardware-trap recovery. The copied bytes are bounded
+The previous Apple Silicon batches passed, including fixed-array previews,
+tagged-pointer values, both qualified stacks, and the Quartz trap window.
+Physical verification of record previews is pending. The trap window shows
+values copied before hardware-trap recovery. The copied bytes are bounded
 per frame and per trap. An indirect `VAR` parameter displays its value when
 its entire target was captured in the same frame or a caller's frame. Global
 and heap targets display as unavailable.
