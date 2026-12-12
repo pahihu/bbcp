@@ -49,8 +49,8 @@ for opt in "$@"; do
         *) echo "Unknown option: $opt" >&2; exit 2;;
     esac
 done
-if [ "$buildApplication" = yes ] && [ "$fonts" != gtk ]; then
-    echo "--build-application requires production GTK modules" >&2; exit 2
+if [ "$buildApplication" = yes ] && { [ "$fonts" != gtk ] || [ "$rebuild" != yes ]; }; then
+    echo "--build-application requires --rebuild and production GTK modules" >&2; exit 2
 fi
 if [ "$workspace" = yes ] && [ "$fonts" = headless ]; then
     echo "--workspace requires a real GTK display" >&2; exit 2
@@ -107,18 +107,26 @@ run 0 compile Converters.cp
 if [ "$rebuild" = yes ]; then
     python3 "$repo/Dev/Arm64/prepare-native-backend.py" "$repo/Dev/Arm64/CPVarm64.cp" "$image/CPVarm64.cp"
     cp "$tests/NativeLinkCommand.cp" "$repo/Dev/Arm64/CPMachO.cp" "$image/"
-    cp "$image/Dev/Sym/CPVarm64.osf" "$work/backend.osf"
     python3 "$repo/Dev/Arm64/prepare-fin-identifier.py" "$image/Kernel.cp"
-    run 0 compile Kernel.cp CPVarm64.cp CPMachO.cp NativeLinkCommand.cp
+    if [ "$buildApplication" = yes ]; then
+        python3 "$repo/Dev/Arm64/prepare-trap-stack.py" "$image/Kernel.cp"
+        cp "$repo/Darwin/Mod/DarwinKernelLib.cp" "$repo/Darwin/Mod/DarwinPlatformHooks.cp" "$image/"
+        run 0 compile Kernel.cp DarwinKernelLib.cp DarwinPlatformHooks.cp
+    else
+        run 0 compile Kernel.cp
+    fi
+    run 0 compile CPVarm64.cp CPMachO.cp NativeLinkCommand.cp
     if [ "$dialogLoc" = yes ]; then
         cp "$repo/Darwin/Mod/DarwinBootFiles.cp" "$image/"
         run 0 compile DarwinBootFiles.cp
     fi
-    cmp "$work/backend.osf" "$image/Dev/Sym/CPVarm64.osf"
+    cp "$image/Dev/Sym/CPVarm64.osf" "$work/backend.osf"
     run 0 NativeLinkCommand Link
     prepare
-    # The first link installs the new CPMachO OCF into the command image.
-    # Restart before linking again so the new entry-stub writer executes.
+    # A seed can predate the current compiler interface. Check that the OSF
+    # stabilizes when the regenerated compiler rebuilds its own backend.
+    run 0 compile CPVarm64.cp
+    cmp "$work/backend.osf" "$image/Dev/Sym/CPVarm64.osf"
     run 0 NativeLinkCommand Link
     prepare
 fi
@@ -379,8 +387,11 @@ if [ "$fonts" != no ]; then
         cp "$tests/NativeLinInitSelect.cp" "$tests/NativeLinInitWitness.cp" "$image/"
         run 0 compile LinGuiStart.cp LinInit.cp NativeLinInitSelect.cp NativeLinInitWitness.cp
         if [ "$buildApplication" = yes ]; then
+            python3 "$repo/Dev/Arm64/export-std-debug.py" "$image"
+            python3 "$repo/Dev/Arm64/export-window-framework.py" "$work/window-exports"
+            cp "$work/window-exports/StdWindows.cp" "$image/"
             cp "$repo/Dev/Arm64/GuiCompile.cp" "$image/"
-            run 0 compile GuiCompile.cp
+            run 0 compile StdWindows.cp StdDebug.cp GuiCompile.cp
             cp "$tests/NativeGuiCompile.cp" "$image/"
             # Use a separate scratch tree, preserving the user's production OCFs.
             cp -R "$image" "$work/application-witness"

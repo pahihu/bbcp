@@ -27,6 +27,14 @@ for subsystem, module in (
         header, body = source.split("**)", 1)
         assert body.count("\ufffc") == 10
         source = header + "**)" + body.replace("\ufffc", "")
+        # Window dimensions are pixels; document scrollbar thickness is in UCs.
+        for size, old_bar, bar in (("wid", "H", "V"), ("hei", "V", "H")):
+            old = (f"IF ~(Windows.no{old_bar}Scroll IN flags) THEN\n"
+                   f"\t\t\t\tINC({size}, StdDocuments.param.sbThickness)")
+            new = (f"IF ~(Windows.no{bar}Scroll IN flags) THEN\n"
+                   f"\t\t\t\tINC({size}, StdDocuments.param.sbThickness DIV u)")
+            assert source.count(old) == 1, old
+            source = source.replace(old, new)
         # Runtime concatenation is not yet lowered by the ARM64 backend.
         # Use exactly sized GC-owned strings; assignment to Title retains
         # the ordinary checked destination capacity.

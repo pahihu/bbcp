@@ -433,8 +433,8 @@ variable display are not covered by this stage.
 
 ### ARM64 hardware trap backtraces
 
-Run this batch after applying the runtime verification, trap unwinding and
-trap-frame reader changes. The runner builds the Darwin kernel dylib with the
+Run this batch after applying the runtime verification, trap unwinding,
+trap-frame reader and `StdDebug` changes. The runner builds the Darwin kernel dylib with the
 Apple command-line tools and libffi, then recompiles and relinks the Kernel and
 Darwin platform hooks in a disposable copy. The two archives supply the Kernel
 source and the bootstrap compiler. The batch needs Python 3 and `pkg-config`
@@ -442,7 +442,9 @@ for the libffi build, and can run without opening the GTK desktop.
 If libffi is installed through Homebrew and `pkg-config --exists libffi` fails,
 set `PKG_CONFIG_PATH` to include `$(brew --prefix libffi)/lib/pkgconfig`.
 
-From the repository root in Bash:
+Run the following Bash block from a logged-in desktop session to see the
+real GTK2/Quartz trap window. Use `--std-debug` in place of
+`--std-debug-window` for the text-model checks from a terminal without GTK.
 
 ```bash
 (
@@ -458,7 +460,7 @@ From the repository root in Bash:
     sw_vers
     Check/DarwinArm64/run-native-language --require-trap-stack \
       --rebuild-trap-runtime "$trap_test_dir/image/Kernel.cp" \
-      "$trap_test_dir/BlackBox-debug-refs-candidate.app"
+      --std-debug-window "$trap_test_dir/BlackBox-debug-refs-candidate.app"
   } 2>&1 | tee "$trap_test_dir/native-trap-stack.log"
 )
 ```
@@ -472,10 +474,19 @@ From the repository root in Bash:
   reports `Trap viewer: captured frames available during reporting and cleared after recovery`.
   The viewer resolves the three frames using the Kernel API and checks that
   captured data is unavailable before the trap and after recovery.
+- [ ] The text-model check prints
+  `StdDebug: deferred trap view, captured frame text and recovery after failed open OK`.
+  Its intentional `HALT(88)` in the window-open hook appears in the
+  terminal log.
+- [ ] The GTK trap window displays `TRAP 77` and the
+  `NativeStdDebugProbe.Leaf`, `Middle` and `Entry` frames at offsets 96,
+  141 and 208. Verify that the window fits on screen. Close the window
+  and confirm that the terminal prints
+  `StdDebug: trap window closed`.
 - [ ] The runner exits zero with `Native ARM64 language regression suite passed`.
 - [ ] Keep `native-trap-stack.log` on failure, including the first build,
   dyld, signing, or backtrace error. The strict runner fails if the snapshot
   is unavailable, the frames or offsets differ, or recovery fails.
 
-Physical macOS verification is pending. Run the application and graphical
-checks above from the desktop session.
+Physical macOS verification is pending. This window shows captured
+procedure names and source offsets. Local-variable inspection is pending.

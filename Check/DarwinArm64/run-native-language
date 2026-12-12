@@ -4,19 +4,23 @@ set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
 usage() {
-    echo "Usage: $0 [--require-trap-stack] [--rebuild-trap-runtime Kernel.cp] prepared-image-or-application.app" >&2
+    echo "Usage: $0 [--require-trap-stack] [--rebuild-trap-runtime Kernel.cp] [--std-debug|--std-debug-window] prepared-image-or-application.app" >&2
     exit 2
 }
 require_trap_stack=0
 kernel_source=
+std_debug=no
 while [ "$#" -gt 1 ]; do
     case "$1" in
         --require-trap-stack) require_trap_stack=1; shift ;;
         --rebuild-trap-runtime) [ "$#" -ge 3 ] || usage; kernel_source=$2; shift 2 ;;
+        --std-debug) std_debug=headless; shift ;;
+        --std-debug-window) std_debug=window; shift ;;
         *) usage ;;
     esac
 done
 [ "$#" = 1 ] || usage
+[ "$std_debug" = no ] || [ -n "$kernel_source" ] || usage
 source=$(CDPATH= cd -- "$1" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -77,6 +81,15 @@ fi
 set --
 for m in $modules; do set -- "$@" "$m.cp"; done
 run 0 compile "$@"
+if [ "$std_debug" != no ]; then
+    python3 "$repo/Dev/Arm64/export-std-debug.py" "$image"
+    python3 "$repo/Dev/Arm64/export-window-framework.py" "$work/window-exports"
+    cp "$work/window-exports/StdWindows.cp" "$image/"
+    cp "$tests/NativeTestFonts.cp" "$tests/NativeStdDebugProbe.cp" "$tests/NativeStdDebug.cp" "$image/"
+    run 0 compile StdWindows.cp StdDebug.cp NativeTestFonts.cp NativeStdDebugProbe.cp NativeStdDebug.cp
+    cp "$tests/NativeStdDebugWindow.cp" "$image/"
+    run 0 compile NativeStdDebugWindow.cp
+fi
 compiled="$image"
 missing_trap_stack=0
 for mode in 0 1; do
@@ -104,6 +117,12 @@ for mode in 0 1; do
         missing_trap_stack=1
     fi
     if [ -n "$kernel_source" ]; then run "$mode" NativeTrapViewerFrames Run; fi
+    if [ "$std_debug" != no ]; then run "$mode" NativeStdDebug Run; fi
+    if [ "$std_debug" = window ]; then
+        if [ "$(uname -s)" = Linux ]; then run "$mode" NativeStdDebugWindow Check
+        else run "$mode" NativeStdDebugWindow Run
+        fi
+    fi
 done
 if [ "$missing_trap_stack" = 1 ]; then
     if [ "$require_trap_stack" = 1 ]; then exit 1; fi

@@ -1273,3 +1273,14 @@ temporary C structs) when changing metadata. For the currently selected
   while the hardware trap is being reported, including inside the viewer's
   protected call. Report an unavailable snapshot for a nested software
   trap, and restore the outer snapshot when that call returns.
+
+- The ARM64 `StdDebug` export keeps the original trap title, text view,
+  and deferred window opening. Use `Kernel.GetTrapFrame` while reporting
+  to build the model. Open the window under a protected call with the
+  trap guard set until reporting any opening failure has finished.
+  Run `run-native-language` with `--std-debug` and the rebuilt runtime
+  against the prepared debug-refs application for the text-model and
+  recovery checks. Use `--std-debug-window` for the actual GTK window.
+  The shared ARM64 StdWindows export converts scrollbar thickness from
+  document units to pixels when sizing a window. The GTK witness checks
+  the resulting window against the screen dimensions.
