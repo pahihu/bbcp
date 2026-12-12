@@ -1250,8 +1250,10 @@ temporary C structs) when changing metadata. For the currently selected
   independently. BEGIN and CLOSE have their own procedure records.
   NativeDebugRefs in run-native-options uses Kernel.GetRefProc and
   Kernel.SourcePos on a dynamically loaded module and locates the real
-  instruction encoding of HALT(77). Qualified nested/method names and
-  metadata option flags remain pending.
+  instruction encoding of HALT(77). Procedure records identify lexical
+  owners and the declared receiver type, such as `Receiver.Step.Leaf`.
+  Keep the longest complete suffix that fits the existing reference name
+  buffer. Metadata option flags remain pending.
 
 - ARM64 hardware trap reports snapshot up to 64 frame PCs and frame
   addresses inside the active protected call before siglongjmp. The

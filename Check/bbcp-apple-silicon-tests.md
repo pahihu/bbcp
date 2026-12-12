@@ -433,8 +433,7 @@ variable display are not covered by this stage.
 
 ### ARM64 hardware trap backtraces
 
-Run this batch after applying the runtime verification, trap unwinding,
-trap-frame reader, `StdDebug` and scalar trap-value changes. The runner
+Run this batch with the qualified trap-name compiler changes. The runner
 uses the Apple command-line tools and libffi to build the Darwin kernel dylib.
 It rebuilds the Kernel, platform hooks and native compiler in a disposable copy.
 The two archives supply the Kernel source and editor-capable bootstrap compiler.
@@ -479,6 +478,13 @@ real GTK2/Quartz trap window. Use `--std-debug` in place of
   reports `Trap viewer: captured frames available during reporting and cleared after recovery`.
   The viewer resolves the three frames using the Kernel API and checks that
   captured data is unavailable before the trap and after recovery.
+- [ ] Two additional `HALT(77)` tests identify the nested leaf and its
+  method as `NativeTrapViewerFrames.Left.Step.Leaf` and
+  `NativeTrapViewerFrames.Left.Step` on the first stack, then
+  `NativeTrapViewerFrames.Right.Step.Leaf` and
+  `NativeTrapViewerFrames.Right.Step` on the second stack. Both traps
+  recover and the log prints
+  `Trap viewer: receiver and lexical procedure names distinguish both stacks`.
 - [ ] The text-model check prints
   `StdDebug: deferred trap view, captured frame text and recovery after failed open OK`.
   Its intentional `HALT(88)` in the window-open hook appears in the
@@ -499,7 +505,9 @@ real GTK2/Quartz trap window. Use `--std-debug` in place of
   dyld, signing, or backtrace error. The strict runner fails if the snapshot
   is unavailable, the frames or offsets differ, or recovery fails.
 
-Physical macOS verification is pending. The trap window shows scalar
+The previous Apple Silicon batch passed, including the Quartz trap window
+and forwarded `VAR` values. Physical verification of the qualified names
+is pending. The trap window shows scalar
 values copied before hardware-trap recovery. The copied bytes are bounded
 per frame and per trap. An indirect `VAR` parameter displays its value when
 its entire target was captured in the same frame or a caller's frame. Global

@@ -37,7 +37,7 @@ PROCEDURE Probe(input: INTEGER; VAR output: INTEGER; number: REAL);
  BEGIN
   wide := 3.0;
   S.GETREG(5, fp);
-  CheckSlot("Nested", "wide", fp, S.ADR(wide), 1X, 7X);
+  CheckSlot("Probe.Nested", "wide", fp, S.ADR(wide), 1X, 7X);
   ASSERT(wide = 3.0)
  END Nested;
 

@@ -1545,6 +1545,37 @@ MODULE DevCPVarm64;
 		END
 	END DebugMark;
 
+	PROCEDURE DebugProcName(p: T.Object): T.String;
+		VAR name: T.Name; receiver: T.Object;
+
+		PROCEDURE Prepend(IN prefix: ARRAY OF SHORTCHAR): BOOLEAN;
+			VAR i, size, len: INTEGER;
+		BEGIN
+			size := LEN(prefix$); len := LEN(name$);
+			IF size + 1 + len >= LEN(name) THEN RETURN FALSE END;
+			FOR i := len TO 0 BY -1 DO name[size+1+i] := name[i] END;
+			name[size] := ".";
+			FOR i := 0 TO size-1 DO name[i] := prefix[i] END;
+			RETURN TRUE
+		END Prepend;
+
+	BEGIN
+		IF (p.mnolev = 0) & (p.mode # method) THEN RETURN p.name END;
+		name := p.name^$;
+		(* Leave the innermost complete names intact if the OCF reader's buffer fills. *)
+		WHILE p.mnolev > 0 DO
+			p := p.scope.left.link;
+			IF ~Prepend(p.name^) THEN RETURN T.NewName(name) END
+		END;
+		IF p.mode = method THEN
+			receiver := p.link.typ.strobj;
+			IF (receiver # NIL) & (receiver.name # NIL) THEN
+				IF ~Prepend(receiver.name^) THEN RETURN T.NewName(name) END
+			END
+		END;
+		RETURN T.NewName(name)
+	END DebugProcName;
+
 	PROCEDURE Statements (n: T.Node; exit: INTEGER);
 		VAR a,r,start,done,old,q,d,rd,length: INTEGER; item: L.Item; t: T.Struct;
 	BEGIN
@@ -1898,7 +1929,7 @@ MODULE DevCPVarm64;
 			IF p.typ.form # T.NoTyp THEN C.Emit(code,L.Trap(131)) END;
 			C.Bind(code,returnLabel); C.FinishAllocator(alloc);
 			IF objectMode THEN
-				DebugMark(0,p.name);
+				DebugMark(0,DebugProcName(p));
 				debugLast.scope := p.scope.right;
 				debugLast.frameBase := C.LocalOffset(alloc,0)
 			END;

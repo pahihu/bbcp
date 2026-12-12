@@ -135,7 +135,10 @@ for mode in 0 1; do
         if [ "$status" != 3 ]; then exit "$status"; fi
         missing_trap_stack=1
     fi
-    if [ -n "$kernel_source" ]; then run "$mode" NativeTrapViewerFrames Run; fi
+    if [ -n "$kernel_source" ]; then
+        run "$mode" NativeTrapViewerFrames Run
+        if [ "$debug_compiler" = yes ]; then run "$mode" NativeTrapViewerFrames RunQualified; fi
+    fi
     if [ "$std_debug" != no ]; then
         suffix=
         if [ "$debug_compiler" = yes ]; then suffix=Values; fi
