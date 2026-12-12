@@ -710,8 +710,9 @@ static int protected_call(BbTryHandler body, long long a, long long b, long long
     scope.trace = trace;
     BbTrapHandler previous_handler = active_handler;
     TrapInfo previous = active_trap, previous_native = native_context;
+    /* Kernel invokes its trap viewer through another protected call.
+     * Keep the snapshot paired with active_trap across that call. */
     NativeTrace *previous_trace = active_trace;
-    active_trace = NULL;
     active_handler = handler;
     memset(&native_context, 0, sizeof native_context);
     int raised = sigsetjmp(scope.env, 1);
@@ -848,6 +849,7 @@ _Noreturn void bbcp_kernel_raise(int error, long long value)
 {
     TrapScope *scope = active_scope;
     if (!scope) abort();
+    active_trace = NULL;
     active_trap.recursive = active_trap.pc != 0;
     active_trap.pc = (long long)(uintptr_t)__builtin_extract_return_addr(
         __builtin_return_address(0));

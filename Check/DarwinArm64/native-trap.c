@@ -12,7 +12,7 @@ extern void trap_brk(long long,long long,long long), trap_fault(long long,long l
     trap_deep(long long,long long,long long);
 extern char trap_start[], trap_end[], trap_other_end[];
 extern void trap_other(long long,long long,long long);
-static int expected, reports, trace_error, trace_count;
+static int expected, reports, nested_reports, trace_error, trace_count;
 static uintptr_t expected_low, expected_high;
 static void existing_handler(int sig) { (void)sig; }
 
@@ -39,6 +39,25 @@ static void report_software(void)
     ++reports;
 }
 
+static void report_nested_software(void)
+{
+    long long pc, sp, fp, value;
+    int error, recursive;
+    assert(bbcp_kernel_trap_info(&pc,&sp,&fp,&error,&value,&recursive));
+    assert(pc && sp && fp && error == 42 && value == 17 && recursive);
+    no_snapshot(0,0,0);
+    ++nested_reports;
+}
+
+static void check_nested_snapshot(long long pc, long long fp, long long unused)
+{
+    (void)unused;
+    long long frame_pc, frame_fp;
+    assert(bbcp_kernel_trap_frame(0,&frame_pc,&frame_fp)==1 && frame_pc==pc && frame_fp==fp);
+    assert(bbcp_kernel_try(raise_software,0,0,0,report_nested_software)==0);
+    assert(bbcp_kernel_trap_frame(0,&frame_pc,&frame_fp)==1 && frame_pc==pc && frame_fp==fp);
+}
+
 static void report(void)
 {
     long long pc, sp, fp, value, rawpc, rawsp, rawfp;
@@ -58,7 +77,7 @@ static void report(void)
         ++count;
     }
     assert(status == trace_error && count == trace_count);
-    assert(bbcp_kernel_try(no_snapshot,0,0,0,NULL)==1);
+    assert(bbcp_kernel_try(check_nested_snapshot,rawpc,rawfp,0,NULL)==1);
     assert(bbcp_kernel_trap_frame(0,&frame_pc,&frame_fp)==1 && frame_pc==rawpc);
     ++reports;
 }
@@ -104,6 +123,7 @@ int main(void)
     assert(call(trap_cycle)==0 && reports==5);
     trace_count=64;
     assert(call(trap_deep)==0 && reports==6);
+    assert(nested_reports==reports);
     long long p,s,f;
     assert(bbcp_kernel_trap_frame(0,&p,&f)==-1);
     assert(!bbcp_kernel_native_context(&p,&s,&f));

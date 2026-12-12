@@ -29,6 +29,8 @@ else
 fi
 ulimit -c 0
 modules="NativeControlFlow NativeCase NativePrimitives NativeArrays NativeTypes NativeGuards NativeCallbacks NativeIndirect NativeHeap NativeMethods NativeLanguageBatch NativeLanguageTraps DirectCompound DirectParams DirectStrings NativeLanguageNumeric NativeGCRoots NativeLifeState NativeLifePlugin NativeModuleLifetime NativeNegativeDiagnostics NativeDebugRefs NativeTrapStack"
+# The candidate seed may predate the public trap-frame reader.
+if [ -n "$kernel_source" ]; then modules="$modules NativeTrapViewerFrames"; fi
 for m in $modules; do cp "$tests/$m.cp" "$image/"; done
 case "$(uname -s):$(uname -m)" in
  Darwin:arm64)
@@ -101,6 +103,7 @@ for mode in 0 1; do
         if [ "$status" != 3 ]; then exit "$status"; fi
         missing_trap_stack=1
     fi
+    if [ -n "$kernel_source" ]; then run "$mode" NativeTrapViewerFrames Run; fi
 done
 if [ "$missing_trap_stack" = 1 ]; then
     if [ "$require_trap_stack" = 1 ]; then exit 1; fi

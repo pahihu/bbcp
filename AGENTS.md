@@ -103,9 +103,14 @@ temporary C structs) when changing metadata. For the currently selected
   range/relocations, stack alignment, integer and floating-point ABI,
   register preservation, and GC roots across calls. Run both static and
   dynamic module tests before attempting self-hosting.
-- End a porting stage with a reproducible patch or commit and test status.
-  Do not push changes to a remote unless asked. Document outstanding
-  blockers and unsupported cases explicitly.
+- Keep `Check/bbcp-apple-silicon-tests.md` current in every ARM64 porting
+  stage. For new or changed checks, include complete commands (including
+  rebuild flags), required seed archives or setup, expected results and
+  any pending physical Apple Silicon verification.
+- Deliver each porting stage as a mail-format patch generated with
+  `git format-patch`, and verify it applies with `git am` on the intended
+  base. Report test status, including QEMU results and outstanding blockers.
+  Do not push changes to a remote unless asked.
 
 - The bootstrap linker is now `Dev/Arm64/link-bootstrap.py`; no target
   address is fixed. Run `Check/DarwinArm64/run-native-image` for the
@@ -1264,3 +1269,7 @@ temporary C structs) when changing metadata. For the currently selected
   successful trap recovery at both mappings. `run-native-trap` checks
   the frame limit, cyclic links and out-of-scope signals. The snapshot
   does not expose local variables or make the saved stack live again.
+  `Kernel.GetTrapFrame` provides module/procedure names and source offsets
+  while the hardware trap is being reported, including inside the viewer's
+  protected call. Report an unavailable snapshot for a nested software
+  trap, and restore the outer snapshot when that call returns.

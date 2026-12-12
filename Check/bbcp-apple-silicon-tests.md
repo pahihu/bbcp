@@ -1,9 +1,9 @@
 # BBCP ARM64 — physical Apple Silicon test runbook
 
-Target: native arm64 macOS with Homebrew GTK2/Quartz. Batch planned for Monday,
-7 December 2026. Run from the root of the BBCP 64bit checkout, after applying
-all patches through the GTK2 resource-menu, interpreter, preferences and StdConfig workspace stage. No new foundation archive is
-required.
+Run from the root of the BBCP `64bit` checkout on native arm64 macOS.
+The graphical checks use GTK2/Quartz in a logged-in desktop session.
+The hardware trap batch below runs from Terminal using the checked-in
+system seed and debug-reference candidate.
 
 ## Preparation
 
@@ -25,21 +25,26 @@ The GTK test runner must use `--rebuild` because the original archive's
 compiler predates the newer ARM64 foreign ABI and callback support.
 
 ```bash
-set -o pipefail
-mkdir -p apple-silicon-check
-tar xf Check/bbcp-arm64-native-foundation-image.tar.gz -C apple-silicon-check
-image=apple-silicon-check/foundation-image
 (
   set -e
-  uname -m
-  sw_vers
-  Check/DarwinArm64/run-native-document-foundation "$image"
-  Check/DarwinArm64/run-native-stores "$image"
-  Check/DarwinArm64/run-native-meta "$image"
-  Check/DarwinArm64/run-native-text "$image"
-  Check/DarwinArm64/run-native-windows "$image"
-  Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --init
-) 2>&1 | tee apple-silicon-check/monday-test.log
+  set -o pipefail
+  test "$(uname -m)" = arm64
+  test "$(uname -s)" = Darwin
+  check_dir=$(mktemp -d "$PWD/apple-silicon-check.XXXXXX")
+  tar xf Check/bbcp-arm64-native-foundation-image.tar.gz -C "$check_dir"
+  image="$check_dir/foundation-image"
+  printf 'Test directory: %s\n' "$check_dir"
+  (
+    set -e
+    sw_vers
+    Check/DarwinArm64/run-native-document-foundation "$image"
+    Check/DarwinArm64/run-native-stores "$image"
+    Check/DarwinArm64/run-native-meta "$image"
+    Check/DarwinArm64/run-native-text "$image"
+    Check/DarwinArm64/run-native-windows "$image"
+    Check/DarwinArm64/run-native-lin-gtk "$image" --rebuild --env --dialog-paths --dialog-loc --chooser --dialog-hooks --messages --processes --menus --workspace --interpreter --preferences --gui --console --init
+  ) 2>&1 | tee "$check_dir/apple-silicon-test.log"
+)
 ```
 
 If the image already has all document, text and shared window framework OCFs,
@@ -51,7 +56,7 @@ Check/DarwinArm64/run-native-lin-gtk foundation-image --rebuild --env --dialog-p
 
 ## Expected results and physical observations
 
-| Test | Expected result | Status before Monday |
+| Test | Expected result | Physical status |
 | --- | --- | --- |
 | Shared PNG raster foundation | Original software decoder and GdkPixbuf RGBA, scaling, DPI, Cairo readback and GC | New physical check |
 | Original LinConsole | Redirected UTF-8 stdin/stdout, byte-for-byte output, EOF and GC | New physical check |
@@ -183,7 +188,7 @@ These are not covered simply by a successful batch run:
 
 ## Reporting
 
-Send the complete monday-test.log. If a physical test traps, include the last
+Send the complete apple-silicon-test.log. If a physical test traps, include the last
 printed stage and LLDB trap address/backtrace if available; if the display
 looks wrong, attach a screenshot. A QEMU pass verifies the native ARM64
 compiler and Linux GTK2 code paths but is not proof of Quartz presentation.
@@ -425,3 +430,52 @@ module, uses the original Kernel reference reader to verify procedure
 ranges, and checks the exact source offset of a generated HALT instruction
 without executing the trap. Full interactive trap inspection and local
 variable display are not covered by this stage.
+
+### ARM64 hardware trap backtraces
+
+Run this batch after applying the runtime verification, trap unwinding and
+trap-frame reader changes. The runner builds the Darwin kernel dylib with the
+Apple command-line tools and libffi, then recompiles and relinks the Kernel and
+Darwin platform hooks in a disposable copy. The two archives supply the Kernel
+source and the bootstrap compiler. The batch needs Python 3 and `pkg-config`
+for the libffi build, and can run without opening the GTK desktop.
+If libffi is installed through Homebrew and `pkg-config --exists libffi` fails,
+set `PKG_CONFIG_PATH` to include `$(brew --prefix libffi)/lib/pkgconfig`.
+
+From the repository root in Bash:
+
+```bash
+(
+  set -e
+  set -o pipefail
+  test "$(uname -m)" = arm64
+  test "$(uname -s)" = Darwin
+  trap_test_dir=$(mktemp -d "$PWD/apple-silicon-traps.XXXXXX")
+  tar xzf Check/bbcp-arm64-native-system-image.tar.gz -C "$trap_test_dir"
+  tar xzf Check/bbcp-arm64-debug-refs-candidate.tar.gz -C "$trap_test_dir"
+  printf 'Test directory: %s\n' "$trap_test_dir"
+  {
+    sw_vers
+    Check/DarwinArm64/run-native-language --require-trap-stack \
+      --rebuild-trap-runtime "$trap_test_dir/image/Kernel.cp" \
+      "$trap_test_dir/BlackBox-debug-refs-candidate.app"
+  } 2>&1 | tee "$trap_test_dir/native-trap-stack.log"
+)
+```
+
+- [ ] The intentional `HALT(77)` reports `NativeTrapStack.Leaf` at source
+  offset 362, `NativeTrapStack.Middle` at 407, and `NativeTrapStack.Entry`
+  at 469, in that order. PC and FP addresses vary by run. The report header
+  can show zero SP and FP because its frame rows come from the snapshot.
+- [ ] The command recovers, the log prints
+  `Trap stack: three frames and exact source offsets OK`, and the runner
+  reports `Trap viewer: captured frames available during reporting and cleared after recovery`.
+  The viewer resolves the three frames using the Kernel API and checks that
+  captured data is unavailable before the trap and after recovery.
+- [ ] The runner exits zero with `Native ARM64 language regression suite passed`.
+- [ ] Keep `native-trap-stack.log` on failure, including the first build,
+  dyld, signing, or backtrace error. The strict runner fails if the snapshot
+  is unavailable, the frames or offsets differ, or recovery fails.
+
+Physical macOS verification is pending. Run the application and graphical
+checks above from the desktop session.

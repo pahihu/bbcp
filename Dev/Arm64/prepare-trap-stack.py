@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 
-def prepare(source):
+def prepare_snapshot(source):
     def replace(old, new, count=1):
         nonlocal source
         if source.count(old) != count:
@@ -71,6 +71,34 @@ def prepare(source):
     replace("IF (fp # 0) & ~(defLogger IN dirty) THEN LogThisStack(pc, fp) END;",
             "IF ~(defLogger IN dirty) THEN LogThisStack(pc, fp) END;")
     return source
+
+
+def prepare(source):
+    source = prepare_snapshot(source)
+    if "\tPROCEDURE GetTrapFrame* " in source:
+        return source
+
+    anchor = "\tEND GetRefFrameDo;"
+    if source.count(anchor) != 1:
+        raise ValueError(f"Kernel trap-frame reader anchor changed: {anchor!r}")
+    return source.replace(anchor, anchor + """
+
+\t(** Read a captured hardware trap frame during trap reporting.
+\t    1: frame, 0: end, -1: snapshot unavailable or invalid index,
+\t    -2: capture stopped before the end of the stack. *)
+\tPROCEDURE GetTrapFrame* (index: INTEGER; OUT modName, procName: Name; OUT pos: INTEGER): INTEGER;
+\t\tVAR frame: FrameDesc; status: INTEGER;
+\tBEGIN
+\t\tmodName := ''; procName := ''; pos := undefined;
+\t\tIF (index < 0) OR (nativeTrapFrame = NIL) THEN RETURN -1 END;
+\t\tstatus := nativeTrapFrame(index, frame.pc, frame.fp);
+\t\tIF status = 1 THEN
+\t\t\tframe.eos := FALSE; frame.depth := index - 1;
+\t\t\tGetRefFrameDo(frame, TRUE);
+\t\t\tmodName := frame.m; procName := frame.p; pos := frame.pos
+\t\tEND;
+\t\tRETURN status
+\tEND GetTrapFrame;""")
 
 
 if __name__ == "__main__":
