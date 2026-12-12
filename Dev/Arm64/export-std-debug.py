@@ -46,11 +46,13 @@ locals = """\tPROCEDURE Signed (value, modulus: LONGINT): LONGINT;
 \t\t\tout.WriteString("U+");
 \t\t\tout.WriteIntForm(value, TextMappers.hexadecimal, 4, "0", TextMappers.hideBase)
 \t\t| 5X: out.WriteInt(Signed(value, 65536))
-\t\t| 6X: out.WriteInt(Signed(value, 100000000L))
+\t\t| 6X, 22X: out.WriteInt(Signed(value, 100000000L))
 \t\t| 7X: out.WriteReal(LONG(SYSTEM.VAL(SHORTREAL, SHORT(Signed(value, 100000000L)))))
 \t\t| 8X: out.WriteReal(SYSTEM.VAL(REAL, value))
 \t\t| 9X: out.WriteSet(SYSTEM.VAL(SET, SHORT(Signed(value, 100000000L))))
 \t\t| 0AX: out.WriteInt(value)
+\t\t| 0CX, 0DX, 0EX, 20X:
+\t\t\tIF value = 0 THEN out.WriteString("NIL") ELSE WriteHex(value) END
 \t\tEND
 \tEND WriteLocalValue;
 

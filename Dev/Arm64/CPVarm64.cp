@@ -1949,42 +1949,34 @@ MODULE DevCPVarm64;
 		END
 	END Generate;
 
-	PROCEDURE OutLocalRefs (o: T.Object; frameBase: INTEGER);
-	(* Use the original CPE variable record format for primitive frame slots.
-	   Scope stores offsets from the locals base; Kernel expects FP-relative offsets. *)
-		CONST char16Ref = 3; int64Ref = 10; removed = 4;
-		VAR form: INTEGER;
+	PROCEDURE OutLocalRefs (o, slot: T.Object; frameBase: INTEGER);
 	BEGIN
 		IF o = NIL THEN RETURN END;
-		OutLocalRefs(o.left,frameBase);
-		IF (o.mode IN {var,varPar}) & (o.history # removed) & (o.name[0] # "@") THEN
-			form := o.typ.form;
-			IF form IN {T.Byte .. T.Set,T.Char16,T.Int64} THEN
-				IF o.mode = var THEN DevCPM.ObjW(0FDX) ELSE DevCPM.ObjW(0FFX) END;
-				IF form = T.Char16 THEN form := char16Ref
-				ELSIF form = T.Int64 THEN form := int64Ref
-				ELSIF form < T.Int8 THEN DEC(form)
-				END;
-				DevCPM.ObjW(SHORT(CHR(form)));
-				DevCPM.ObjWNum(frameBase+o.adr);
-				DevCPM.ObjWBytes(o.name^,LEN(o.name^$)+1)
-			END
+		OutLocalRefs(o.left,slot,frameBase);
+		IF (o.mode IN {var,varPar}) &
+			((o.typ.form IN {T.Byte .. T.Set,T.Char16,T.Int64,T.ProcTyp}) OR
+			(o.typ.form = T.Pointer) & ((o.typ = T.anyptrtyp) OR (o.typ = T.sysptrtyp) OR o.typ.untagged)) THEN
+			(* CPE expects FP-relative offsets. Pass a detached symbol so the
+			   original tree retains its allocator offsets. *)
+			slot.mode := o.mode; slot.history := o.history; slot.name := o.name;
+			slot.typ := o.typ; slot.adr := frameBase+o.adr;
+			E.OutRefs(slot)
 		END;
-		OutLocalRefs(o.right,frameBase)
+		OutLocalRefs(o.right,slot,frameBase)
 	END OutLocalRefs;
 
 	PROCEDURE EmitObject;
-		VAR i: INTEGER; ref: CodeRef; d: DebugRef;
+		VAR i: INTEGER; ref: CodeRef; d: DebugRef; slot: T.Object;
 	BEGIN
-		E.Init(processor,{3,6}); E.dsize := globals; E.closeLbl := closeOffset;
+		E.Init(processor,{3,4,6}); E.dsize := globals; E.closeLbl := closeOffset;
 		DevCPM.NewObj(T.SelfName);
 		IF DevCPM.noerr THEN
-			E.OutHeader;
+			E.OutHeader; slot := T.NewObj(); slot.mnolev := 1;
 			d := debugFirst;
 			FOR i := 0 TO C.Count(code) DO
 				WHILE (d # NIL) & (d.site = 4*i) DO
 					IF d.name # NIL THEN
-						E.OutRefName(d.name^); OutLocalRefs(d.scope,d.frameBase)
+						E.OutRefName(d.name^); OutLocalRefs(d.scope,slot,d.frameBase)
 					ELSE E.OutSourceRef(d.pos)
 					END;
 					d := d.next

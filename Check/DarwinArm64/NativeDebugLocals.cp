@@ -28,9 +28,12 @@ END CheckSlot;
 
 PROCEDURE Probe(input: INTEGER; VAR output: INTEGER; number: REAL);
  TYPE Aggregate = ARRAY 2 OF INTEGER;
+      Payload = RECORD value: INTEGER END;
+      Pointer = POINTER TO Payload;
  VAR fp: S.ADDRESS; wide: LONGINT; tag: CHAR; small: BYTE; compound: Aggregate;
      ref: S.ADDRESS; name: Kernel.Utf8Name; desc: Kernel.Type;
      mode, form: SHORTCHAR; offset, count, limit: INTEGER;
+     tagged: Pointer; anyPtr: ANYPTR; raw: S.PTR; action: PROCEDURE;
 
  PROCEDURE Nested;
   VAR fp: S.ADDRESS; wide: SHORTREAL;
@@ -43,6 +46,7 @@ PROCEDURE Probe(input: INTEGER; VAR output: INTEGER; number: REAL);
 
 BEGIN
  wide := 4294967298L; tag := 03A9X; small := -21; compound[0] := 17;
+ NEW(tagged); anyPtr := tagged; raw := NIL; action := NIL;
  S.GETREG(5, fp);
  CheckSlot("Probe", "input", fp, S.ADR(input), 1X, 6X);
  CheckSlot("Probe", "output", fp, S.ADR(output), 3X, 6X);
@@ -50,15 +54,19 @@ BEGIN
  CheckSlot("Probe", "wide", fp, S.ADR(wide), 1X, 0AX);
  CheckSlot("Probe", "tag", fp, S.ADR(tag), 1X, 3X);
  CheckSlot("Probe", "small", fp, S.ADR(small), 1X, 4X);
+ CheckSlot("Probe", "anyPtr", fp, S.ADR(anyPtr), 1X, 0CX);
+ CheckSlot("Probe", "raw", fp, S.ADR(raw), 1X, 0DX);
+ CheckSlot("Probe", "action", fp, S.ADR(action), 1X, 0EX);
+ CheckSlot("Probe", "desc", fp, S.ADR(desc), 1X, 0DX);
  FindProc("Probe", ref);
  count := 0;
  Kernel.GetRefVar(ref, mode, form, desc, offset, name);
  WHILE mode # 0X DO
-  ASSERT(name # "compound");
+  ASSERT((name # "compound") & (name # "tagged"));
   INC(count);
   Kernel.GetRefVar(ref, mode, form, desc, offset, name)
  END;
- ASSERT(count = 13);
+ ASSERT(count = 17);
  Kernel.GetRefProc(ref, limit, name);
  ASSERT((limit > 0) & (name # "Probe"));
  Nested;
@@ -78,7 +86,7 @@ PROCEDURE Run*;
 BEGIN
  Kernel.Try(Check, 0, 0, 0);
  IF ~completed THEN Kernel.Quit(1) END;
- Log.String("Debug locals: scalar reference forms, live FP offsets and nested scopes OK"); Log.Ln
+ Log.String("Debug locals: scalar and address reference forms, live FP offsets and nested scopes OK"); Log.Ln
 END Run;
 
 END NativeDebugLocals.

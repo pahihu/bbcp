@@ -170,7 +170,7 @@ def prepare_value_reader(source):
     return source
 
 
-def prepare(source):
+def prepare_indirect_reader(source):
     source = prepare_value_reader(source)
     if "\tPROCEDURE InstallTrapIndirect* " in source:
         return source
@@ -199,6 +199,27 @@ def prepare(source):
 \t\t\t\t\tELSIF (mode = 0FFX) & (nativeTrapIndirect # NIL) THEN
 \t\t\t\t\t\tIF nativeTrapIndirect(index, offset, width, value) # 0 THEN RETURN 1 END
 \t\t\t\t\tEND;""".lstrip("\n"))
+    return source
+
+
+def prepare(source):
+    source = prepare_indirect_reader(source)
+    heading = "Enumerate scalar and address OCF references of a captured hardware trap frame."
+    if heading in source:
+        return source
+
+    def replace(old, new):
+        nonlocal source
+        if source.count(old) != 1:
+            raise ValueError(f"Kernel address trap-value reader anchor changed: {old!r}")
+        source = source.replace(old, new)
+
+    replace("Enumerate the scalar OCF references of a captured hardware trap frame.", heading)
+    replace("1: stored value bits, -1: named scalar without a captured value, 0: end.",
+            "1: stored value bits, -1: named local without a captured value, 0: end.")
+    replace("IF form <= 0AX THEN",
+            "IF (form <= 0AX) OR (ORD(form) IN {12..14}) OR (form = 20X) OR (form = 22X) THEN")
+    replace("| 6X, 7X, 9X: width := 4", "| 6X, 7X, 9X, 22X: width := 4")
     return source
 
 

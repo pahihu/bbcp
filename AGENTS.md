@@ -1286,22 +1286,24 @@ temporary C structs) when changing metadata. For the currently selected
   document units to pixels when sizing a window. The GTK witness checks
   the resulting window against the screen dimensions.
 
-- ARM64 procedure reference records include primitive scalar locals and
-  parameters. Emit the original Var and VarPar record encodings with
-  offsets relative to the allocator's actual FP base. Use the existing
-  Kernel reference reader. The language runner's `--rebuild-debug-compiler`
-  option rebuilds the native backend twice against the editor-capable
-  debug-refs candidate and checks the metadata against live frame slots.
-  Descriptor-bearing locals remain pending.
+- ARM64 procedure reference records include primitive scalars, ANYPTR,
+  untagged pointers and procedure variables. Use CPE's existing Var and
+  VarPar records with offsets relative to the allocator's actual FP base.
+  The language runner's `--rebuild-debug-compiler` option rebuilds the
+  native backend twice against the editor-capable debug-refs candidate and
+  checks the metadata against live frame slots. Tagged pointers and
+  aggregates remain pending. Allow packed OCF reference-table descriptor
+  fixups in the native loader before emitting their records.
 
 - The ARM64 hardware trap snapshot copies up to 1024 bytes below each
   validated generated-code frame pointer, with an 8192-byte budget per
   trap. The signal handler uses preallocated storage. The Kernel reads
-  scalar bits through bounded FP-relative offsets and suppresses values
+  value bits through bounded FP-relative offsets and suppresses values
   before the first source reference. The viewer formats values during
   reporting and queues the resulting text for later display. An indirect
   VAR address is a lookup key into the same snapshot. Require a whole
-  scalar in the requesting frame or a caller's frame and read the copy.
+  value in the requesting frame or a caller's frame and read the copy.
+  Display captured pointer and procedure values as NIL or hexadecimal.
   Never dereference a saved address. Run the native trap test for byte
   limits and address lookup, and the language runner with
   `--rebuild-debug-compiler --std-debug-window` for rendered values.

@@ -66,7 +66,7 @@ END Run;
 PROCEDURE RunValues*;
 BEGIN
  values := TRUE; Run;
- Log.String("StdDebug: saved scalar locals and parameters displayed"); Log.Ln
+ Log.String("StdDebug: saved scalar and address values displayed"); Log.Ln
 END RunValues;
 
 END NativeStdDebug.
