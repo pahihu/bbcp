@@ -4,14 +4,18 @@ set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
 usage() {
-    echo "Usage: $0 [--require-trap-stack] prepared-image-or-application.app" >&2
+    echo "Usage: $0 [--require-trap-stack] [--rebuild-trap-runtime Kernel.cp] prepared-image-or-application.app" >&2
     exit 2
 }
 require_trap_stack=0
-if [ "${1:-}" = --require-trap-stack ]; then
-    require_trap_stack=1
-    shift
-fi
+kernel_source=
+while [ "$#" -gt 1 ]; do
+    case "$1" in
+        --require-trap-stack) require_trap_stack=1; shift ;;
+        --rebuild-trap-runtime) [ "$#" -ge 3 ] || usage; kernel_source=$2; shift 2 ;;
+        *) usage ;;
+    esac
+done
 [ "$#" = 1 ] || usage
 source=$(CDPATH= cd -- "$1" && pwd)
 work=$(mktemp -d)
@@ -59,6 +63,15 @@ case "$(uname -s):$(uname -m)" in
  *) echo "Unsupported host" >&2; exit 1;;
 esac
 prepare
+if [ -n "$kernel_source" ]; then
+    cp "$kernel_source" "$image/Kernel.cp"
+    python3 "$repo/Dev/Arm64/prepare-fin-identifier.py" "$image/Kernel.cp"
+    python3 "$repo/Dev/Arm64/prepare-trap-stack.py" "$image/Kernel.cp"
+    cp "$repo/Darwin/Mod/DarwinKernelLib.cp" "$repo/Darwin/Mod/DarwinPlatformHooks.cp" "$tests/NativeLinkCommand.cp" "$image/"
+    run 0 compile Kernel.cp DarwinKernelLib.cp DarwinPlatformHooks.cp NativeLinkCommand.cp
+    run 0 NativeLinkCommand Link
+    prepare
+fi
 set --
 for m in $modules; do set -- "$@" "$m.cp"; done
 run 0 compile "$@"

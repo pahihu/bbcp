@@ -3,16 +3,41 @@
 #include <assert.h>
 #include <stdint.h>
 #include <signal.h>
+#include <stddef.h>
 #include <unistd.h>
 #include <sys/wait.h>
 
 extern void trap_brk(long long,long long,long long), trap_fault(long long,long long,long long),
-    trap_good(long long,long long,long long);
+    trap_good(long long,long long,long long), trap_cycle(long long,long long,long long),
+    trap_deep(long long,long long,long long);
 extern char trap_start[], trap_end[], trap_other_end[];
 extern void trap_other(long long,long long,long long);
-static int expected, reports;
+static int expected, reports, trace_error, trace_count;
 static uintptr_t expected_low, expected_high;
 static void existing_handler(int sig) { (void)sig; }
+
+static void no_snapshot(long long a, long long b, long long c)
+{
+    (void)a; (void)b; (void)c;
+    long long pc, fp;
+    assert(bbcp_kernel_trap_frame(0,&pc,&fp)==-1);
+}
+
+static void raise_software(long long a, long long b, long long c)
+{
+    (void)a; (void)b; (void)c;
+    bbcp_kernel_raise(42, 17);
+}
+
+static void report_software(void)
+{
+    long long pc, sp, fp, value;
+    int error, recursive;
+    assert(bbcp_kernel_trap_info(&pc,&sp,&fp,&error,&value,&recursive));
+    assert(pc && sp && fp && error == 42 && value == 17 && !recursive);
+    no_snapshot(0,0,0);
+    ++reports;
+}
 
 static void report(void)
 {
@@ -23,6 +48,18 @@ static void report(void)
     assert(bbcp_kernel_native_context(&rawpc,&rawsp,&rawfp));
     assert(rawpc == pc && rawsp && (uintptr_t)pc >= expected_low &&
            (uintptr_t)pc < expected_high);
+    long long frame_pc, frame_fp, prev_fp = 0;
+    int count = 0, status;
+    while ((status = bbcp_kernel_trap_frame(count,&frame_pc,&frame_fp)) == 1) {
+        assert(count < 64);
+        if (!count) assert(frame_pc == rawpc && frame_fp == rawfp);
+        else assert(frame_fp > prev_fp && frame_pc % 4 == 0);
+        prev_fp = frame_fp;
+        ++count;
+    }
+    assert(status == trace_error && count == trace_count);
+    assert(bbcp_kernel_try(no_snapshot,0,0,0,NULL)==1);
+    assert(bbcp_kernel_trap_frame(0,&frame_pc,&frame_fp)==1 && frame_pc==rawpc);
     ++reports;
 }
 
@@ -41,7 +78,7 @@ int main(void)
     assert(sigaction(SIGTRAP,&existing,&old)==0);
     assert(call(trap_good)==-1 && reports==0);
     assert(sigaction(SIGTRAP,&old,0)==0);
-    expected=138;
+    expected=138; trace_count=1;
     assert(call(trap_brk)==0 && reports==1);
     expected=203;
     assert(call(trap_fault)==0 && reports==2);
@@ -62,8 +99,15 @@ int main(void)
     int revoked_status;
     assert(waitpid(revoked,&revoked_status,0)==revoked);
     assert(WIFSIGNALED(revoked_status) && WTERMSIG(revoked_status)==SIGTRAP);
+    expected_low=(uintptr_t)trap_start; expected_high=(uintptr_t)trap_end;
+    trace_error=-2;
+    assert(call(trap_cycle)==0 && reports==5);
+    trace_count=64;
+    assert(call(trap_deep)==0 && reports==6);
     long long p,s,f;
+    assert(bbcp_kernel_trap_frame(0,&p,&f)==-1);
     assert(!bbcp_kernel_native_context(&p,&s,&f));
+    assert(bbcp_kernel_try(raise_software,0,0,0,report_software)==0 && reports==7);
     pid_t child=fork();
     assert(child>=0);
     if (!child) {

@@ -13,6 +13,9 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
+#if defined(__arm64e__)
+#include <ptrauth.h>
+#endif
 
 #ifdef __APPLE__
 #include <ffi/ffi.h>
@@ -474,11 +477,24 @@ int bbcp_kernel_register_code(long long low, long long high)
     return 1;
 }
 
+enum { NATIVE_TRACE_LIMIT = 64 };
+
+typedef struct {
+    _Atomic uintptr_t pc, fp;
+} NativeFrame;
+
+typedef struct {
+    NativeFrame frames[NATIVE_TRACE_LIMIT];
+    volatile sig_atomic_t count, truncated;
+} NativeTrace;
+
 typedef struct TrapScope {
     sigjmp_buf env;
     struct TrapScope *outer;
     uintptr_t code_low, code_high;
     int loaded_code;
+    uintptr_t stack_low, stack_high;
+    NativeTrace *trace;
 } TrapScope;
 
 typedef struct {
@@ -496,6 +512,7 @@ static _Thread_local BbTrapHandler active_handler;
 static _Thread_local volatile sig_atomic_t native_pending, native_error;
 static _Thread_local _Atomic uintptr_t native_pc, native_sp, native_fp, native_value;
 static _Thread_local TrapInfo native_context;
+static _Thread_local NativeTrace *active_trace;
 #if defined(__aarch64__) || defined(__arm64__)
 static const int fault_signals[] = {SIGTRAP, SIGSEGV, SIGBUS, SIGILL, SIGFPE};
 static struct sigaction prior_actions[sizeof fault_signals / sizeof fault_signals[0]];
@@ -518,6 +535,47 @@ static void forward_fault(int sig, siginfo_t *info, void *context)
         return;
     }
     _Exit(128 + sig);
+}
+
+/* Snapshot frame records while they are live. Only the interrupted thread's
+ * stack above SP and below the protected caller's frame is eligible. A bad
+ * link ends the snapshot before anything can follow it. */
+static void capture_trace(TrapScope *scope, uintptr_t pc, uintptr_t sp, uintptr_t fp)
+{
+    NativeTrace *trace = scope->trace;
+    int count = 0, truncated = 0;
+    uintptr_t low = scope->stack_low, high = scope->stack_high;
+    do {
+        atomic_store_explicit(&trace->frames[count].pc, pc, memory_order_relaxed);
+        atomic_store_explicit(&trace->frames[count].fp, fp, memory_order_relaxed);
+        ++count;
+
+        if (!fp || fp == high) break;
+        if (sp < low || sp >= high || fp < sp || fp > high - 16 || (fp & 7)) {
+            truncated = 1;
+            break;
+        }
+        const volatile uintptr_t *record = (const volatile uintptr_t *)fp;
+        uintptr_t caller = record[0];
+        if (!caller || caller == high) break;
+        if (caller <= fp || caller > high - 16 || (caller & 7) ||
+            count == NATIVE_TRACE_LIMIT) {
+            truncated = 1;
+            break;
+        }
+        uintptr_t link = record[1];
+#if defined(__arm64e__)
+        link = (uintptr_t)ptrauth_strip((void *)link, ptrauth_key_return_address);
+#endif
+        if (link < 4 || (link & 3)) {
+            truncated = 1;
+            break;
+        }
+        pc = link - 4; /* The call instruction, not the following instruction. */
+        fp = caller;
+    } while (1);
+    trace->truncated = truncated;
+    trace->count = count;
 }
 
 static void native_fault(int sig, siginfo_t *info, void *raw_context)
@@ -576,6 +634,7 @@ static void native_fault(int sig, siginfo_t *info, void *raw_context)
     atomic_store_explicit(&native_fp, fp, memory_order_relaxed);
     atomic_store_explicit(&native_value, (uintptr_t)info->si_addr, memory_order_relaxed);
     native_error = number;
+    capture_trace(scope, pc, sp, fp);
     native_pending = 1;
     siglongjmp(scope->env, 2);
 }
@@ -636,7 +695,8 @@ static void release_fault_handlers(void)
 #endif
 
 static int protected_call(BbTryHandler body, long long a, long long b, long long c,
-                          BbTrapHandler handler, uintptr_t low, uintptr_t high, int loaded_code)
+                          BbTrapHandler handler, uintptr_t low, uintptr_t high, int loaded_code,
+                          uintptr_t stack_low, uintptr_t stack_high, NativeTrace *trace)
 {
     if (!body) return 0;
     TrapScope scope;
@@ -644,8 +704,14 @@ static int protected_call(BbTryHandler body, long long a, long long b, long long
     scope.code_low = low;
     scope.code_high = high;
     scope.loaded_code = loaded_code;
+    scope.stack_low = stack_low;
+    uintptr_t boundary = (uintptr_t)__builtin_frame_address(0);
+    scope.stack_high = boundary < stack_high ? boundary : stack_high;
+    scope.trace = trace;
     BbTrapHandler previous_handler = active_handler;
     TrapInfo previous = active_trap, previous_native = native_context;
+    NativeTrace *previous_trace = active_trace;
+    active_trace = NULL;
     active_handler = handler;
     memset(&native_context, 0, sizeof native_context);
     int raised = sigsetjmp(scope.env, 1);
@@ -661,6 +727,7 @@ static int protected_call(BbTryHandler body, long long a, long long b, long long
         native_context.recursive = previous.pc != 0;
         native_pending = 0;
         active_trap = native_context;
+        active_trace = trace;
         /* The original activation has unwound. Do not hand a stale frame
          * pointer or stack pointer to Kernel's live-frame walker. */
         active_trap.fp = 0;
@@ -672,6 +739,7 @@ static int protected_call(BbTryHandler body, long long a, long long b, long long
     atomic_store(&active_scope, scope.outer);
     active_trap = previous;
     native_context = previous_native;
+    active_trace = previous_trace;
     active_handler = previous_handler;
     return !raised;
 }
@@ -679,7 +747,7 @@ static int protected_call(BbTryHandler body, long long a, long long b, long long
 int bbcp_kernel_try(BbTryHandler body, long long a, long long b, long long c,
                     BbTrapHandler handler)
 {
-    return protected_call(body, a, b, c, handler, 0, 0, 0);
+    return protected_call(body, a, b, c, handler, 0, 0, 0, 0, 0, NULL);
 }
 
 static int try_native(BbTryHandler body, long long a, long long b, long long c,
@@ -687,6 +755,10 @@ static int try_native(BbTryHandler body, long long a, long long b, long long c,
 {
 #if defined(__aarch64__) || defined(__arm64__)
     if (!body || low <= 0 || high <= low || (low & 3) || (high & 3)) return -1;
+    long long stack_low, stack_high;
+    if (!bbcp_kernel_stack(&stack_low, &stack_high)) return -1;
+    NativeTrace trace;
+    if (!atomic_is_lock_free(&trace.frames[0].pc)) return -1;
     stack_t prior, alt;
     void *memory = NULL;
     if (sigaltstack(NULL, &prior) != 0 || (prior.ss_flags & SS_ONSTACK)) return -1;
@@ -701,7 +773,8 @@ static int try_native(BbTryHandler body, long long a, long long b, long long c,
     } else if (prior.ss_size < (size_t)MINSIGSTKSZ) return -1;
     int result = -1;
     if (acquire_fault_handlers()) {
-        result = protected_call(body, a, b, c, handler, (uintptr_t)low, (uintptr_t)high, loaded_code);
+        result = protected_call(body, a, b, c, handler, (uintptr_t)low, (uintptr_t)high,
+                                loaded_code, (uintptr_t)stack_low, (uintptr_t)stack_high, &trace);
         release_fault_handlers();
     }
     if (memory) {
@@ -732,6 +805,15 @@ int bbcp_kernel_native_context(long long *pc, long long *sp, long long *fp)
 {
     if (!pc || !sp || !fp || !native_context.pc) return 0;
     *pc = native_context.pc; *sp = native_context.sp; *fp = native_context.fp;
+    return 1;
+}
+
+int bbcp_kernel_trap_frame(int index, long long *pc, long long *fp)
+{
+    if (!active_trace || index < 0 || !pc || !fp) return -1;
+    if (index >= active_trace->count) return active_trace->truncated ? -2 : 0;
+    *pc = (long long)atomic_load_explicit(&active_trace->frames[index].pc, memory_order_relaxed);
+    *fp = (long long)atomic_load_explicit(&active_trace->frames[index].fp, memory_order_relaxed);
     return 1;
 }
 

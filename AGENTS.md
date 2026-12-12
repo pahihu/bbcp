@@ -1248,3 +1248,19 @@ temporary C structs) when changing metadata. For the currently selected
   instruction encoding of HALT(77). Local/parameter references, qualified
   nested/method names, trap-view integration and metadata option flags
   remain future work; do not emit inaccurate frame offsets.
+
+- ARM64 hardware trap reports snapshot up to 64 frame PCs and frame
+  addresses inside the active protected call before siglongjmp. The
+  Kernel resolves the saved PCs with the original OCF reference reader
+  and does not dereference saved frame addresses. Reject nonascending
+  or out-of-stack links and report a truncated snapshot explicitly.
+  Keep signal handlers free of heap allocation and Component Pascal
+  callbacks. Software traps keep the original live-stack walk.
+  Rebuild and relink a pre-snapshot command image with
+  `Check/DarwinArm64/run-native-language --require-trap-stack
+  --rebuild-trap-runtime path/to/prepared/Kernel.cp path/to/candidate.app`.
+  The Kernel, foreign declarations and platform hooks must be rebuilt
+  together. The QEMU test requires three exact source locations and
+  successful trap recovery at both mappings. `run-native-trap` checks
+  the frame limit, cyclic links and out-of-scope signals. The snapshot
+  does not expose local variables or make the saved stack live again.

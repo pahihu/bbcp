@@ -18,8 +18,16 @@ PROCEDURE Fpu(): BOOLEAN;
 BEGIN RETURN Host.InitFpu() # 0
 END Fpu;
 
+PROCEDURE TrapFrame(index: INTEGER; OUT pc, fp: S.ADDRESS): INTEGER;
+BEGIN
+ pc:=0; fp:=0;
+ RETURN Host.TrapFrame(index,pc,fp)
+END TrapFrame;
+
 PROCEDURE Bind*(VAR p: Kernel.Platform);
-BEGIN p.NativeCall:=Call; p.NativeScan:=Scan; p.NativeFpu:=Fpu
+BEGIN
+ p.NativeCall:=Call; p.NativeScan:=Scan; p.NativeFpu:=Fpu;
+ Kernel.InstallTrapFrames(TrapFrame)
 END Bind;
 
 PROCEDURE Try*(h: Kernel.TryHandler; a,b,c: S.ADDRESS);

@@ -91,6 +91,10 @@ void bbcp_kernel_unregister_code(long long low, long long high);
 int bbcp_kernel_try_native_address(long long body, long long a, long long b, long long c,
                                   long long handler, long long low, long long high);
 int bbcp_kernel_native_context(long long *pc, long long *sp, long long *fp);
+/* Snapshot indices start at the exception PC. Frame PCs after that refer
+ * to call instructions. FP is displayed only. 1=frame, 0=end, -1=no
+ * snapshot/invalid request, -2=unsafe or truncated chain. */
+int bbcp_kernel_trap_frame(int index, long long *pc, long long *fp);
 int bbcp_kernel_try_address(long long body, long long a, long long b, long long c,
                             long long handler);
 int bbcp_kernel_trap_info(long long *pc, long long *sp, long long *fp,

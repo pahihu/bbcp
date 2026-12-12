@@ -65,5 +65,7 @@ MODULE DarwinKernelLib ["bbcp-kernel"];
 	PROCEDURE [ccall] TrapInfo* ["bbcp_kernel_trap_info"]
 		(VAR pc, sp, fp: SYSTEM.ADDRESS; VAR error: INTEGER;
 			VAR value: SYSTEM.ADDRESS; VAR recursive: INTEGER): INTEGER;
+	PROCEDURE [ccall] TrapFrame* ["bbcp_kernel_trap_frame"]
+		(index: INTEGER; VAR pc, fp: SYSTEM.ADDRESS): INTEGER;
 	PROCEDURE [ccall] Raise* ["bbcp_kernel_raise"] (error: INTEGER; value: SYSTEM.ADDRESS);
 END DarwinKernelLib.
