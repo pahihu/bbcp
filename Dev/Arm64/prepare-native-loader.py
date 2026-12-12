@@ -257,5 +257,6 @@ loader = change(loader, "ELSE Error(fileNotFound, mod, NIL)\n\t\t\t\t\tEND",
 loader = change(loader, "mod.link.file.Close; mod.link.file := NIL;",
                 "IF mod.link.file # NIL THEN mod.link.file.Close; mod.link.file := NIL END;")
 prepare_trap_stack = run_path(str(pathlib.Path(__file__).with_name("prepare-trap-stack.py")))["prepare"]
+prepare_packed_debug_refs = run_path(str(pathlib.Path(__file__).with_name("prepare-packed-debug-refs.py")))["prepare"]
 (root / "Kernel.cp").write_text(prepare_trap_stack(kernel))
-(root / "Loader.cp").write_text(loader)
+(root / "Loader.cp").write_text(prepare_packed_debug_refs(loader))

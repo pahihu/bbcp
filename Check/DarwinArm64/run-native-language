@@ -4,17 +4,19 @@ set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
 usage() {
-    echo "Usage: $0 [--require-trap-stack] [--rebuild-trap-runtime Kernel.cp] [--rebuild-debug-compiler] [--std-debug|--std-debug-window] prepared-image-or-application.app" >&2
+    echo "Usage: $0 [--require-trap-stack] [--rebuild-trap-runtime Kernel.cp] [--rebuild-debug-loader Loader.cp] [--rebuild-debug-compiler] [--std-debug|--std-debug-window] prepared-image-or-application.app" >&2
     exit 2
 }
 require_trap_stack=0
 kernel_source=
+loader_source=
 debug_compiler=no
 std_debug=no
 while [ "$#" -gt 1 ]; do
     case "$1" in
         --require-trap-stack) require_trap_stack=1; shift ;;
         --rebuild-trap-runtime) [ "$#" -ge 3 ] || usage; kernel_source=$2; shift 2 ;;
+        --rebuild-debug-loader) [ "$#" -ge 3 ] || usage; loader_source=$2; shift 2 ;;
         --rebuild-debug-compiler) debug_compiler=yes; shift ;;
         --std-debug) std_debug=headless; shift ;;
         --std-debug-window) std_debug=window; shift ;;
@@ -23,6 +25,7 @@ while [ "$#" -gt 1 ]; do
 done
 [ "$#" = 1 ] || usage
 [ "$std_debug" = no ] || [ -n "$kernel_source" ] || usage
+[ -z "$loader_source" ] || { [ -n "$kernel_source" ] && [ "$debug_compiler" = yes ]; } || usage
 source=$(CDPATH= cd -- "$1" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -38,6 +41,7 @@ modules="NativeControlFlow NativeCase NativePrimitives NativeArrays NativeTypes 
 # The candidate seed may predate the public trap-frame reader.
 if [ -n "$kernel_source" ]; then modules="$modules NativeTrapViewerFrames"; fi
 if [ "$debug_compiler" = yes ]; then modules="$modules NativeDebugLocals"; fi
+if [ -n "$loader_source" ]; then modules="$modules NativePackedDebugRefs"; fi
 for m in $modules; do cp "$tests/$m.cp" "$image/"; done
 case "$(uname -s):$(uname -m)" in
  Darwin:arm64)
@@ -78,6 +82,11 @@ if [ -n "$kernel_source" ]; then
     python3 "$repo/Dev/Arm64/prepare-trap-stack.py" "$image/Kernel.cp"
     cp "$repo/Darwin/Mod/DarwinKernelLib.cp" "$repo/Darwin/Mod/DarwinPlatformHooks.cp" "$image/"
     run 0 compile Kernel.cp DarwinKernelLib.cp DarwinPlatformHooks.cp
+fi
+if [ -n "$loader_source" ]; then
+    cp "$loader_source" "$image/Loader.cp"
+    python3 "$repo/Dev/Arm64/prepare-packed-debug-refs.py" "$image/Loader.cp"
+    run 0 compile Loader.cp
 fi
 if [ "$debug_compiler" = yes ]; then
     python3 "$repo/Dev/Arm64/prepare-native-backend.py" --editor "$repo/Dev/Arm64/CPVarm64.cp" "$image/CPVarm64.cp"
@@ -123,6 +132,7 @@ for mode in 0 1; do
     run "$mode" NativeNegativeDiagnostics Run
     run "$mode" NativeDebugRefs Run
     if [ "$debug_compiler" = yes ]; then run "$mode" NativeDebugLocals Run; fi
+    if [ -n "$loader_source" ]; then run "$mode" NativePackedDebugRefs Run; fi
     if ! run "$mode" NativeTrapStack Run > "$work/trap.log" 2>&1; then
         cat "$work/trap.log"
         exit 1

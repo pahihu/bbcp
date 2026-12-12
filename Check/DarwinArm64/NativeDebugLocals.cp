@@ -62,8 +62,8 @@ BEGIN
  count := 0;
  Kernel.GetRefVar(ref, mode, form, desc, offset, name);
  WHILE mode # 0X DO
-  ASSERT((name # "compound") & (name # "tagged"));
-  INC(count);
+  ASSERT(name # "compound");
+  IF name # "tagged" THEN INC(count) END;
   Kernel.GetRefVar(ref, mode, form, desc, offset, name)
  END;
  ASSERT(count = 17);

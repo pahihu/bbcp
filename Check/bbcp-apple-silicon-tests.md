@@ -433,10 +433,11 @@ variable display are not covered by this stage.
 
 ### ARM64 hardware trap backtraces
 
-Run this batch with the address-value debug metadata changes. The runner
+Run this batch with the tagged-pointer debug metadata changes. The runner
 uses the Apple command-line tools and libffi to build the Darwin kernel dylib.
-It rebuilds the Kernel, platform hooks and native compiler in a disposable copy.
-The two archives supply the Kernel source and editor-capable bootstrap compiler.
+It rebuilds the Kernel, platform hooks, StdLoader and native compiler in a
+disposable copy. The two archives supply the runtime sources and the
+editor-capable bootstrap compiler.
 The build needs Python 3 and `pkg-config`.
 If libffi is installed through Homebrew and `pkg-config --exists libffi` fails,
 set `PKG_CONFIG_PATH` to include `$(brew --prefix libffi)/lib/pkgconfig`.
@@ -459,6 +460,7 @@ real GTK2/Quartz trap window. Use `--std-debug` in place of
     sw_vers
     Check/DarwinArm64/run-native-language --require-trap-stack \
       --rebuild-trap-runtime "$trap_test_dir/image/Kernel.cp" \
+      --rebuild-debug-loader "$trap_test_dir/image/Loader.cp" \
       --rebuild-debug-compiler \
       --std-debug-window "$trap_test_dir/BlackBox-debug-refs-candidate.app"
   } 2>&1 | tee "$trap_test_dir/native-trap-stack.log"
@@ -470,6 +472,11 @@ real GTK2/Quartz trap window. Use `--std-debug` in place of
   It uses the original Kernel reference reader to check the OCF records
   against live parameter and local addresses, including ANYPTR, SYSTEM.PTR,
   an untagged record pointer and a procedure variable.
+- [ ] `NativePackedDebugRefs.Fault` reports its intentional `HALT(77)` and
+  the log prints
+  `Tagged debug locals: packed descriptor fixups and captured pointer values OK`.
+  The test checks an unaligned descriptor slot against the allocated record's
+  type and verifies nil, direct and forwarded pointer values.
 - [ ] The intentional `HALT(77)` reports `NativeTrapStack.Leaf` at source
   offset 362, `NativeTrapStack.Middle` at 407, and `NativeTrapStack.Entry`
   at 469, in that order. PC and FP addresses vary by run. The report header
@@ -498,9 +505,9 @@ real GTK2/Quartz trap window. Use `--std-debug` in place of
   `small = -21`, `tag = U+03A9`, `wide = 4294967298`, `indirect = -9871`
   and `external = <unavailable>`. In Middle and Entry, check `caller = -9871`.
   Leaf changed Entry's local through a forwarded `VAR` parameter. Check
-  `action = NIL`, a nonzero hexadecimal `anything`, and
-  `raw = 123456789ABCH` in Leaf. The raw pointer value is also written
-  through a forwarded `VAR` parameter.
+  `action = NIL`, equal nonzero hexadecimal addresses for `anything` and
+  `payload`, and `raw = 123456789ABCH` in Leaf. The raw pointer value is
+  also written through a forwarded `VAR` parameter.
   Verify that the window fits on screen. Close the window
   and confirm that the terminal prints
   `StdDebug: trap window closed`.
@@ -509,10 +516,10 @@ real GTK2/Quartz trap window. Use `--std-debug` in place of
   dyld, signing, or backtrace error. The strict runner fails if the snapshot
   is unavailable, the frames or offsets differ, or recovery fails.
 
-The previous Apple Silicon batch passed, including both qualified stacks,
-forwarded `VAR` values and the Quartz trap window. Physical verification of
-pointer and procedure values is pending. The trap window shows values copied
-before hardware-trap recovery. The copied bytes are bounded
+The previous Apple Silicon batches passed, including both qualified stacks,
+forwarded `VAR` values, address and procedure values, and the Quartz trap
+window. Physical verification of tagged-pointer values is pending. The trap
+window shows values copied before hardware-trap recovery. The copied bytes are bounded
 per frame and per trap. An indirect `VAR` parameter displays its value when
 its entire target was captured in the same frame or a caller's frame. Global
 and heap targets display as unavailable.

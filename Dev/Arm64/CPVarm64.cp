@@ -2,7 +2,7 @@ MODULE DevCPVarm64;
 (** First direct syntax-tree lowering. Uses the existing CP frontend and
     LP64 type model, DevCPCarm64's virtual register allocator, and raw
     AArch64 words and original-format OCF objects. No C generation. *)
-	IMPORT T := DevCPT, DevCPM, DevCPB, DevCPP, DevCPLP64, E := DevCPEarm64,
+	IMPORT T := DevCPT, DevCPM, DevCPB, DevCPP, DevCPLP64, E := DevCPEarm64, Kernel,
 		L := DevCPLarm64, C := DevCPCarm64, Files, Documents, Stores,
 		Utf, StdLog, StdTextConv, TextModels, TextViews, TextMappers;
 
@@ -1949,25 +1949,28 @@ MODULE DevCPVarm64;
 		END
 	END Generate;
 
-	PROCEDURE OutLocalRefs (o, slot: T.Object; frameBase: INTEGER);
+	PROCEDURE OutLocalRefs (o, slot: T.Object; frameBase: INTEGER; packedRefs: BOOLEAN);
 	BEGIN
 		IF o = NIL THEN RETURN END;
-		OutLocalRefs(o.left,slot,frameBase);
+		OutLocalRefs(o.left,slot,frameBase,packedRefs);
 		IF (o.mode IN {var,varPar}) &
 			((o.typ.form IN {T.Byte .. T.Set,T.Char16,T.Int64,T.ProcTyp}) OR
-			(o.typ.form = T.Pointer) & ((o.typ = T.anyptrtyp) OR (o.typ = T.sysptrtyp) OR o.typ.untagged)) THEN
+			(o.typ.form = T.Pointer) & (packedRefs OR (o.typ = T.anyptrtyp) OR (o.typ = T.sysptrtyp) OR o.typ.untagged)) THEN
 			(* CPE expects FP-relative offsets. Pass a detached symbol so the
 			   original tree retains its allocator offsets. *)
 			slot.mode := o.mode; slot.history := o.history; slot.name := o.name;
 			slot.typ := o.typ; slot.adr := frameBase+o.adr;
 			E.OutRefs(slot)
 		END;
-		OutLocalRefs(o.right,slot,frameBase)
+		OutLocalRefs(o.right,slot,frameBase,packedRefs)
 	END OutLocalRefs;
 
 	PROCEDURE EmitObject;
 		VAR i: INTEGER; ref: CodeRef; d: DebugRef; slot: T.Object;
+			loader: Kernel.Module; packedRefs: BOOLEAN;
 	BEGIN
+		loader := Kernel.ThisLoadedMod("StdLoader");
+		packedRefs := (loader # NIL) & (Kernel.ThisObject(loader,"SupportsPackedDebugRefs") # NIL);
 		E.Init(processor,{3,4,6}); E.dsize := globals; E.closeLbl := closeOffset;
 		DevCPM.NewObj(T.SelfName);
 		IF DevCPM.noerr THEN
@@ -1976,7 +1979,7 @@ MODULE DevCPVarm64;
 			FOR i := 0 TO C.Count(code) DO
 				WHILE (d # NIL) & (d.site = 4*i) DO
 					IF d.name # NIL THEN
-						E.OutRefName(d.name^); OutLocalRefs(d.scope,slot,d.frameBase)
+						E.OutRefName(d.name^); OutLocalRefs(d.scope,slot,d.frameBase,packedRefs)
 					ELSE E.OutSourceRef(d.pos)
 					END;
 					d := d.next

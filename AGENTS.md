@@ -1286,14 +1286,17 @@ temporary C structs) when changing metadata. For the currently selected
   document units to pixels when sizing a window. The GTK witness checks
   the resulting window against the screen dimensions.
 
-- ARM64 procedure reference records include primitive scalars, ANYPTR,
-  untagged pointers and procedure variables. Use CPE's existing Var and
-  VarPar records with offsets relative to the allocator's actual FP base.
-  The language runner's `--rebuild-debug-compiler` option rebuilds the
-  native backend twice against the editor-capable debug-refs candidate and
-  checks the metadata against live frame slots. Tagged pointers and
-  aggregates remain pending. Allow packed OCF reference-table descriptor
-  fixups in the native loader before emitting their records.
+- ARM64 procedure reference records include primitive scalars, pointers and
+  procedure variables. Use CPE's existing Var and VarPar records with
+  offsets relative to the allocator's actual FP base. Emit tagged-pointer
+  records when the loaded StdLoader supports packed descriptor fixups.
+  The loader permits an unaligned absolute write only at a descriptor slot
+  found by parsing the bounded OCF reference table. Keep the existing size,
+  alignment and sentinel checks elsewhere. The Kernel reads the full LP64
+  descriptor address. Use `--rebuild-debug-loader` with the prepared
+  `Loader.cp` and `--rebuild-debug-compiler` to test packed records, then
+  repeat with the legacy loader to check the bootstrap path. Aggregate
+  locals remain pending.
 
 - The ARM64 hardware trap snapshot copies up to 1024 bytes below each
   validated generated-code frame pointer, with an 8192-byte budget per

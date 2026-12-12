@@ -202,7 +202,7 @@ def prepare_indirect_reader(source):
     return source
 
 
-def prepare(source):
+def prepare_address_reader(source):
     source = prepare_indirect_reader(source)
     heading = "Enumerate scalar and address OCF references of a captured hardware trap frame."
     if heading in source:
@@ -220,6 +220,40 @@ def prepare(source):
     replace("IF form <= 0AX THEN",
             "IF (form <= 0AX) OR (ORD(form) IN {12..14}) OR (form = 20X) OR (form = 22X) THEN")
     replace("| 6X, 7X, 9X: width := 4", "| 6X, 7X, 9X, 22X: width := 4")
+    return source
+
+
+def prepare(source):
+    source = prepare_address_reader(source)
+    marker = "(* Read the full LP64 descriptor address and its id. *)"
+    if marker in source:
+        return source
+
+    def replace(old, new):
+        nonlocal source
+        if source.count(old) != 1:
+            raise ValueError(f"Kernel packed reference anchor changed: {old!r}")
+        source = source.replace(old, new)
+
+    replace("p: INTEGER; (* address *)", "p: S.ADDRESS; (* address *)")
+    replace("""\t\t\t\tIF IsReadable(ref, ref + 8) THEN (* desc: amd64 — слот 8 байт; читаем младшую половину (арена < 4 ГБ) *)
+\t\t\t\t\tS.GET(ref, p); INC(ref, 8);
+\t\t\t\t\tok := IsReadable(p + 2 * 4, p + 3 * 4) (* desc.id *)""", f"""\t\t\t\t{marker}
+\t\t\t\tIF IsReadable(ref, ref + 7) THEN
+\t\t\t\t\tS.GET(ref, p); INC(ref, 8);
+\t\t\t\t\tok := (p > 0) & (p <= MAX(S.ADDRESS) - 19) & IsReadable(p + 16, p + 19)""")
+    replace("start, limit, offset, codePos, seen, width: INTEGER; mode: SHORTCHAR;",
+            "start, limit, offset, codePos, seen, width: INTEGER; mode, kind: SHORTCHAR; desc: Type;")
+    replace("""\t\t\tINC(ref); RefCh(ref, form);
+\t\t\tIF form = 10X THEN INC(ref, 8) END;
+\t\t\tRefNum(ref, offset); RefName(ref, name);""", """\t\t\tS.GET(ref + 1, form);
+\t\t\tIF form = 10X THEN
+\t\t\t\tGetRefVar(ref, kind, form, desc, offset, name);
+\t\t\t\tIF kind = 0X THEN name := ''; form := 0X; RETURN 0 END
+\t\t\tELSE
+\t\t\t\tINC(ref, 2); RefNum(ref, offset); RefName(ref, name)
+\t\t\tEND;""")
+    replace("(form = 20X) OR (form = 22X) THEN", "(form = 13X) OR (form = 20X) OR (form = 22X) THEN")
     return source
 
 

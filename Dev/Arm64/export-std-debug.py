@@ -51,7 +51,7 @@ locals = """\tPROCEDURE Signed (value, modulus: LONGINT): LONGINT;
 \t\t| 8X: out.WriteReal(SYSTEM.VAL(REAL, value))
 \t\t| 9X: out.WriteSet(SYSTEM.VAL(SET, SHORT(Signed(value, 100000000L))))
 \t\t| 0AX: out.WriteInt(value)
-\t\t| 0CX, 0DX, 0EX, 20X:
+\t\t| 0CX, 0DX, 0EX, 13X, 20X:
 \t\t\tIF value = 0 THEN out.WriteString("NIL") ELSE WriteHex(value) END
 \t\tEND
 \tEND WriteLocalValue;

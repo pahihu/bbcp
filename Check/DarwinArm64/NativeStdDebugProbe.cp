@@ -35,7 +35,8 @@ BEGIN
 END Trigger;
 
 PROCEDURE CheckText*(t: TextModels.Model; values: BOOLEAN);
- VAR reader: TextModels.Reader; text: ARRAY 2048 OF CHAR; i, n, pos, next, middle, entry, match: INTEGER;
+ VAR reader: TextModels.Reader; text: ARRAY 2048 OF CHAR; i, n, pos, next, middle, entry, match, address: INTEGER;
+     loader: Kernel.Module;
 BEGIN
  reader := t.NewReader(NIL); reader.SetPos(0); n := t.Length();
  ASSERT((n > 0) & (n < LEN(text)));
@@ -58,6 +59,17 @@ BEGIN
   Strings.Find(text, "action = NIL", pos, match); ASSERT((match > pos) & (match < middle));
   Strings.Find(text, "anything = ", pos, match); ASSERT((match > pos) & (match < middle));
   ASSERT((text[match + 11] >= "0") & (text[match + 11] <= "9"));
+  loader := Kernel.ThisLoadedMod("StdLoader");
+  IF (loader # NIL) & (Kernel.ThisObject(loader, "SupportsPackedDebugRefs") # NIL) THEN
+   address := match + 11;
+   Strings.Find(text, "payload = ", pos, match); ASSERT((match > pos) & (match < middle));
+   INC(match, 10);
+   WHILE text[address] # "H" DO
+    ASSERT((address < middle) & (text[match] = text[address]));
+    INC(match); INC(address)
+   END;
+   ASSERT(text[match] = "H")
+  END;
   Strings.Find(text, "raw = 123456789ABCH", pos, match); ASSERT((match > pos) & (match < middle));
   Strings.Find(text, "caller = -9871", middle, match); ASSERT((match > middle) & (match < entry));
   Strings.Find(text, "caller = -9871", entry, match); ASSERT(match > entry)
