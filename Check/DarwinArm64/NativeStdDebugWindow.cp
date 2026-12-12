@@ -3,6 +3,8 @@ IMPORT LinGuiStart, StdInterpreter, LinFonts, LinBackends, StdWindows, StdDocume
  Services, Windows, Views, TextViews, StdDebug, Gtk := LinGtk2Gtk, Gdk := LinGtk2Gdk, NativeStdDebugProbe,
  Log := DevCompilerLog;
 
+VAR values: BOOLEAN;
+
 PROCEDURE Open(): Windows.Window;
  VAR w: Windows.Window; v: Views.View;
 BEGIN
@@ -14,7 +16,7 @@ BEGIN
  Services.actionHook.Step;
  w := Windows.dir.First(); ASSERT(w # NIL);
  v := w.doc.ThisView(); ASSERT(v IS TextViews.View);
- NativeStdDebugProbe.CheckText(v(TextViews.View).ThisModel());
+ NativeStdDebugProbe.CheckText(v(TextViews.View).ThisModel(), values);
  RETURN w
 END Open;
 
@@ -41,5 +43,11 @@ BEGIN
  Windows.dir.Close(w); ASSERT(Windows.dir.First() = NIL);
  Log.String("StdDebug: GTK trap window, captured frame text and close OK"); Log.Ln
 END Check;
+
+PROCEDURE RunValues*;
+BEGIN values := TRUE; Run END RunValues;
+
+PROCEDURE CheckValues*;
+BEGIN values := TRUE; Check END CheckValues;
 
 END NativeStdDebugWindow.

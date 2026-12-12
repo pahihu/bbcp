@@ -95,6 +95,7 @@ int bbcp_kernel_native_context(long long *pc, long long *sp, long long *fp);
  * to call instructions. FP is displayed only. 1=frame, 0=end, -1=no
  * snapshot/invalid request, -2=unsafe or truncated chain. */
 int bbcp_kernel_trap_frame(int index, long long *pc, long long *fp);
+int bbcp_kernel_trap_value(int index, int offset, int width, long long *value);
 int bbcp_kernel_try_address(long long body, long long a, long long b, long long c,
                             long long handler);
 int bbcp_kernel_trap_info(long long *pc, long long *sp, long long *fp,

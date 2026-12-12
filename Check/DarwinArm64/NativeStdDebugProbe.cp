@@ -1,14 +1,18 @@
 MODULE NativeStdDebugProbe;
 IMPORT SYSTEM, Kernel, Strings, TextModels;
 
-PROCEDURE Leaf;
+PROCEDURE Leaf(input: INTEGER; VAR indirect: INTEGER);
+ VAR flag: BOOLEAN; ratio: SHORTREAL; small: BYTE; wide: LONGINT; tag: CHAR;
 BEGIN
+ flag := TRUE; ratio := 1.25; small := -21; wide := 100000002L; tag := 03A9X;
  HALT(77)
 END Leaf;
 
 PROCEDURE Middle;
+ VAR caller: INTEGER;
 BEGIN
- Leaf
+ caller := -9876;
+ Leaf(-123456, caller)
 END Middle;
 
 PROCEDURE Entry(a, b, c: SYSTEM.ADDRESS);
@@ -21,19 +25,28 @@ BEGIN
  Kernel.Try(Entry, 0, 0, 0)
 END Trigger;
 
-PROCEDURE CheckText*(t: TextModels.Model);
- VAR reader: TextModels.Reader; text: ARRAY 2048 OF CHAR; i, n, pos, next: INTEGER;
+PROCEDURE CheckText*(t: TextModels.Model; values: BOOLEAN);
+ VAR reader: TextModels.Reader; text: ARRAY 2048 OF CHAR; i, n, pos, next, middle, entry, match: INTEGER;
 BEGIN
  reader := t.NewReader(NIL); reader.SetPos(0); n := t.Length();
  ASSERT((n > 0) & (n < LEN(text)));
  FOR i := 0 TO n - 1 DO reader.ReadChar(text[i]) END;
  text[n] := 0X;
  Strings.Find(text, "77", 0, pos); ASSERT(pos >= 0);
- Strings.Find(text, "0: NativeStdDebugProbe.Leaf [@=96]", pos, next); ASSERT(next > pos);
+ Strings.Find(text, "0: NativeStdDebugProbe.Leaf [@=290]", pos, next); ASSERT(next > pos);
  pos := next;
- Strings.Find(text, "1: NativeStdDebugProbe.Middle [@=141]", pos, next); ASSERT(next > pos);
- pos := next;
- Strings.Find(text, "2: NativeStdDebugProbe.Entry [@=208]", pos, next); ASSERT(next > pos)
+ Strings.Find(text, "1: NativeStdDebugProbe.Middle [@=375]", pos, middle); ASSERT(middle > pos);
+ Strings.Find(text, "2: NativeStdDebugProbe.Entry [@=459]", middle, entry); ASSERT(entry > middle);
+ IF values THEN
+  Strings.Find(text, "flag = TRUE", pos, match); ASSERT((match > pos) & (match < middle));
+  Strings.Find(text, "indirect = <unavailable>", pos, match); ASSERT((match > pos) & (match < middle));
+  Strings.Find(text, "input = -123456", pos, match); ASSERT((match > pos) & (match < middle));
+  Strings.Find(text, "ratio = 1.25", pos, match); ASSERT((match > pos) & (match < middle));
+  Strings.Find(text, "small = -21", pos, match); ASSERT((match > pos) & (match < middle));
+  Strings.Find(text, "tag = U+03A9", pos, match); ASSERT((match > pos) & (match < middle));
+  Strings.Find(text, "wide = 4294967298", pos, match); ASSERT((match > pos) & (match < middle));
+  Strings.Find(text, "caller = -9876", middle, match); ASSERT((match > middle) & (match < entry))
+ END
 END CheckText;
 
 END NativeStdDebugProbe.

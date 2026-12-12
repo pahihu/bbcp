@@ -9,10 +9,11 @@
 
 extern void trap_brk(long long,long long,long long), trap_fault(long long,long long,long long),
     trap_good(long long,long long,long long), trap_cycle(long long,long long,long long),
-    trap_deep(long long,long long,long long);
+    trap_deep(long long,long long,long long), trap_values(long long,long long,long long),
+    trap_value_budget(long long,long long,long long);
 extern char trap_start[], trap_end[], trap_other_end[];
 extern void trap_other(long long,long long,long long);
-static int expected, reports, nested_reports, trace_error, trace_count;
+static int expected, reports, nested_reports, trace_error, trace_count, want_values;
 static uintptr_t expected_low, expected_high;
 static void existing_handler(int sig) { (void)sig; }
 
@@ -21,6 +22,7 @@ static void no_snapshot(long long a, long long b, long long c)
     (void)a; (void)b; (void)c;
     long long pc, fp;
     assert(bbcp_kernel_trap_frame(0,&pc,&fp)==-1);
+    assert(!bbcp_kernel_trap_value(0,-8,8,&pc));
 }
 
 static void raise_software(long long a, long long b, long long c)
@@ -78,6 +80,23 @@ static void report(void)
     }
     assert(status == trace_error && count == trace_count);
     assert(bbcp_kernel_try(check_nested_snapshot,rawpc,rawfp,0,NULL)==1);
+    if (want_values == 1) {
+        long long value = 0;
+        assert(bbcp_kernel_trap_value(0,-8,8,&value) && (uint64_t)value==UINT64_C(0xfedcba9876543210));
+        assert(bbcp_kernel_trap_value(0,-1024,4,&value) && value==0x76543210);
+        assert(bbcp_kernel_trap_value(0,-8,1,&value) && value==0x10);
+        assert(!bbcp_kernel_trap_value(0,-1032,8,&value));
+        assert(!bbcp_kernel_trap_value(0,-4,8,&value));
+        assert(!bbcp_kernel_trap_value(0,-8,3,&value));
+        assert(!bbcp_kernel_trap_value(-1,-8,8,&value));
+        assert(!bbcp_kernel_trap_value(64,-8,8,&value) && value==0x10);
+    } else if (want_values == 2) {
+        long long value = -1;
+        assert(bbcp_kernel_trap_value(0,-8,8,&value) && value==0);
+        assert(bbcp_kernel_trap_value(7,-8,8,&value) && value==7);
+        assert(!bbcp_kernel_trap_value(8,-8,8,&value) && value==7);
+        assert(bbcp_kernel_trap_frame(10,&frame_pc,&frame_fp)==1);
+    }
     assert(bbcp_kernel_trap_frame(0,&frame_pc,&frame_fp)==1 && frame_pc==rawpc);
     ++reports;
 }
@@ -123,11 +142,16 @@ int main(void)
     assert(call(trap_cycle)==0 && reports==5);
     trace_count=64;
     assert(call(trap_deep)==0 && reports==6);
+    trace_error=0; trace_count=1; want_values=1;
+    assert(call(trap_values)==0 && reports==7);
+    trace_count=11; want_values=2;
+    assert(call(trap_value_budget)==0 && reports==8);
     assert(nested_reports==reports);
     long long p,s,f;
     assert(bbcp_kernel_trap_frame(0,&p,&f)==-1);
     assert(!bbcp_kernel_native_context(&p,&s,&f));
-    assert(bbcp_kernel_try(raise_software,0,0,0,report_software)==0 && reports==7);
+    assert(!bbcp_kernel_trap_value(0,-8,8,&p));
+    assert(bbcp_kernel_try(raise_software,0,0,0,report_software)==0 && reports==9);
     pid_t child=fork();
     assert(child>=0);
     if (!child) {

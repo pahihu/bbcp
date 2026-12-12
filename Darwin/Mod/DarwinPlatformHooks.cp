@@ -24,10 +24,17 @@ BEGIN
  RETURN Host.TrapFrame(index,pc,fp)
 END TrapFrame;
 
+PROCEDURE TrapValue(index, offset, width: INTEGER; OUT value: LONGINT): INTEGER;
+BEGIN
+ value := 0;
+ RETURN Host.TrapValue(index, offset, width, value)
+END TrapValue;
+
 PROCEDURE Bind*(VAR p: Kernel.Platform);
 BEGIN
  p.NativeCall:=Call; p.NativeScan:=Scan; p.NativeFpu:=Fpu;
- Kernel.InstallTrapFrames(TrapFrame)
+ Kernel.InstallTrapFrames(TrapFrame);
+ Kernel.InstallTrapValues(TrapValue)
 END Bind;
 
 PROCEDURE Try*(h: Kernel.TryHandler; a,b,c: S.ADDRESS);

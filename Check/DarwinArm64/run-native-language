@@ -136,10 +136,14 @@ for mode in 0 1; do
         missing_trap_stack=1
     fi
     if [ -n "$kernel_source" ]; then run "$mode" NativeTrapViewerFrames Run; fi
-    if [ "$std_debug" != no ]; then run "$mode" NativeStdDebug Run; fi
+    if [ "$std_debug" != no ]; then
+        suffix=
+        if [ "$debug_compiler" = yes ]; then suffix=Values; fi
+        run "$mode" NativeStdDebug "Run$suffix"
+    fi
     if [ "$std_debug" = window ]; then
-        if [ "$(uname -s)" = Linux ]; then run "$mode" NativeStdDebugWindow Check
-        else run "$mode" NativeStdDebugWindow Run
+        if [ "$(uname -s)" = Linux ]; then run "$mode" NativeStdDebugWindow "Check$suffix"
+        else run "$mode" NativeStdDebugWindow "Run$suffix"
         fi
     fi
 done

@@ -477,14 +477,20 @@ int bbcp_kernel_register_code(long long low, long long high)
     return 1;
 }
 
-enum { NATIVE_TRACE_LIMIT = 64 };
+enum {
+    NATIVE_TRACE_LIMIT = 64,
+    NATIVE_FRAME_BYTES = 1024,
+    NATIVE_TRACE_BYTES = 8192
+};
 
 typedef struct {
     _Atomic uintptr_t pc, fp;
+    volatile sig_atomic_t start, length;
 } NativeFrame;
 
 typedef struct {
     NativeFrame frames[NATIVE_TRACE_LIMIT];
+    _Atomic unsigned char *values;
     volatile sig_atomic_t count, truncated;
 } NativeTrace;
 
@@ -537,23 +543,50 @@ static void forward_fault(int sig, siginfo_t *info, void *context)
     _Exit(128 + sig);
 }
 
+static uintptr_t code_end(const TrapScope *scope, uintptr_t pc)
+{
+    uintptr_t end = 0;
+    if (scope && scope->code_low) {
+        if (pc >= scope->code_low && pc < scope->code_high) end = scope->code_high;
+        if (!end && scope->loaded_code) {
+            for (CodeRange *p = atomic_load_explicit(&code_ranges, memory_order_acquire);
+                 p; p = atomic_load_explicit(&p->next, memory_order_acquire)) {
+                if (pc >= p->low && pc < p->high) { end = p->high; break; }
+            }
+        }
+    }
+    return end;
+}
+
 /* Snapshot frame records while they are live. Only the interrupted thread's
  * stack above SP and below the protected caller's frame is eligible. A bad
  * link ends the snapshot before anything can follow it. */
 static void capture_trace(TrapScope *scope, uintptr_t pc, uintptr_t sp, uintptr_t fp)
 {
     NativeTrace *trace = scope->trace;
-    int count = 0, truncated = 0;
+    int count = 0, truncated = 0, used = 0;
     uintptr_t low = scope->stack_low, high = scope->stack_high;
     do {
-        atomic_store_explicit(&trace->frames[count].pc, pc, memory_order_relaxed);
-        atomic_store_explicit(&trace->frames[count].fp, fp, memory_order_relaxed);
-        ++count;
+        NativeFrame *frame = &trace->frames[count++];
+        atomic_store_explicit(&frame->pc, pc, memory_order_relaxed);
+        atomic_store_explicit(&frame->fp, fp, memory_order_relaxed);
+        frame->length = 0;
 
         if (!fp || fp == high) break;
         if (sp < low || sp >= high || fp < sp || fp > high - 16 || (fp & 7)) {
             truncated = 1;
             break;
+        }
+        if (trace->values && used < NATIVE_TRACE_BYTES && code_end(scope, pc)) {
+            uintptr_t length = fp - sp;
+            if (length > NATIVE_FRAME_BYTES) length = NATIVE_FRAME_BYTES;
+            if (length > (uintptr_t)(NATIVE_TRACE_BYTES - used))
+                length = (uintptr_t)(NATIVE_TRACE_BYTES - used);
+            const volatile unsigned char *bytes = (const volatile unsigned char *)(fp - length);
+            frame->start = used;
+            for (uintptr_t i = 0; i < length; ++i)
+                atomic_store_explicit(&trace->values[used++], bytes[i], memory_order_relaxed);
+            frame->length = (sig_atomic_t)length;
         }
         const volatile uintptr_t *record = (const volatile uintptr_t *)fp;
         uintptr_t caller = record[0];
@@ -572,6 +605,7 @@ static void capture_trace(TrapScope *scope, uintptr_t pc, uintptr_t sp, uintptr_
             break;
         }
         pc = link - 4; /* The call instruction, not the following instruction. */
+        sp = fp + 16;
         fp = caller;
     } while (1);
     trace->truncated = truncated;
@@ -598,16 +632,7 @@ static void native_fault(int sig, siginfo_t *info, void *raw_context)
     sp = uc->uc_mcontext.sp;
     fp = uc->uc_mcontext.regs[29];
 #endif
-    uintptr_t end = 0;
-    if (scope && scope->code_low) {
-        if (pc >= scope->code_low && pc < scope->code_high) end = scope->code_high;
-        if (!end && scope->loaded_code) {
-            for (CodeRange *p = atomic_load_explicit(&code_ranges, memory_order_acquire);
-                 p; p = atomic_load_explicit(&p->next, memory_order_acquire)) {
-                if (pc >= p->low && pc < p->high) { end = p->high; break; }
-            }
-        }
-    }
+    uintptr_t end = code_end(scope, pc);
     int synchronous = info && info->si_code > 0;
 
     #ifdef __APPLE__
@@ -774,8 +799,12 @@ static int try_native(BbTryHandler body, long long a, long long b, long long c,
     } else if (prior.ss_size < (size_t)MINSIGSTKSZ) return -1;
     int result = -1;
     if (acquire_fault_handlers()) {
+        trace.values = NULL;
+        if (ATOMIC_CHAR_LOCK_FREE == 2)
+            trace.values = malloc(NATIVE_TRACE_BYTES * sizeof(*trace.values));
         result = protected_call(body, a, b, c, handler, (uintptr_t)low, (uintptr_t)high,
                                 loaded_code, (uintptr_t)stack_low, (uintptr_t)stack_high, &trace);
+        free(trace.values);
         release_fault_handlers();
     }
     if (memory) {
@@ -815,6 +844,25 @@ int bbcp_kernel_trap_frame(int index, long long *pc, long long *fp)
     if (index >= active_trace->count) return active_trace->truncated ? -2 : 0;
     *pc = (long long)atomic_load_explicit(&active_trace->frames[index].pc, memory_order_relaxed);
     *fp = (long long)atomic_load_explicit(&active_trace->frames[index].fp, memory_order_relaxed);
+    return 1;
+}
+
+/* Read little-endian bytes from a copied frame. A failure leaves the
+ * destination untouched. No saved pointer is followed. */
+int bbcp_kernel_trap_value(int index, int offset, int width, long long *value)
+{
+    if (!active_trace || index < 0 || index >= active_trace->count || !value ||
+        (width != 1 && width != 2 && width != 4 && width != 8)) return 0;
+    const NativeFrame *frame = &active_trace->frames[index];
+    int length = frame->length;
+    if (offset < -length || offset > -width) return 0;
+    int start = frame->start + length + offset;
+    uint64_t bits = 0;
+    for (int i = 0; i < width; ++i) {
+        uint64_t byte = atomic_load_explicit(&active_trace->values[start + i], memory_order_relaxed);
+        bits |= byte << (8 * i);
+    }
+    memcpy(value, &bits, sizeof bits);
     return 1;
 }
 

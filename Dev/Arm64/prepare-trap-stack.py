@@ -73,7 +73,7 @@ def prepare_snapshot(source):
     return source
 
 
-def prepare(source):
+def prepare_frame_reader(source):
     source = prepare_snapshot(source)
     if "\tPROCEDURE GetTrapFrame* " in source:
         return source
@@ -99,6 +99,75 @@ def prepare(source):
 \t\tEND;
 \t\tRETURN status
 \tEND GetTrapFrame;""")
+
+
+def prepare(source):
+    source = prepare_frame_reader(source)
+    if "\tPROCEDURE GetTrapLocal* " in source:
+        return source
+
+    def add_after(anchor, code):
+        nonlocal source
+        if source.count(anchor) != 1:
+            raise ValueError(f"Kernel trap-value reader anchor changed: {anchor!r}")
+        source = source.replace(anchor, anchor + code)
+
+    add_after(
+        "nativeTrapFrame: PROCEDURE (index: INTEGER; OUT pc, fp: S.ADDRESS): INTEGER;",
+        "\n\t\tnativeTrapValue: PROCEDURE (index, offset, width: INTEGER; OUT value: LONGINT): INTEGER;",
+    )
+    add_after("\tEND InstallTrapFrames;", """
+
+\tPROCEDURE InstallTrapValues* (read: PROCEDURE (index, offset, width: INTEGER; OUT value: LONGINT): INTEGER);
+\tBEGIN
+\t\tnativeTrapValue := read
+\tEND InstallTrapValues;""")
+    add_after("\tEND GetTrapFrame;", """
+
+\t(** Enumerate the scalar OCF references of a captured hardware trap frame.
+\t    1: stored value bits, -1: named scalar without a captured value, 0: end.
+\t    Indirect VAR slots expose the name only. The address is never followed. *)
+\tPROCEDURE GetTrapLocal* (index, ordinal: INTEGER; OUT name: Utf8Name;
+\t                         OUT form: SHORTCHAR; OUT value: LONGINT): INTEGER;
+\t\tVAR m: Module; pc, fp, ref: S.ADDRESS; proc: Utf8Name;
+\t\t\tstart, limit, offset, codePos, seen, width: INTEGER; mode: SHORTCHAR;
+\tBEGIN
+\t\tname := ''; form := 0X; value := 0;
+\t\tIF (index < 0) OR (ordinal < 0) OR (nativeTrapFrame = NIL) THEN RETURN 0 END;
+\t\tIF nativeTrapFrame(index, pc, fp) # 1 THEN RETURN 0 END;
+\t\tm := modList;
+\t\tWHILE (m # NIL) & ((pc < m.code) OR (pc >= m.code + m.csize)) DO m := m.next END;
+\t\tIF (m = NIL) OR (m.refcnt < 0) OR (m.refs = 0) THEN RETURN 0 END;
+\t\tcodePos := SHORT(pc - m.code); ref := m.refs; limit := 0;
+\t\tREPEAT start := limit; GetRefProc(ref, limit, proc) UNTIL (limit = 0) OR (codePos < limit);
+\t\tIF limit = 0 THEN RETURN 0 END;
+\t\tseen := 0; S.GET(ref, mode);
+\t\tWHILE mode >= 0FDX DO
+\t\t\tINC(ref); RefCh(ref, form);
+\t\t\tIF form = 10X THEN INC(ref, 8) END;
+\t\t\tRefNum(ref, offset); RefName(ref, name);
+\t\t\tIF form <= 0AX THEN
+\t\t\t\tIF seen = ordinal THEN
+\t\t\t\t\tIF (mode # 0FDX) OR (nativeTrapValue = NIL) THEN RETURN -1 END;
+\t\t\t\t\t(* Parameter homes and FP are established before the first source reference. *)
+\t\t\t\t\tIF SourcePos(m, codePos) = SourcePos(m, start) THEN RETURN -1 END;
+\t\t\t\t\tCASE form OF
+\t\t\t\t\t| 0X, 1X, 2X, 4X: width := 1
+\t\t\t\t\t| 3X, 5X: width := 2
+\t\t\t\t\t| 6X, 7X, 9X: width := 4
+\t\t\t\t\tELSE width := 8
+\t\t\t\t\tEND;
+\t\t\t\t\tIF nativeTrapValue(index, offset, width, value) # 0 THEN RETURN 1 END;
+\t\t\t\t\tRETURN -1
+\t\t\t\tEND;
+\t\t\t\tINC(seen)
+\t\t\tEND;
+\t\t\tS.GET(ref, mode)
+\t\tEND;
+\t\tname := ''; form := 0X;
+\t\tRETURN 0
+\tEND GetTrapLocal;""")
+    return source
 
 
 if __name__ == "__main__":

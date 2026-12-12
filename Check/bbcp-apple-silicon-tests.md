@@ -434,7 +434,7 @@ variable display are not covered by this stage.
 ### ARM64 hardware trap backtraces
 
 Run this batch after applying the runtime verification, trap unwinding,
-trap-frame reader, `StdDebug` and scalar local-reference changes. The runner
+trap-frame reader, `StdDebug` and scalar trap-value changes. The runner
 uses the Apple command-line tools and libffi to build the Darwin kernel dylib.
 It rebuilds the Kernel, platform hooks and native compiler in a disposable copy.
 The two archives supply the Kernel source and editor-capable bootstrap compiler.
@@ -483,9 +483,14 @@ real GTK2/Quartz trap window. Use `--std-debug` in place of
   `StdDebug: deferred trap view, captured frame text and recovery after failed open OK`.
   Its intentional `HALT(88)` in the window-open hook appears in the
   terminal log.
+- [ ] The text-model check also prints
+  `StdDebug: saved scalar locals and parameters displayed`.
 - [ ] The GTK trap window displays `TRAP 77` and the
-  `NativeStdDebugProbe.Leaf`, `Middle` and `Entry` frames at offsets 96,
-  141 and 208. Verify that the window fits on screen. Close the window
+  `NativeStdDebugProbe.Leaf`, `Middle` and `Entry` frames at offsets 290,
+  375 and 459. In Leaf, check `input = -123456`, `flag = TRUE`, `ratio = 1.25`,
+  `small = -21`, `tag = U+03A9`, `wide = 4294967298` and
+  `indirect = <unavailable>`. In Middle, check `caller = -9876`.
+  Verify that the window fits on screen. Close the window
   and confirm that the terminal prints
   `StdDebug: trap window closed`.
 - [ ] The runner exits zero with `Native ARM64 language regression suite passed`.
@@ -493,6 +498,6 @@ real GTK2/Quartz trap window. Use `--std-debug` in place of
   dyld, signing, or backtrace error. The strict runner fails if the snapshot
   is unavailable, the frames or offsets differ, or recovery fails.
 
-Physical macOS verification is pending. The trap window shows captured
-procedure names and source offsets. Scalar local metadata is verified in
-live frames. Reading saved local values after a hardware trap is pending.
+Physical macOS verification is pending. The trap window shows scalar
+values copied before hardware-trap recovery. The copied bytes are bounded
+per frame and per trap. Indirect `VAR` parameters display as unavailable.

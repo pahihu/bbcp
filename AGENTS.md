@@ -1290,4 +1290,14 @@ temporary C structs) when changing metadata. For the currently selected
   Kernel reference reader. The language runner's `--rebuild-debug-compiler`
   option rebuilds the native backend twice against the editor-capable
   debug-refs candidate and checks the metadata against live frame slots.
-  Descriptor-bearing locals and post-unwind local values remain pending.
+  Descriptor-bearing locals remain pending.
+
+- The ARM64 hardware trap snapshot copies up to 1024 bytes below each
+  validated generated-code frame pointer, with an 8192-byte budget per
+  trap. The signal handler uses preallocated storage. The Kernel reads
+  scalar bits through bounded FP-relative offsets and suppresses values
+  before the first source reference. The viewer formats values during
+  reporting and queues the resulting text for later display. Indirect
+  VAR slots expose their names as unavailable. Run the native trap test
+  for frame/total byte limits and the language runner with
+  `--rebuild-debug-compiler --std-debug-window` for rendered values.

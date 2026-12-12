@@ -3,7 +3,7 @@ IMPORT NativeTestFonts, SYSTEM, Kernel, Dialog, Services, StdDebug, Views, Files
  Converters, Documents, TextViews, NativeStdDebugProbe, Log := DevCompilerLog;
 
 TYPE Hook = POINTER TO RECORD (Views.ViewHook) END;
-VAR opened: INTEGER; completed: BOOLEAN;
+VAR opened, checked: INTEGER; completed, values: BOOLEAN;
 
 PROCEDURE (h: Hook) OldView(loc: Files.Locator; VAR name: Files.Name;
  VAR conv: Converters.Converter): Views.View;
@@ -28,7 +28,8 @@ BEGIN
  ASSERT((title = expected) & (loc = NIL) & (conv = NIL) & (name = ""));
  ASSERT(asAux & allowDuplicates & neverDirty & ~asTool & ~noResize);
  INC(opened);
- NativeStdDebugProbe.CheckText(textView(TextViews.View).ThisModel());
+ NativeStdDebugProbe.CheckText(textView(TextViews.View).ThisModel(), values);
+ INC(checked);
  IF opened = 1 THEN HALT(88) END
 END Open;
 
@@ -47,19 +48,25 @@ BEGIN
  Kernel.Collect;
  completed := FALSE;
  Kernel.Try(Step, 0, 0, 0);
- ASSERT(completed & (opened = 1));
+ ASSERT(completed & (opened = 1) & (checked = 1));
  (* The failed open must clear the guard so the next trap can be reported. *)
  NativeStdDebugProbe.Trigger;
  ASSERT(opened = 1);
  Kernel.Collect;
  completed := FALSE;
  Kernel.Try(Step, 0, 0, 0);
- IF ~completed OR (opened # 2) THEN
+ IF ~completed OR (opened # 2) OR (checked # 2) THEN
   Log.String("StdDebug: second open failed, opens = "); Log.Int(opened); Log.Ln;
   Kernel.Quit(1)
  END;
  Views.SetViewHook(NIL);
  Log.String("StdDebug: deferred trap view, captured frame text and recovery after failed open OK"); Log.Ln
 END Run;
+
+PROCEDURE RunValues*;
+BEGIN
+ values := TRUE; Run;
+ Log.String("StdDebug: saved scalar locals and parameters displayed"); Log.Ln
+END RunValues;
 
 END NativeStdDebug.

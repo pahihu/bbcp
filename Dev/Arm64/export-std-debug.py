@@ -21,7 +21,7 @@ def procedure(name):
 # uses live frame addresses and cannot run on an unwound hardware stack.
 header = source[:source.index("\tIMPORT ")]
 declarations = """\tIMPORT SYSTEM, Kernel, Strings, Fonts, Services, Ports, Views, Dialog, Containers,
-\t\tTextModels, TextMappers, TextViews, TextRulers, Librarian, Documents;
+\t\tTextModels, TextMappers, TextViews, TextRulers, Librarian, Documents, Utf;
 
 \tTYPE
 \t\tAction = POINTER TO RECORD (Services.Action)
@@ -29,6 +29,50 @@ declarations = """\tIMPORT SYSTEM, Kernel, Strings, Fonts, Services, Ports, View
 \t\tEND;
 
 \tVAR out: TextMappers.Formatter;
+"""
+
+locals = """\tPROCEDURE Signed (value, modulus: LONGINT): LONGINT;
+\tBEGIN
+\t\tIF value >= modulus DIV 2 THEN RETURN value - modulus END;
+\t\tRETURN value
+\tEND Signed;
+
+\tPROCEDURE WriteLocalValue (form: SHORTCHAR; value: LONGINT);
+\tBEGIN
+\t\tCASE form OF
+\t\t| 0X, 4X: out.WriteInt(Signed(value, 256))
+\t\t| 1X: IF value = 0 THEN out.WriteString("FALSE") ELSE out.WriteString("TRUE") END
+\t\t| 2X, 3X:
+\t\t\tout.WriteString("U+");
+\t\t\tout.WriteIntForm(value, TextMappers.hexadecimal, 4, "0", TextMappers.hideBase)
+\t\t| 5X: out.WriteInt(Signed(value, 65536))
+\t\t| 6X: out.WriteInt(Signed(value, 100000000L))
+\t\t| 7X: out.WriteReal(LONG(SYSTEM.VAL(SHORTREAL, SHORT(Signed(value, 100000000L)))))
+\t\t| 8X: out.WriteReal(SYSTEM.VAL(REAL, value))
+\t\t| 9X: out.WriteSet(SYSTEM.VAL(SET, SHORT(Signed(value, 100000000L))))
+\t\t| 0AX: out.WriteInt(value)
+\t\tEND
+\tEND WriteLocalValue;
+
+\tPROCEDURE ShowLocals (frame: INTEGER);
+\t\tCONST displayLimit = 32;
+\t\tVAR index, status, res: INTEGER; raw: Kernel.Utf8Name; name: Kernel.Name;
+\t\t\tform: SHORTCHAR; value: LONGINT;
+\tBEGIN
+\t\tindex := 0;
+\t\tstatus := Kernel.GetTrapLocal(frame, index, raw, form, value);
+\t\tWHILE (status # 0) & (index < displayLimit) DO
+\t\t\tUtf.Utf8ToString(raw, name, res);
+\t\t\tout.WriteString("    "); out.WriteString(name); out.WriteString(" = ");
+\t\t\tIF status = 1 THEN WriteLocalValue(form, value)
+\t\t\tELSE out.WriteString("<unavailable>")
+\t\t\tEND;
+\t\t\tout.WriteLn;
+\t\t\tINC(index);
+\t\t\tstatus := Kernel.GetTrapLocal(frame, index, raw, form, value)
+\t\tEND;
+\t\tIF status # 0 THEN out.WriteString("    ... more locals"); out.WriteLn END
+\tEND ShowLocals;
 """
 
 stack = """\tPROCEDURE ShowStack;
@@ -48,7 +92,7 @@ stack = """\tPROCEDURE ShowStack;
 \t\t\t\tIF proc # "" THEN out.WriteChar("."); out.WriteString(proc) END
 \t\t\tEND;
 \t\t\tIF pos >= 0 THEN out.WriteString(" [@="); out.WriteInt(pos); out.WriteChar("]") END;
-\t\t\tout.WriteLn;
+\t\t\tout.WriteLn; ShowLocals(index);
 \t\t\tINC(index);
 \t\t\tstatus := Kernel.GetTrapFrame(index, module, proc, pos)
 \t\tEND;
@@ -107,7 +151,7 @@ open_viewer = procedure("OpenViewer").replace(
 
 parts = [
     header, declarations, procedure("NewRuler"), open_viewer,
-    procedure("WriteHex"), procedure("OutString"), stack, action, trap_message,
+    procedure("WriteHex"), procedure("OutString"), locals, stack, action, trap_message,
     procedure("OutAdr"), procedure("Trap"),
     "BEGIN\n\tKernel.InstallTrapViewer(Trap);\nEND StdDebug.\n",
 ]
