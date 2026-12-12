@@ -1250,9 +1250,8 @@ temporary C structs) when changing metadata. For the currently selected
   independently. BEGIN and CLOSE have their own procedure records.
   NativeDebugRefs in run-native-options uses Kernel.GetRefProc and
   Kernel.SourcePos on a dynamically loaded module and locates the real
-  instruction encoding of HALT(77). Local/parameter references, qualified
-  nested/method names, trap-view integration and metadata option flags
-  remain future work; do not emit inaccurate frame offsets.
+  instruction encoding of HALT(77). Qualified nested/method names and
+  metadata option flags remain pending.
 
 - ARM64 hardware trap reports snapshot up to 64 frame PCs and frame
   addresses inside the active protected call before siglongjmp. The
@@ -1284,3 +1283,11 @@ temporary C structs) when changing metadata. For the currently selected
   The shared ARM64 StdWindows export converts scrollbar thickness from
   document units to pixels when sizing a window. The GTK witness checks
   the resulting window against the screen dimensions.
+
+- ARM64 procedure reference records include primitive scalar locals and
+  parameters. Emit the original Var and VarPar record encodings with
+  offsets relative to the allocator's actual FP base. Use the existing
+  Kernel reference reader. The language runner's `--rebuild-debug-compiler`
+  option rebuilds the native backend twice against the editor-capable
+  debug-refs candidate and checks the metadata against live frame slots.
+  Descriptor-bearing locals and post-unwind local values remain pending.

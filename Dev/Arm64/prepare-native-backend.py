@@ -70,9 +70,13 @@ def prepare(s, editor=False):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        raise SystemExit("Usage: prepare-native-backend.py input.cp output.cp")
-    out = Path(sys.argv[2])
+    args = sys.argv[1:]
+    force_editor = args[:1] == ["--editor"]
+    if force_editor:
+        args = args[1:]
+    if len(args) != 2:
+        raise SystemExit("Usage: prepare-native-backend.py [--editor] input.cp output.cp")
+    source, out = map(Path, args)
     cpm = out.with_name("CPM.cp")
-    editor = cpm.exists() and "PROCEDURE InitText*" in cpm.read_text()
-    out.write_text(prepare(Path(sys.argv[1]).read_text(), editor))
+    editor = force_editor or (cpm.exists() and "PROCEDURE InitText*" in cpm.read_text())
+    out.write_text(prepare(source.read_text(), editor))

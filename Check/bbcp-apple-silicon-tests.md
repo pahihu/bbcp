@@ -434,11 +434,11 @@ variable display are not covered by this stage.
 ### ARM64 hardware trap backtraces
 
 Run this batch after applying the runtime verification, trap unwinding,
-trap-frame reader and `StdDebug` changes. The runner builds the Darwin kernel dylib with the
-Apple command-line tools and libffi, then recompiles and relinks the Kernel and
-Darwin platform hooks in a disposable copy. The two archives supply the Kernel
-source and the bootstrap compiler. The batch needs Python 3 and `pkg-config`
-for the libffi build, and can run without opening the GTK desktop.
+trap-frame reader, `StdDebug` and scalar local-reference changes. The runner
+uses the Apple command-line tools and libffi to build the Darwin kernel dylib.
+It rebuilds the Kernel, platform hooks and native compiler in a disposable copy.
+The two archives supply the Kernel source and editor-capable bootstrap compiler.
+The build needs Python 3 and `pkg-config`.
 If libffi is installed through Homebrew and `pkg-config --exists libffi` fails,
 set `PKG_CONFIG_PATH` to include `$(brew --prefix libffi)/lib/pkgconfig`.
 
@@ -460,11 +460,16 @@ real GTK2/Quartz trap window. Use `--std-debug` in place of
     sw_vers
     Check/DarwinArm64/run-native-language --require-trap-stack \
       --rebuild-trap-runtime "$trap_test_dir/image/Kernel.cp" \
+      --rebuild-debug-compiler \
       --std-debug-window "$trap_test_dir/BlackBox-debug-refs-candidate.app"
   } 2>&1 | tee "$trap_test_dir/native-trap-stack.log"
 )
 ```
 
+- [ ] The native compiler rebuilds and relinks twice. The language batch prints
+  `Debug locals: scalar reference forms, live FP offsets and nested scopes OK`.
+  It uses the original Kernel reference reader to check the OCF records
+  against live parameter and local addresses.
 - [ ] The intentional `HALT(77)` reports `NativeTrapStack.Leaf` at source
   offset 362, `NativeTrapStack.Middle` at 407, and `NativeTrapStack.Entry`
   at 469, in that order. PC and FP addresses vary by run. The report header
@@ -488,5 +493,6 @@ real GTK2/Quartz trap window. Use `--std-debug` in place of
   dyld, signing, or backtrace error. The strict runner fails if the snapshot
   is unavailable, the frames or offsets differ, or recovery fails.
 
-Physical macOS verification is pending. This window shows captured
-procedure names and source offsets. Local-variable inspection is pending.
+Physical macOS verification is pending. The trap window shows captured
+procedure names and source offsets. Scalar local metadata is verified in
+live frames. Reading saved local values after a hardware trap is pending.

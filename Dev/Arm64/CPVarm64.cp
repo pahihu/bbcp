@@ -34,7 +34,7 @@ MODULE DevCPVarm64;
 			obj: T.Object; site, offset: INTEGER; next: CodeRef
 		END;
 		DebugRef = POINTER TO RECORD
-			site, pos: INTEGER; name: T.String; next: DebugRef
+			site, pos, frameBase: INTEGER; name: T.String; scope: T.Object; next: DebugRef
 		END;
 		CaseBranch = POINTER TO RECORD
 			node: T.Node; target: INTEGER; next: CaseBranch
@@ -1896,7 +1896,13 @@ MODULE DevCPVarm64;
 			returnLabel := C.NewLabel(code); Statements(info.node.right,-1);
 			IF failed THEN StdLog.String("in procedure "); StdLog.String(LONG(p.name^)); StdLog.Ln; RETURN END;
 			IF p.typ.form # T.NoTyp THEN C.Emit(code,L.Trap(131)) END;
-			C.Bind(code,returnLabel); C.FinishAllocator(alloc); DebugMark(0,p.name); info := info.next
+			C.Bind(code,returnLabel); C.FinishAllocator(alloc);
+			IF objectMode THEN
+				DebugMark(0,p.name);
+				debugLast.scope := p.scope.right;
+				debugLast.frameBase := C.LocalOffset(alloc,0)
+			END;
+			info := info.next
 		END;
 		IF objectMode THEN
 			FOR i := 1 TO T.nofGmod-1 DO
@@ -1912,6 +1918,30 @@ MODULE DevCPVarm64;
 		END
 	END Generate;
 
+	PROCEDURE OutLocalRefs (o: T.Object; frameBase: INTEGER);
+	(* Use the original CPE variable record format for primitive frame slots.
+	   Scope stores offsets from the locals base; Kernel expects FP-relative offsets. *)
+		CONST char16Ref = 3; int64Ref = 10; removed = 4;
+		VAR form: INTEGER;
+	BEGIN
+		IF o = NIL THEN RETURN END;
+		OutLocalRefs(o.left,frameBase);
+		IF (o.mode IN {var,varPar}) & (o.history # removed) & (o.name[0] # "@") THEN
+			form := o.typ.form;
+			IF form IN {T.Byte .. T.Set,T.Char16,T.Int64} THEN
+				IF o.mode = var THEN DevCPM.ObjW(0FDX) ELSE DevCPM.ObjW(0FFX) END;
+				IF form = T.Char16 THEN form := char16Ref
+				ELSIF form = T.Int64 THEN form := int64Ref
+				ELSIF form < T.Int8 THEN DEC(form)
+				END;
+				DevCPM.ObjW(SHORT(CHR(form)));
+				DevCPM.ObjWNum(frameBase+o.adr);
+				DevCPM.ObjWBytes(o.name^,LEN(o.name^$)+1)
+			END
+		END;
+		OutLocalRefs(o.right,frameBase)
+	END OutLocalRefs;
+
 	PROCEDURE EmitObject;
 		VAR i: INTEGER; ref: CodeRef; d: DebugRef;
 	BEGIN
@@ -1922,7 +1952,10 @@ MODULE DevCPVarm64;
 			d := debugFirst;
 			FOR i := 0 TO C.Count(code) DO
 				WHILE (d # NIL) & (d.site = 4*i) DO
-					IF d.name # NIL THEN E.OutRefName(d.name^) ELSE E.OutSourceRef(d.pos) END;
+					IF d.name # NIL THEN
+						E.OutRefName(d.name^); OutLocalRefs(d.scope,d.frameBase)
+					ELSE E.OutSourceRef(d.pos)
+					END;
 					d := d.next
 				END;
 				IF i < C.Count(code) THEN E.GenWord(C.WordAt(code,i)) END
