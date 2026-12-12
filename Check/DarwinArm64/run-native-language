@@ -3,7 +3,16 @@
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
-[ "$#" = 1 ] || { echo "Usage: $0 prepared-image-or-application.app" >&2; exit 2; }
+usage() {
+    echo "Usage: $0 [--require-trap-stack] prepared-image-or-application.app" >&2
+    exit 2
+}
+require_trap_stack=0
+if [ "${1:-}" = --require-trap-stack ]; then
+    require_trap_stack=1
+    shift
+fi
+[ "$#" = 1 ] || usage
 source=$(CDPATH= cd -- "$1" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -14,7 +23,8 @@ if [ -d "$source/Contents/Resources/BlackBox" ]; then
 else
     cp -R "$source" "$image"
 fi
-modules="NativeControlFlow NativeCase NativePrimitives NativeArrays NativeTypes NativeGuards NativeCallbacks NativeIndirect NativeHeap NativeMethods NativeLanguageBatch NativeLanguageTraps DirectCompound DirectParams DirectStrings NativeLanguageNumeric"
+ulimit -c 0
+modules="NativeControlFlow NativeCase NativePrimitives NativeArrays NativeTypes NativeGuards NativeCallbacks NativeIndirect NativeHeap NativeMethods NativeLanguageBatch NativeLanguageTraps DirectCompound DirectParams DirectStrings NativeLanguageNumeric NativeGCRoots NativeLifeState NativeLifePlugin NativeModuleLifetime NativeNegativeDiagnostics NativeDebugRefs NativeTrapStack"
 for m in $modules; do cp "$tests/$m.cp" "$image/"; done
 case "$(uname -s):$(uname -m)" in
  Darwin:arm64)
@@ -52,11 +62,36 @@ prepare
 set --
 for m in $modules; do set -- "$@" "$m.cp"; done
 run 0 compile "$@"
+compiled="$image"
+missing_trap_stack=0
 for mode in 0 1; do
     if [ "$mode" = 1 ] && [ "$(uname -s)" != Linux ]; then continue; fi
+    image="$work/mapping-$mode"
+    cp -R "$compiled" "$image"
     run "$mode" NativeControlFlow Run
     run "$mode" NativeLanguageBatch Run
     run "$mode" NativeLanguageTraps Run
     run "$mode" NativeLanguageNumeric Run
+    run "$mode" NativeGCRoots Run
+    run "$mode" NativeModuleLifetime Run
+    run "$mode" NativeNegativeDiagnostics Run
+    run "$mode" NativeDebugRefs Run
+    if ! run "$mode" NativeTrapStack Run > "$work/trap.log" 2>&1; then
+        cat "$work/trap.log"
+        exit 1
+    fi
+    cat "$work/trap.log"
+    if python3 "$tests/check-trap-stack.py" "$image/NativeTrapStack.cp" "$work/trap.log"; then
+        :
+    else
+        status=$?
+        if [ "$status" != 3 ]; then exit "$status"; fi
+        missing_trap_stack=1
+    fi
 done
-echo "Native ARM64 language regression suite passed"
+if [ "$missing_trap_stack" = 1 ]; then
+    if [ "$require_trap_stack" = 1 ]; then exit 1; fi
+    echo "Native ARM64 language regressions passed with trap stack unwinding unavailable"
+else
+    echo "Native ARM64 language regression suite passed"
+fi
