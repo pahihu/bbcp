@@ -9,6 +9,9 @@ List of supported operating systems:
 * FreeBSD (amd64, i386)
 * NetBSD (i386)
 
+macOS on Apple Silicon (arm64) is available as a development port on the
+`64bit` branch. See [the macOS build and test status](#macos-on-apple-silicon-arm64).
+
 Tested on:
 * Windows XP, 7, 10, 11
 * GNU/Linux:
@@ -159,12 +162,33 @@ That rebuild uses the x64 compiler throughout. The x64 build includes the
 Windows IDE and command-line compiler. The legacy `Com`, `Ctl`, and `Ole`
 subsystems require 32-bit COM interface support.
 
-#### Apple Silicon cross-compiler and native modules
+#### macOS on Apple Silicon (arm64)
 
-The [ARM64 C backend](Dev/Arm64/README.md) cross-compiles standalone
-Component Pascal programs and loadable modules for macOS from the Linux
-amd64 interpreter. The Darwin host includes a native OCF loader, a CLI, and
-a GTK 2 shell with a BlackBox text document editor.
+The native Component Pascal compiler generates AArch64 code, loads OCF
+modules through the native runtime, and can rebuild itself. The command-line
+compiler and linker can produce a second-generation ARM64 Mach-O executable.
+The GUI candidate uses the shared BlackBox GTK 2 backend with Quartz and
+includes the document editor and native editor compiler commands.
+
+To try the staged application bundle, run these commands from the repository
+root on Apple Silicon with the Apple command-line tools, libffi and an ARM64
+GTK 2 Quartz stack installed:
+
+```sh
+tar -xzf Check/bbcp-arm64-application-candidate.tar.gz
+Dev/Arm64/build-application --finish "$PWD/BlackBox-candidate.app"
+open "$PWD/BlackBox-candidate.app"
+```
+
+Apple Silicon checks have passed for GTK drawing and native trap backtraces,
+including tagged-pointer values and fixed-array previews in the Quartz trap
+window. Scalar record-field previews have passed under Linux ARM64/QEMU and
+still need a hardware run on macOS. Broader interactive GUI coverage,
+including cross-application clipboard use and drag-and-drop, is tracked in
+the [Apple Silicon test runbook](Check/bbcp-apple-silicon-tests.md).
+
+See the [ARM64 developer notes](Dev/Arm64/README.md) for bootstrap and
+cross-compilation details.
 
 ## Install
 
