@@ -1955,7 +1955,9 @@ MODULE DevCPVarm64;
 		OutLocalRefs(o.left,slot,frameBase,packedRefs);
 		IF (o.mode IN {var,varPar}) &
 			((o.typ.form IN {T.Byte .. T.Set,T.Char16,T.Int64,T.ProcTyp}) OR
-			(o.typ.form = T.Pointer) & (packedRefs OR (o.typ = T.anyptrtyp) OR (o.typ = T.sysptrtyp) OR o.typ.untagged)) THEN
+			(o.typ.form = T.Pointer) & (packedRefs OR (o.typ = T.anyptrtyp) OR (o.typ = T.sysptrtyp) OR o.typ.untagged) OR
+			packedRefs & (o.typ.comp = arr) & ~o.typ.untagged &
+				(o.typ.BaseTyp.form IN {T.Byte .. T.Set,T.Char16,T.Int64})) THEN
 			(* CPE expects FP-relative offsets. Pass a detached symbol so the
 			   original tree retains its allocator offsets. *)
 			slot.mode := o.mode; slot.history := o.history; slot.name := o.name;
@@ -1967,11 +1969,12 @@ MODULE DevCPVarm64;
 
 	PROCEDURE EmitObject;
 		VAR i: INTEGER; ref: CodeRef; d: DebugRef; slot: T.Object;
-			loader: Kernel.Module; packedRefs: BOOLEAN;
+			loader: Kernel.Module; packedRefs: BOOLEAN; options: SET;
 	BEGIN
 		loader := Kernel.ThisLoadedMod("StdLoader");
 		packedRefs := (loader # NIL) & (Kernel.ThisObject(loader,"SupportsPackedDebugRefs") # NIL);
-		E.Init(processor,{3,4,6}); E.dsize := globals; E.closeLbl := closeOffset;
+		options := {3,4,6}; IF packedRefs THEN INCL(options,5) END;
+		E.Init(processor,options); E.dsize := globals; E.closeLbl := closeOffset;
 		DevCPM.NewObj(T.SelfName);
 		IF DevCPM.noerr THEN
 			E.OutHeader; slot := T.NewObj(); slot.mnolev := 1;

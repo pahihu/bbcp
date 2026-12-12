@@ -873,12 +873,15 @@ int bbcp_kernel_trap_value(int index, int offset, int width, long long *value)
 
 /* Use the saved address only as a key into this snapshot. Restrict
  * lookups to the requesting frame and its callers. */
-int bbcp_kernel_trap_indirect(int index, int offset, int width, long long *value)
+int bbcp_kernel_trap_indirect_at(int index, int offset, int displacement, int width,
+                                 long long *value)
 {
     long long saved_address;
-    if (!value || !valid_trap_width(width) ||
+    if (!value || displacement < 0 || !valid_trap_width(width) ||
         !bbcp_kernel_trap_value(index, offset, 8, &saved_address)) return 0;
     uintptr_t target = (uintptr_t)(uint64_t)saved_address;
+    if (target == 0 || target > UINTPTR_MAX - (uintptr_t)displacement) return 0;
+    target += (uintptr_t)displacement;
     for (int i = index; i < active_trace->count; ++i) {
         const NativeFrame *frame = &active_trace->frames[i];
         uintptr_t fp = atomic_load_explicit(&frame->fp, memory_order_relaxed);
@@ -888,6 +891,11 @@ int bbcp_kernel_trap_indirect(int index, int offset, int width, long long *value
             return bbcp_kernel_trap_value(i, -(int)distance, width, value);
     }
     return 0;
+}
+
+int bbcp_kernel_trap_indirect(int index, int offset, int width, long long *value)
+{
+    return bbcp_kernel_trap_indirect_at(index, offset, 0, width, value);
 }
 
 int bbcp_kernel_try_address(long long body, long long a, long long b, long long c,

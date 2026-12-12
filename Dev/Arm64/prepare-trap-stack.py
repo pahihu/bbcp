@@ -223,7 +223,7 @@ def prepare_address_reader(source):
     return source
 
 
-def prepare(source):
+def prepare_packed_reader(source):
     source = prepare_address_reader(source)
     marker = "(* Read the full LP64 descriptor address and its id. *)"
     if marker in source:
@@ -254,6 +254,97 @@ def prepare(source):
 \t\t\t\tINC(ref, 2); RefNum(ref, offset); RefName(ref, name)
 \t\t\tEND;""")
     replace("(form = 20X) OR (form = 22X) THEN", "(form = 13X) OR (form = 20X) OR (form = 22X) THEN")
+    return source
+
+
+def prepare(source):
+    if "\tPROCEDURE GetTrapArray* " in source:
+        return source
+    source = prepare_packed_reader(source)
+
+    def replace(old, new):
+        nonlocal source
+        if source.count(old) != 1:
+            raise ValueError(f"Kernel array snapshot anchor changed: {old!r}")
+        source = source.replace(old, new)
+
+    declaration = "nativeTrapIndirect: PROCEDURE (index, offset, width: INTEGER; OUT value: LONGINT): INTEGER;"
+    replace(declaration, declaration + """
+\t\tnativeTrapIndirectAt: PROCEDURE (index, offset, displacement, width: INTEGER; OUT value: LONGINT): INTEGER;""")
+    replace("\tEND InstallTrapIndirect;", """\tEND InstallTrapIndirect;
+
+\tPROCEDURE InstallTrapIndirectAt* (read: PROCEDURE (index, offset, displacement, width: INTEGER; OUT value: LONGINT): INTEGER);
+\tBEGIN
+\t\tnativeTrapIndirectAt := read
+\tEND InstallTrapIndirectAt;""")
+    start = source.index("\t(** Enumerate scalar and address OCF references")
+    end = source.index("\tEND GetTrapLocal;", start) + len("\tEND GetTrapLocal;")
+    body = source[source.index("\tBEGIN\n", start):end]
+    body = body.replace("name := ''; form := 0X; value := 0;", "name := ''; form := 0X; offset := 0; mode := 0X; desc := NIL;")
+    body = body.replace("(form = 13X) OR", "(form = 12X) OR (form = 13X) OR")
+    values = body.index("\t\t\t\t\tCASE form OF")
+    resume = body.index("\n\t\t\t\tEND;", values)
+    body = body[:values] + "\t\t\t\t\tRETURN 1" + body[resume:]
+    body = body.replace("END GetTrapLocal;", "END FindTrapLocal;")
+    source = source[:start] + """\tPROCEDURE FindTrapLocal (index, ordinal: INTEGER; OUT name: Utf8Name;
+\t                         OUT form, mode: SHORTCHAR; OUT offset: INTEGER; OUT desc: Type): INTEGER;
+\t\tVAR m: Module; pc, fp, ref: S.ADDRESS; proc: Utf8Name;
+\t\t\tstart, limit, codePos, seen: INTEGER; kind: SHORTCHAR;
+""" + body + """
+
+\tPROCEDURE TrapValueWidth (form: SHORTCHAR): INTEGER;
+\tBEGIN
+\t\tCASE form OF
+\t\t| 0X, 1X, 2X, 4X: RETURN 1
+\t\t| 3X, 5X: RETURN 2
+\t\t| 6X, 7X, 9X, 22X: RETURN 4
+\t\tELSE RETURN 8
+\t\tEND
+\tEND TrapValueWidth;
+
+\t(** Enumerate captured locals. For form 12X use GetTrapArray to read elements.
+\t    1: value or array, -1: named local without a captured value, 0: end. *)
+\tPROCEDURE GetTrapLocal* (index, ordinal: INTEGER; OUT name: Utf8Name;
+\t                         OUT form: SHORTCHAR; OUT value: LONGINT): INTEGER;
+\t\tVAR mode: SHORTCHAR; offset, width, status: INTEGER; desc: Type;
+\tBEGIN
+\t\tvalue := 0; status := FindTrapLocal(index, ordinal, name, form, mode, offset, desc);
+\t\tIF (status # 1) OR (form = 12X) THEN RETURN status END;
+\t\twidth := TrapValueWidth(form);
+\t\tIF (mode = 0FDX) & (nativeTrapValue # NIL) THEN
+\t\t\tIF nativeTrapValue(index, offset, width, value) # 0 THEN RETURN 1 END
+\t\tELSIF (mode = 0FFX) & (nativeTrapIndirect # NIL) THEN
+\t\t\tIF nativeTrapIndirect(index, offset, width, value) # 0 THEN RETURN 1 END
+\t\tEND;
+\t\tRETURN -1
+\tEND GetTrapLocal;
+
+\t(** Read a prefix of a one-dimensional fixed scalar array. count is the
+\t    declared length. Only elements in available have captured values. *)
+\tPROCEDURE GetTrapArray* (index, ordinal: INTEGER; OUT elementForm: SHORTCHAR;
+\t                         OUT values: ARRAY OF LONGINT; OUT available: SET; OUT count: INTEGER): BOOLEAN;
+\t\tVAR name: Utf8Name; form, mode: SHORTCHAR; offset, width, pos, i, status: INTEGER;
+\t\t\tdesc: Type; base, element: S.ADDRESS;
+\tBEGIN
+\t\tcount := 0; available := {}; elementForm := 0X;
+\t\tIF (FindTrapLocal(index, ordinal, name, form, mode, offset, desc) # 1) OR (form # 12X) THEN RETURN FALSE END;
+\t\tbase := S.VAL(S.ADDRESS, desc);
+\t\tIF (base <= 0) OR (base > MAX(S.ADDRESS) - 31) OR ~IsReadable(base, base + 31) THEN RETURN FALSE END;
+\t\tIF (desc.id DIV 16 MOD 16 # 0) OR (desc.size <= 0) THEN RETURN FALSE END;
+\t\telement := S.VAL(S.ADDRESS, desc.base[0]);
+\t\tIF (element < 0) OR ((element > 10) & (element # 34)) THEN RETURN FALSE END;
+\t\tcount := desc.size; elementForm := SHORT(CHR(SHORT(element))); width := TrapValueWidth(elementForm);
+\t\tFOR i := 0 TO MIN(MIN(count, LEN(values)), 32) - 1 DO
+\t\t\tpos := i * width; status := 0;
+\t\t\tIF (mode = 0FDX) & (nativeTrapValue # NIL) & (offset <= -pos) THEN
+\t\t\t\tstatus := nativeTrapValue(index, offset + pos, width, values[i])
+\t\t\tELSIF (mode = 0FFX) & (nativeTrapIndirectAt # NIL) THEN
+\t\t\t\tstatus := nativeTrapIndirectAt(index, offset, pos, width, values[i])
+\t\t\tEND;
+\t\t\tIF status # 0 THEN INCL(available, i) ELSE values[i] := 0 END
+\t\tEND;
+\t\tRETURN TRUE
+\tEND GetTrapArray;""" + source[end:]
     return source
 
 

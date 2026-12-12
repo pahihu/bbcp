@@ -55,6 +55,7 @@ long long bbcp_bootstrap_symbol(const char *library, const char *symbol)
     ENTRY(bbcp_kernel_trap_frame)
     ENTRY(bbcp_kernel_trap_value)
     ENTRY(bbcp_kernel_trap_indirect)
+    ENTRY(bbcp_kernel_trap_indirect_at)
     ENTRY(bbcp_kernel_raise)
 #undef ENTRY
     return 0;

@@ -1286,17 +1286,18 @@ temporary C structs) when changing metadata. For the currently selected
   document units to pixels when sizing a window. The GTK witness checks
   the resulting window against the screen dimensions.
 
-- ARM64 procedure reference records include primitive scalars, pointers and
-  procedure variables. Use CPE's existing Var and VarPar records with
+- ARM64 procedure reference records include primitive scalars, pointers,
+  procedure variables and one-dimensional fixed scalar arrays. Use CPE's
+  existing Var and VarPar records with
   offsets relative to the allocator's actual FP base. Emit tagged-pointer
-  records when the loaded StdLoader supports packed descriptor fixups.
+  and fixed-array records when the loaded StdLoader supports packed descriptor fixups.
   The loader permits an unaligned absolute write only at a descriptor slot
   found by parsing the bounded OCF reference table. Keep the existing size,
   alignment and sentinel checks elsewhere. The Kernel reads the full LP64
   descriptor address. Use `--rebuild-debug-loader` with the prepared
   `Loader.cp` and `--rebuild-debug-compiler` to test packed records, then
-  repeat with the legacy loader to check the bootstrap path. Aggregate
-  locals remain pending.
+  repeat with the legacy loader to check the bootstrap path. Records,
+  open arrays and nested arrays remain pending.
 
 - The ARM64 hardware trap snapshot copies up to 1024 bytes below each
   validated generated-code frame pointer, with an 8192-byte budget per
@@ -1307,6 +1308,10 @@ temporary C structs) when changing metadata. For the currently selected
   VAR address is a lookup key into the same snapshot. Require a whole
   value in the requesting frame or a caller's frame and read the copy.
   Display captured pointer and procedure values as NIL or hexadecimal.
+  For fixed arrays, use the descriptor's declared length and element width.
+  The viewer previews up to eight elements and leaves uncaptured elements
+  unavailable. Reads through VAR arrays use the saved base plus the
+  element displacement as a key into the same snapshot.
   Never dereference a saved address. Run the native trap test for byte
   limits and address lookup, and the language runner with
   `--rebuild-debug-compiler --std-debug-window` for rendered values.

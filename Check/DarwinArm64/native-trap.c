@@ -100,6 +100,9 @@ static void report(void)
     } else if (want_values == 3) {
         long long value = -1;
         assert(bbcp_kernel_trap_indirect(0,-8,4,&value) && value==0x3210);
+        assert(bbcp_kernel_trap_indirect_at(0,-8,1,1,&value) && value==0x32);
+        assert(!bbcp_kernel_trap_indirect_at(0,-8,-1,1,&value) && value==0x32);
+        assert(!bbcp_kernel_trap_indirect_at(0,-16,4,8,&value) && value==0x32);
         assert(bbcp_kernel_trap_indirect(0,-32,8,&value) && value==0x7654);
         assert(!bbcp_kernel_trap_indirect(0,-16,8,&value)); /* crosses FP */
         assert(!bbcp_kernel_trap_indirect(0,-24,8,&value)); /* beyond budget */

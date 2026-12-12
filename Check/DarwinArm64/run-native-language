@@ -41,7 +41,7 @@ modules="NativeControlFlow NativeCase NativePrimitives NativeArrays NativeTypes 
 # The candidate seed may predate the public trap-frame reader.
 if [ -n "$kernel_source" ]; then modules="$modules NativeTrapViewerFrames"; fi
 if [ "$debug_compiler" = yes ]; then modules="$modules NativeDebugLocals"; fi
-if [ -n "$loader_source" ]; then modules="$modules NativePackedDebugRefs"; fi
+if [ -n "$loader_source" ]; then modules="$modules NativePackedDebugRefs NativeTrapArrays"; fi
 for m in $modules; do cp "$tests/$m.cp" "$image/"; done
 case "$(uname -s):$(uname -m)" in
  Darwin:arm64)
@@ -132,7 +132,10 @@ for mode in 0 1; do
     run "$mode" NativeNegativeDiagnostics Run
     run "$mode" NativeDebugRefs Run
     if [ "$debug_compiler" = yes ]; then run "$mode" NativeDebugLocals Run; fi
-    if [ -n "$loader_source" ]; then run "$mode" NativePackedDebugRefs Run; fi
+    if [ -n "$loader_source" ]; then
+        run "$mode" NativePackedDebugRefs Run
+        run "$mode" NativeTrapArrays Run
+    fi
     if ! run "$mode" NativeTrapStack Run > "$work/trap.log" 2>&1; then
         cat "$work/trap.log"
         exit 1
