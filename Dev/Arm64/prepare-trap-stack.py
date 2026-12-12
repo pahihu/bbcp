@@ -101,7 +101,7 @@ def prepare_frame_reader(source):
 \tEND GetTrapFrame;""")
 
 
-def prepare(source):
+def prepare_value_reader(source):
     source = prepare_frame_reader(source)
     if "\tPROCEDURE GetTrapLocal* " in source:
         return source
@@ -167,6 +167,38 @@ def prepare(source):
 \t\tname := ''; form := 0X;
 \t\tRETURN 0
 \tEND GetTrapLocal;""")
+    return source
+
+
+def prepare(source):
+    source = prepare_value_reader(source)
+    if "\tPROCEDURE InstallTrapIndirect* " in source:
+        return source
+
+    def replace(old, new):
+        nonlocal source
+        if source.count(old) != 1:
+            raise ValueError(f"Kernel indirect trap-value reader anchor changed: {old!r}")
+        source = source.replace(old, new)
+
+    declaration = "nativeTrapValue: PROCEDURE (index, offset, width: INTEGER; OUT value: LONGINT): INTEGER;"
+    replace(declaration, declaration + """
+\t\tnativeTrapIndirect: PROCEDURE (index, offset, width: INTEGER; OUT value: LONGINT): INTEGER;""")
+    replace("\tEND InstallTrapValues;", """\tEND InstallTrapValues;
+
+\tPROCEDURE InstallTrapIndirect* (read: PROCEDURE (index, offset, width: INTEGER; OUT value: LONGINT): INTEGER);
+\tBEGIN
+\t\tnativeTrapIndirect := read
+\tEND InstallTrapIndirect;""")
+    replace("Indirect VAR slots expose the name only. The address is never followed.",
+            "Indirect VAR values are available when the target is in a captured frame.")
+    replace("\t\t\t\t\tIF (mode # 0FDX) OR (nativeTrapValue = NIL) THEN RETURN -1 END;\n", "")
+    replace("\t\t\t\t\tIF nativeTrapValue(index, offset, width, value) # 0 THEN RETURN 1 END;", """
+\t\t\t\t\tIF (mode = 0FDX) & (nativeTrapValue # NIL) THEN
+\t\t\t\t\t\tIF nativeTrapValue(index, offset, width, value) # 0 THEN RETURN 1 END
+\t\t\t\t\tELSIF (mode = 0FFX) & (nativeTrapIndirect # NIL) THEN
+\t\t\t\t\t\tIF nativeTrapIndirect(index, offset, width, value) # 0 THEN RETURN 1 END
+\t\t\t\t\tEND;""".lstrip("\n"))
     return source
 
 

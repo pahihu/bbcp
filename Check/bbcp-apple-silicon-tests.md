@@ -486,10 +486,11 @@ real GTK2/Quartz trap window. Use `--std-debug` in place of
 - [ ] The text-model check also prints
   `StdDebug: saved scalar locals and parameters displayed`.
 - [ ] The GTK trap window displays `TRAP 77` and the
-  `NativeStdDebugProbe.Leaf`, `Middle` and `Entry` frames at offsets 290,
-  375 and 459. In Leaf, check `input = -123456`, `flag = TRUE`, `ratio = 1.25`,
-  `small = -21`, `tag = U+03A9`, `wide = 4294967298` and
-  `indirect = <unavailable>`. In Middle, check `caller = -9876`.
+  `NativeStdDebugProbe.Leaf`, `Middle` and `Entry` frames at offsets 342,
+  426 and 559. In Leaf, check `input = -123456`, `flag = TRUE`, `ratio = 1.25`,
+  `small = -21`, `tag = U+03A9`, `wide = 4294967298`, `indirect = -9871`
+  and `external = <unavailable>`. In Middle and Entry, check `caller = -9871`.
+  Leaf changed Entry's local through a forwarded `VAR` parameter.
   Verify that the window fits on screen. Close the window
   and confirm that the terminal prints
   `StdDebug: trap window closed`.
@@ -500,4 +501,6 @@ real GTK2/Quartz trap window. Use `--std-debug` in place of
 
 Physical macOS verification is pending. The trap window shows scalar
 values copied before hardware-trap recovery. The copied bytes are bounded
-per frame and per trap. Indirect `VAR` parameters display as unavailable.
+per frame and per trap. An indirect `VAR` parameter displays its value when
+its entire target was captured in the same frame or a caller's frame. Global
+and heap targets display as unavailable.

@@ -10,7 +10,7 @@
 extern void trap_brk(long long,long long,long long), trap_fault(long long,long long,long long),
     trap_good(long long,long long,long long), trap_cycle(long long,long long,long long),
     trap_deep(long long,long long,long long), trap_values(long long,long long,long long),
-    trap_value_budget(long long,long long,long long);
+    trap_value_budget(long long,long long,long long), trap_value_refs(long long,long long,long long);
 extern char trap_start[], trap_end[], trap_other_end[];
 extern void trap_other(long long,long long,long long);
 static int expected, reports, nested_reports, trace_error, trace_count, want_values;
@@ -23,6 +23,7 @@ static void no_snapshot(long long a, long long b, long long c)
     long long pc, fp;
     assert(bbcp_kernel_trap_frame(0,&pc,&fp)==-1);
     assert(!bbcp_kernel_trap_value(0,-8,8,&pc));
+    assert(!bbcp_kernel_trap_indirect(0,-8,8,&pc));
 }
 
 static void raise_software(long long a, long long b, long long c)
@@ -96,6 +97,17 @@ static void report(void)
         assert(bbcp_kernel_trap_value(7,-8,8,&value) && value==7);
         assert(!bbcp_kernel_trap_value(8,-8,8,&value) && value==7);
         assert(bbcp_kernel_trap_frame(10,&frame_pc,&frame_fp)==1);
+    } else if (want_values == 3) {
+        long long value = -1;
+        assert(bbcp_kernel_trap_indirect(0,-8,4,&value) && value==0x3210);
+        assert(bbcp_kernel_trap_indirect(0,-32,8,&value) && value==0x7654);
+        assert(!bbcp_kernel_trap_indirect(0,-16,8,&value)); /* crosses FP */
+        assert(!bbcp_kernel_trap_indirect(0,-24,8,&value)); /* beyond budget */
+        assert(!bbcp_kernel_trap_indirect(0,-40,8,&value)); /* nil */
+        assert(!bbcp_kernel_trap_indirect(1,-24,8,&value)); /* younger frame */
+        assert(!bbcp_kernel_trap_indirect(0,-4,4,&value));  /* partial address */
+        assert(!bbcp_kernel_trap_indirect(0,-8,3,&value));
+        assert(!bbcp_kernel_trap_indirect(-1,-8,8,&value) && value==0x7654);
     }
     assert(bbcp_kernel_trap_frame(0,&frame_pc,&frame_fp)==1 && frame_pc==rawpc);
     ++reports;
@@ -146,12 +158,14 @@ int main(void)
     assert(call(trap_values)==0 && reports==7);
     trace_count=11; want_values=2;
     assert(call(trap_value_budget)==0 && reports==8);
+    trace_count=2; want_values=3;
+    assert(call(trap_value_refs)==0 && reports==9);
     assert(nested_reports==reports);
     long long p,s,f;
     assert(bbcp_kernel_trap_frame(0,&p,&f)==-1);
     assert(!bbcp_kernel_native_context(&p,&s,&f));
     assert(!bbcp_kernel_trap_value(0,-8,8,&p));
-    assert(bbcp_kernel_try(raise_software,0,0,0,report_software)==0 && reports==9);
+    assert(bbcp_kernel_try(raise_software,0,0,0,report_software)==0 && reports==10);
     pid_t child=fork();
     assert(child>=0);
     if (!child) {

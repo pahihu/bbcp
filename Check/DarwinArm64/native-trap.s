@@ -70,6 +70,38 @@ trap_value_budget:
     add sp, sp, #1024
     ldp x29, x30, [sp], #16
     ret
+/* Exercise address lookup within, outside, and across captured frames. */
+.global trap_value_refs
+trap_value_refs:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub sp, sp, #1040
+    mov x0, #0x3210
+    stur x0, [x29, #-16]
+    sub x1, x29, #16
+    sub x2, x29, #4
+    sub x3, x29, #1032
+    sub x4, sp, #64
+    stur x4, [x29, #-24]
+    bl 5f
+    add sp, sp, #1040
+    ldp x29, x30, [sp], #16
+    ret
+5:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub sp, sp, #64
+    stur x1, [x29, #-8]
+    stur x2, [x29, #-16]
+    stur x3, [x29, #-24]
+    stur x4, [x29, #-32]
+    stur xzr, [x29, #-40]
+    mov x0, #0x7654
+    stur x0, [x29, #-48]
+    brk #138
+    add sp, sp, #64
+    ldp x29, x30, [sp], #16
+    ret
 trap_end:
 
 .global trap_other, trap_other_end

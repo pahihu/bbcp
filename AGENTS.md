@@ -1297,7 +1297,9 @@ temporary C structs) when changing metadata. For the currently selected
   trap. The signal handler uses preallocated storage. The Kernel reads
   scalar bits through bounded FP-relative offsets and suppresses values
   before the first source reference. The viewer formats values during
-  reporting and queues the resulting text for later display. Indirect
-  VAR slots expose their names as unavailable. Run the native trap test
-  for frame/total byte limits and the language runner with
+  reporting and queues the resulting text for later display. An indirect
+  VAR address is a lookup key into the same snapshot. Require a whole
+  scalar in the requesting frame or a caller's frame and read the copy.
+  Never dereference a saved address. Run the native trap test for byte
+  limits and address lookup, and the language runner with
   `--rebuild-debug-compiler --std-debug-window` for rendered values.

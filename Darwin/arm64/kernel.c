@@ -847,12 +847,17 @@ int bbcp_kernel_trap_frame(int index, long long *pc, long long *fp)
     return 1;
 }
 
+static int valid_trap_width(int width)
+{
+    return width == 1 || width == 2 || width == 4 || width == 8;
+}
+
 /* Read little-endian bytes from a copied frame. A failure leaves the
  * destination untouched. No saved pointer is followed. */
 int bbcp_kernel_trap_value(int index, int offset, int width, long long *value)
 {
     if (!active_trace || index < 0 || index >= active_trace->count || !value ||
-        (width != 1 && width != 2 && width != 4 && width != 8)) return 0;
+        !valid_trap_width(width)) return 0;
     const NativeFrame *frame = &active_trace->frames[index];
     int length = frame->length;
     if (offset < -length || offset > -width) return 0;
@@ -864,6 +869,25 @@ int bbcp_kernel_trap_value(int index, int offset, int width, long long *value)
     }
     memcpy(value, &bits, sizeof bits);
     return 1;
+}
+
+/* Use the saved address only as a key into this snapshot. Restrict
+ * lookups to the requesting frame and its callers. */
+int bbcp_kernel_trap_indirect(int index, int offset, int width, long long *value)
+{
+    long long saved_address;
+    if (!value || !valid_trap_width(width) ||
+        !bbcp_kernel_trap_value(index, offset, 8, &saved_address)) return 0;
+    uintptr_t target = (uintptr_t)(uint64_t)saved_address;
+    for (int i = index; i < active_trace->count; ++i) {
+        const NativeFrame *frame = &active_trace->frames[i];
+        uintptr_t fp = atomic_load_explicit(&frame->fp, memory_order_relaxed);
+        if (target >= fp) continue;
+        uintptr_t distance = fp - target;
+        if (distance >= (uintptr_t)width && distance <= (uintptr_t)frame->length)
+            return bbcp_kernel_trap_value(i, -(int)distance, width, value);
+    }
+    return 0;
 }
 
 int bbcp_kernel_try_address(long long body, long long a, long long b, long long c,
