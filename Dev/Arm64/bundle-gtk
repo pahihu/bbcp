@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Make a finished BlackBox.app self-contained: bundle GTK 2 (Quartz) and all
+transitive dylibs, rewrite their install names to @rpath, add the GTK data
+the runtime needs, and re-sign everything with Hardened Runtime.
+
+Run after Dev/Arm64/build-application (or build-release); that step builds the
+launcher and kernel dylib, so this must come last.
+
+Usage: bundle-gtk [--prefix /opt/homebrew] [--identity ID] APP.app
+  --identity ID   codesign identity (default "-": ad hoc, which needs the
+                  disable-library-validation entitlement). With a real
+                  identity every binary shares one Team ID and that
+                  entitlement is omitted. allow-unsigned-executable-memory is
+                  always granted: libffi closures need it (see the entitlements
+                  file).
+"""
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+ROOTS = ["libgtk-quartz-2.0.0", "libgdk-quartz-2.0.0", "libglib-2.0.0",
+         "libgobject-2.0.0", "libpango-1.0.0", "libpangocairo-1.0.0",
+         "libcairo.2", "libgdk_pixbuf-2.0.0"]
+SYSTEM = ("/usr/lib/", "/System/")
+GTKVER = "lib/gtk-2.0/2.10.0"
+
+
+def run(*cmd, **kw):
+    return subprocess.run(cmd, check=True, text=True, capture_output=True, **kw).stdout
+
+
+def deps(path):
+    """Install names a Mach-O references (excluding itself)."""
+    lines = run("otool", "-L", str(path)).splitlines()[1:]
+    own = run("otool", "-D", str(path)).splitlines()[1:]
+    out = [l.split()[0] for l in lines]
+    return [d for d in out if not (own and d == own[0])]
+
+
+def rpaths(path):
+    out, lines = [], run("otool", "-l", str(path)).splitlines()
+    for i, l in enumerate(lines):
+        if l.strip() == "cmd LC_RPATH":
+            out.append(lines[i + 2].split("path ", 1)[1].rsplit(" (offset", 1)[0])
+    return out
+
+
+def resolve(ref, user, prefix):
+    if ref.startswith(SYSTEM):
+        return None
+    if not ref.startswith("@"):
+        return Path(os.path.realpath(ref))
+    name = ref.split("/", 1)[1]
+    cands = []
+    for rp in rpaths(user):
+        rp = rp.replace("@loader_path", str(Path(os.path.realpath(user)).parent))
+        cands.append(Path(rp) / name)
+    cands.append(Path(os.path.realpath(user)).parent / name)
+    cands.append(Path(prefix) / "lib" / name)
+    for c in cands:
+        if c.exists():
+            return Path(os.path.realpath(c))
+    sys.exit(f"cannot resolve {ref} for {user}")
+
+
+def main():
+    args = sys.argv[1:]
+    prefix, identity = "/opt/homebrew", "-"
+    while len(args) > 1:
+        if args[0] == "--prefix":
+            prefix = args[1]
+        elif args[0] == "--identity":
+            identity = args[1]
+        else:
+            break
+        args = args[2:]
+    if len(args) != 1 or not args[0].endswith(".app"):
+        sys.exit(__doc__)
+    app = Path(args[0]).resolve()
+    macos, res = app / "Contents/MacOS", app / "Contents/Resources"
+    fw, gtk = app / "Contents/Frameworks", res / "gtk"
+    kernel = macos / "libbbcp-kernel.dylib"
+    if not kernel.is_file():
+        sys.exit("Run build-application first: no kernel dylib")
+    if fw.exists() or gtk.exists():
+        sys.exit("Bundle already contains Frameworks or Resources/gtk")
+    prefix_lib = Path(prefix) / "lib"
+
+    # Plugins loaded by GTK itself (found through GTK_PATH/GTK_EXE_PREFIX).
+    plugin_src = Path(os.path.realpath(prefix_lib / "libgtk-quartz-2.0.0.dylib")).parent / "gtk-2.0/2.10.0"
+    plugins = [plugin_src / "immodules/im-quartz.so",
+               plugin_src / "printbackends/libprintbackend-file.so",
+               plugin_src / "printbackends/libprintbackend-cups.so"]
+    plugins = [p for p in plugins if p.exists()]
+    assert any(p.name == "im-quartz.so" for p in plugins), "GTK Quartz input module missing"
+
+    # Transitive closure by real path; canonical name = install name basename.
+    roots = [Path(os.path.realpath(prefix_lib / f"{r}.dylib")) for r in ROOTS]
+    for d in deps(kernel):
+        if d.endswith("libffi.8.dylib") or "libffi" in d:
+            roots.append(Path(os.path.realpath(d)))
+    names, queue, edges = {}, list(roots) + plugins, {}
+    while queue:
+        f = queue.pop()
+        if f in edges:
+            continue
+        edges[f] = []
+        for ref in deps(f):
+            real = resolve(ref, f, prefix)
+            if real is None:
+                continue
+            edges[f].append((ref, real))
+            queue.append(real)
+    libs = [f for f in edges if f not in plugins]
+    for f in libs:
+        ident = run("otool", "-D", str(f)).splitlines()[1]
+        names[f] = Path(ident).name
+    if len(set(names.values())) != len(names):
+        sys.exit("install-name collision in closure")
+
+    fw.mkdir(parents=True)
+    for f in libs:
+        shutil.copyfile(f, fw / names[f])
+        os.chmod(fw / names[f], 0o755)
+    dest_plugins = []
+    for p in plugins:
+        kind = p.parent.name
+        d = gtk / GTKVER / kind
+        d.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(p, d / p.name)
+        os.chmod(d / p.name, 0o755)
+        dest_plugins.append(d / p.name)
+
+    def rewrite(target, source, rpath):
+        cmd = ["install_name_tool"]
+        if target.suffix == ".dylib" and target.parent == fw:
+            cmd += ["-id", f"@rpath/{target.name}"]
+        for old in rpaths(target):
+            if not old.startswith("@"):
+                cmd += ["-delete_rpath", old]
+        for ref, real in edges.get(source, []):
+            if ref.startswith("@loader_path") or ref.startswith(SYSTEM):
+                continue
+            cmd += ["-change", ref, f"@rpath/{names[real]}"]
+        if rpath not in rpaths(target):
+            cmd += ["-add_rpath", rpath]
+        run(*cmd, str(target))
+
+    for f in libs:
+        rewrite(fw / names[f], f, "@loader_path")
+    for src, dst in zip(plugins, dest_plugins):
+        rel = os.path.relpath(fw, dst.parent)
+        rewrite(dst, src, f"@loader_path/{rel}")
+    # The kernel dylib was built against the host libffi; bind it to the copy.
+    kcmd = ["install_name_tool"]
+    for d in deps(kernel):
+        if "libffi" in d:
+            real = Path(os.path.realpath(d))
+            kcmd += ["-change", d, f"@rpath/{names[real]}"]
+    if "@loader_path/../Frameworks" not in rpaths(kernel):
+        kcmd += ["-add_rpath", "@loader_path/../Frameworks"]
+    run(*kcmd, str(kernel))
+
+    # GTK data: empty pixbuf loader list (PNG/JPEG are built in), no GIO
+    # modules, themes, and a fontconfig file that avoids host paths.
+    (gtk / "lib/gio-modules").mkdir(parents=True, exist_ok=True)
+    (gtk / "loaders.cache").write_text("# No external gdk-pixbuf loaders are bundled.\n")
+    share = Path(os.path.realpath(prefix_lib / "libgtk-quartz-2.0.0.dylib")).parents[1] / "share/themes"
+    for theme in ("Raleigh", "Default", "Mac"):
+        if (share / theme).is_dir():
+            shutil.copytree(share / theme, gtk / "share/themes" / theme, symlinks=False)
+    (gtk / "etc/fonts").mkdir(parents=True)
+    (gtk / "etc/fonts/fonts.conf").write_text(
+        '<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<fontconfig>\n'
+        '\t<dir>/System/Library/Fonts</dir>\n\t<dir>/Library/Fonts</dir>\n\t<dir>~/Library/Fonts</dir>\n'
+        '\t<dir>/System/Library/Assets/com_apple_MobileAsset_Font3</dir>\n'
+        '\t<dir>/System/Library/Assets/com_apple_MobileAsset_Font4</dir>\n'
+        '\t<dir>/System/Library/AssetsV2/com_apple_MobileAsset_Font7</dir>\n'
+        '\t<cachedir>~/Library/Caches/BBCP/fontconfig</cachedir>\n</fontconfig>\n')
+
+    # Sign leaves first. Ad hoc needs library validation off; one Team ID does not.
+    adhoc = identity == "-"
+    ents = REPO / "Dev/Arm64/hardened-runtime.entitlements"
+    text = ents.read_text()
+    if not adhoc:
+        # One Team ID: library validation can stay on for the bundled dylibs.
+        import re
+        text = re.sub(r"\s*<key>com.apple.security.cs.disable-library-validation</key>\s*<true/>", "", text)
+    import tempfile
+    ent_file = Path(tempfile.mkstemp(suffix=".entitlements")[1])
+    ent_file.write_text(text)
+    sign = ["codesign", "--force", "--sign", identity, "--options", "runtime"]
+    for f in sorted(fw.iterdir()) + dest_plugins:
+        run(*sign, str(f))
+    run(*sign, str(kernel))
+    run(*sign, "--entitlements", str(ent_file), str(macos / "bbcp-command.macho"))
+    run(*sign, str(macos / "BlackBox"))
+    run(*sign, str(app))
+    run("codesign", "--verify", "--deep", "--strict", str(app))
+    ent_file.unlink()
+
+    # Audit: nothing may still point at the build host.
+    bad = []
+    for f in list(app.rglob("*")):
+        if f.is_file() and not f.is_symlink() and f.suffix in {".dylib", ".so", ".macho", ""} \
+                and "Contents/Resources/BlackBox" not in str(f):
+            try:
+                out = run("otool", "-l", str(f))
+            except subprocess.CalledProcessError:
+                continue
+            for line in out.splitlines():
+                t = line.strip()
+                if (t.startswith(("name /", "path /")) and not t.split()[1].startswith(SYSTEM)) \
+                        or "/opt/homebrew" in t or "/usr/local" in t:
+                    bad.append((str(f.relative_to(app)), t))
+    if bad:
+        for b in bad:
+            print("HOST REFERENCE:", *b, file=sys.stderr)
+        sys.exit(1)
+    print(f"Bundled {len(libs)} dylibs and {len(dest_plugins)} GTK plugins into {app}")
+    print("Signed with", "ad hoc (+disable-library-validation)" if adhoc else identity)
+
+
+if __name__ == "__main__":
+    main()

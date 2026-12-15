@@ -1319,3 +1319,40 @@ temporary C structs) when changing metadata. For the currently selected
   Never dereference a saved address. Run the native trap test for byte
   limits and address lookup, and the language runner with
   `--rebuild-debug-compiler --std-debug-window` for rendered values.
+
+- Build the Apple Silicon application with `Dev/Arm64/build-release
+  [--smoke] [--work DIR] /absolute/path/BlackBox.app`. It starts from the
+  pristine text-interaction archive and must run `run-native-windows` before
+  `build-application`: the seed's scanner still does a checked CHAR to
+  SHORTCHAR narrowing (BRK 134 on literals mixing Latin-1 and wider
+  characters). Do not start from an older candidate `.app`; those carry no
+  GUI sources and cannot be rebuilt. The launcher runs from the writable
+  copy `~/Library/Application Support/BBCP/<image-id>`, created once from
+  `Contents/Resources/BlackBox`; image-id is a digest of the seed files plus
+  `bbcp-command.macho`, and `BUILD-INFO` is added after it is computed.
+  A changed resource with an unchanged ID needs the workspace deleted by hand.
+  On macOS the test helpers' `run` function drops its first (mapping)
+  argument; do not pass `0` when invoking `bbcp-command.macho` directly.
+- Hardened Runtime: `Check/DarwinArm64/run-hardened-runtime APP [--gui]`
+  signs a copy with `--options runtime` and
+  `Dev/Arm64/hardened-runtime.entitlements`. Verified entitlements:
+  `disable-library-validation` (external GTK dylibs, or any ad-hoc bundle;
+  without it dyld rejects even the bundle's own dylib) and
+  `allow-unsigned-executable-memory` (libffi closures used by GTK callbacks
+  are killed with "Code Signature Invalid / Invalid Page" when libffi has a
+  regular codesign signature or is Apple's system libffi; it passed earlier
+  only because Homebrew's libffi is linker-signed). `allow-jit` does not help.
+  The loader's anonymous mmap RW then mprotect RX in `platform.c` and
+  `bootimage.c` needs neither; keep that W^X sequence and never map RWX.
+- GTK bundling: `Dev/Arm64/bundle-gtk APP [--identity ID]` (or
+  `build-release --bundle-gtk`) copies the Homebrew dylib closure to
+  Contents/Frameworks, rewrites to @rpath, adds Resources/gtk data, signs
+  everything and audits for host paths; `launch-app.c` points BBCP_*,
+  GTK_* and fontconfig variables at the bundle when Contents/Frameworks
+  exists. It must run after `build-application --finish`, which rebuilds the
+  launcher and kernel dylib. Do not modify or re-sign libffi casually: test
+  closures under Hardened Runtime after any change. Verify with
+  `Check/DarwinArm64/run-bundled-app APP` (no host paths, runtime flag,
+  compile-and-run, GUI launch maps only bundled dylibs). Developer ID,
+  notarization, quarantine/Gatekeeper and a Homebrew-free Mac are untested;
+  never claim a notarized or clean-machine bundle without testing it.

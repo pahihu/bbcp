@@ -1,0 +1,69 @@
+#!/bin/sh
+# Verify OCF loading, compile-and-run and GUI startup under Hardened Runtime.
+# Works on a disposable copy of a finished bundle; the original is untouched.
+# Usage: run-hardened-runtime /path/BlackBox.app [--gui]
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+[ "$#" -ge 1 ] || { echo "Usage: $0 BlackBox.app [--gui]" >&2; exit 2; }
+src=$(CDPATH= cd -- "$1" && pwd); gui=no; [ "${2:-}" != --gui ] || gui=yes
+[ "$(uname -s):$(uname -m)" = Darwin:arm64 ] || { echo "Requires Apple Silicon macOS" >&2; exit 1; }
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+app=$work/BlackBox.app; cp -R "$src" "$app"
+macos=$app/Contents/MacOS
+ent=$repo/Dev/Arm64/hardened-runtime.entitlements
+sign() { # entitlements-or-empty
+    codesign --force --sign - --options runtime "$macos/libbbcp-kernel.dylib"
+    if [ -n "$1" ]; then codesign --force --sign - --options runtime --entitlements "$1" "$macos/bbcp-command.macho"
+    else codesign --force --sign - --options runtime "$macos/bbcp-command.macho"; fi
+    codesign --force --sign - --options runtime "$macos/BlackBox"
+    codesign --force --sign - --options runtime "$app"
+    codesign --verify --deep --strict "$app"
+    codesign -dv "$macos/bbcp-command.macho" 2>&1 | grep -q 'flags=.*runtime'
+}
+cat > "$work/HRGood.cp" <<'CP'
+MODULE HRGood; VAR n: INTEGER;
+PROCEDURE F(a: INTEGER): INTEGER; BEGIN RETURN a*6 END F;
+PROCEDURE Run*; BEGIN n := F(7); IF n # 42 THEN HALT(1) END END Run;
+END HRGood.
+CP
+cat > "$work/HRBad.cp" <<'CP'
+MODULE HRBad; VAR n: INTEGER;
+PROCEDURE F(a: INTEGER): INTEGER; BEGIN RETURN a*6 END F;
+PROCEDURE Run*; BEGIN n := F(7); IF n = 42 THEN HALT(1) END END Run;
+END HRBad.
+CP
+fresh() { rm -rf "$work/ws"; cp -R "$app/Contents/Resources/BlackBox" "$work/ws"; cp "$work"/HR*.cp "$work/ws/"; }
+cmd() ( cd "$work/ws"; "$macos/bbcp-command.macho" "$@" )
+
+echo "== Negative control: Hardened Runtime without library-validation entitlement"
+sign ""
+fresh
+if cmd compile HRGood.cp > "$work/neg.log" 2>&1; then
+    echo "Hardened Runtime was not enforced (unexpected success)" >&2; exit 1
+fi
+grep -q "different Team IDs" "$work/neg.log" || { cat "$work/neg.log" >&2; echo "Unexpected failure mode" >&2; exit 1; }
+echo "OK: dyld rejects the bundle's own ad-hoc dylib without the entitlement"
+
+echo "== Hardened Runtime + disable-library-validation"
+sign "$ent"
+fresh
+cmd compile HRGood.cp HRBad.cp > "$work/c.log" 2>&1 || { cat "$work/c.log" >&2; exit 1; }
+cmd HRGood Run > /dev/null 2>&1 || { echo "Generated code failed to load/run" >&2; exit 1; }
+if cmd HRBad Run > /dev/null 2>&1; then echo "Negative probe did not trap" >&2; exit 1; fi
+echo "OK: self-compiled OCF loaded (mmap RW -> mprotect RX), executed; trap path works"
+# Reload a second module in the same session via the original dynamic loader.
+cmd compile HelloArm64.cp > /dev/null 2>&1 && cmd DevHelloArm64 Run > /dev/null 2>&1
+echo "OK: shipped HelloArm64 compiled and run"
+
+if [ "$gui" = yes ]; then
+    echo "== GUI startup under Hardened Runtime (15 s, clean HOME, no BBCP_*)"
+    home=$work/home; mkdir "$home"
+    env -i HOME="$home" PATH=/usr/bin:/bin "$macos/BlackBox" > "$work/gui.log" 2>&1 &
+    pid=$!; sleep 15
+    ps -axo command | grep -q "[b]bcp-command.macho LinInit" || { cat "$work/gui.log" >&2; echo "GUI exited early" >&2; exit 1; }
+    pkill -f "$macos/bbcp-command.macho LinInit" || true; kill "$pid" 2>/dev/null || true
+    [ ! -s "$work/gui.log" ] || { cat "$work/gui.log" >&2; exit 1; }
+    echo "OK: LinInit and GTK2/Quartz loaded"
+fi
+echo "Hardened Runtime ad-hoc witness passed (not notarization; not Developer ID)."

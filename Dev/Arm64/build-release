@@ -1,0 +1,108 @@
+#!/bin/sh
+# Reproducible build of one current BlackBox.app candidate on Apple Silicon.
+#
+# Extracts a pristine prepared text-interaction image into a fresh work tree,
+# runs run-native-windows, then Dev/Arm64/build-application (runtime/loader/trap-stack rebuild, GTK
+# modules, editor compiler, StdTextConv, packaging, launcher, signing), then
+# stamps the bundle with the git revision and base archive digest and re-signs.
+#
+# Usage: build-release [--smoke] [--bundle-gtk [--identity ID]] [--base ARCHIVE]
+#                      [--work DIR] /new/BlackBox.app
+set -eu
+repo=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+base=$repo/Check/bbcp-arm64-native-text-interaction-image.tar.gz
+work=
+smoke=no
+bundle=no
+identity=-
+while [ "$#" -gt 1 ]; do
+    case "$1" in
+        --smoke) smoke=yes; shift ;;
+        --bundle-gtk) bundle=yes; shift ;;
+        --identity) [ "$#" -ge 3 ] || exit 2; identity=$2; shift 2 ;;
+        --base) [ "$#" -ge 3 ] || exit 2; base=$2; shift 2 ;;
+        --work) [ "$#" -ge 3 ] || exit 2; work=$2; shift 2 ;;
+        *) echo "Unknown option: $1" >&2; exit 2 ;;
+    esac
+done
+[ "$#" = 1 ] || { echo "Usage: $0 [--smoke] [--bundle-gtk [--identity ID]] [--base ARCHIVE] [--work DIR] /absolute/path/BlackBox.app" >&2; exit 2; }
+app=$1
+case "$app" in /*.app) ;; *) echo "Destination must be an absolute path ending in .app" >&2; exit 2 ;; esac
+[ ! -e "$app" ] || { echo "Bundle already exists: $app" >&2; exit 1; }
+[ "$(uname -s):$(uname -m)" = Darwin:arm64 ] || { echo "Requires Apple Silicon macOS" >&2; exit 1; }
+[ -f "$base" ] || { echo "Missing base archive: $base" >&2; exit 1; }
+for tool in clang python3 pkg-config codesign otool shasum make; do
+    command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }
+done
+pkg-config --exists libffi || { echo "pkg-config cannot find libffi (set PKG_CONFIG_PATH)" >&2; exit 1; }
+
+if [ -z "$work" ]; then
+    work=$(mktemp -d "${TMPDIR:-/tmp}/bbcp-release.XXXXXX")
+else
+    mkdir -p "$work"
+    [ -z "$(ls -A "$work")" ] || { echo "Work directory is not empty: $work" >&2; exit 1; }
+fi
+echo "Work tree: $work"
+tar xzf "$base" -C "$work"
+set -- "$work"/*/
+[ "$#" = 1 ] || { echo "Base archive must contain exactly one image directory" >&2; exit 1; }
+image=$(CDPATH= cd -- "$1" && pwd)
+
+rev=$(git -C "$repo" rev-parse HEAD)
+dirty=clean
+[ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] || dirty=dirty
+basesum=$(shasum -a 256 "$base" | cut -d' ' -f1)
+
+# The text-interaction seed predates the wide-literal scanner fix and the
+# original Windows framework OCFs; this stage regenerates DevCPS and installs
+# them (build-application and LinFonts/LinPorts depend on both).
+"$repo/Check/DarwinArm64/run-native-windows" "$image"
+
+"$repo/Dev/Arm64/build-application" "$image" "$app"
+
+seed=$app/Contents/Resources/BlackBox
+{
+    echo "git-revision: $rev ($dirty tracked tree)"
+    echo "base-archive: $(basename "$base") sha256 $basesum"
+    echo "image-id: $(cat "$seed/image-id")"
+    echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(sw_vers -productVersion) $(uname -m)"
+} > "$seed/BUILD-INFO"
+# Re-seal after adding the stamp (the app signature covers Resources).
+"$repo/Dev/Arm64/build-application" --finish "$app"
+
+if [ "$bundle" = yes ]; then
+    # Must come last: build-application --finish rebuilds launcher and dylib.
+    python3 "$repo/Dev/Arm64/bundle-gtk" --identity "$identity" "$app"
+fi
+
+echo "== Bundle audit"
+codesign --verify --deep --strict "$app"
+macos=$app/Contents/MacOS
+for f in "$macos"/*; do
+    case "$(file -b "$f")" in *arm64*) ;; *) echo "Not arm64: $f" >&2; exit 1 ;; esac
+done
+echo "External library references (not bundled; documented prerequisites):"
+for f in "$macos/BlackBox" "$macos/libbbcp-kernel.dylib" "$macos/bbcp-command.macho"; do
+    otool -L "$f" | tail -n +2 | awk '{print $1}' | grep -v -e '^/usr/lib/' -e '^/System/' -e '^@rpath/' || true
+done | sort -u
+for t in "$seed"/Std/Code/Config.ocf "$seed"/Dev/Code/GuiCompile.ocf "$seed"/Lin/Code/Init.ocf; do
+    [ -s "$t" ] || { echo "Missing $t" >&2; exit 1; }
+done
+if find "$seed" -name 'Native*' | grep -q .; then echo "Test modules leaked into bundle" >&2; exit 1; fi
+
+if [ "$smoke" = yes ]; then
+    echo "== Launch smoke (clean HOME, no BBCP_* overrides, 15 s)"
+    home=$(mktemp -d)
+    log=$work/smoke.log
+    env -i HOME="$home" PATH=/usr/bin:/bin "$macos/BlackBox" > "$log" 2>&1 &
+    pid=$!
+    sleep 15
+    kill -0 "$pid" 2>/dev/null || { echo "App exited early:" >&2; cat "$log" >&2; exit 1; }
+    kill "$pid"; wait "$pid" 2>/dev/null || true
+    [ ! -s "$log" ] || { echo "Unexpected output:" >&2; cat "$log" >&2; exit 1; }
+    [ -s "$home/Library/Application Support/BBCP/$(cat "$seed/image-id")/image-id" ] \
+        || ls -R "$home/Library/Application Support" | head
+    echo "Smoke launch OK (interactive checks remain: see Check/bbcp-apple-silicon-tests.md)"
+fi
+echo "Built $app"
+cat "$seed/BUILD-INFO"

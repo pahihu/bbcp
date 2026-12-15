@@ -534,3 +534,54 @@ values copied before hardware-trap recovery. The copied bytes are bounded
 per frame and per trap. An indirect `VAR` parameter displays its value when
 its entire target was captured in the same frame or a caller's frame. Global
 and heap targets display as unavailable.
+
+### Current alpha bundle (single reproducible build)
+
+```sh
+Dev/Arm64/build-release --smoke "$PWD/BlackBox-alpha.app"
+```
+
+Unpacks the pristine text-interaction seed, runs `run-native-windows`,
+`build-application` (runtime/loader/trap-stack rebuild, GTK modules, editor
+compiler, textconv, packaging), stamps `Resources/BlackBox/BUILD-INFO`,
+re-signs, audits the bundle and launches it with a clean HOME and no
+`BBCP_*` variables. Requires an arm64 GTK2/Quartz stack and libffi.
+
+Pending physical checks (Finder double-click): workspace/log/menus open;
+open, edit, save, reopen an .odc; compile an unsaved selection and run the
+module; compiler diagnostic; intentional trap and recovery; quit and relaunch
+with Application Support state intact; clipboard and drag-and-drop.
+Hardened Runtime/notarization of the generated-code path is untested.
+
+### Hardened Runtime witness (ad-hoc, not notarization)
+
+```sh
+Check/DarwinArm64/run-hardened-runtime "$PWD/BlackBox-alpha.app" --gui
+```
+
+Works on a disposable copy re-signed with `--options runtime` and
+`Dev/Arm64/hardened-runtime.entitlements`. Verified on Apple Silicon:
+- without `disable-library-validation`, dyld refuses the bundle's own
+  ad-hoc `libbbcp-kernel.dylib` (negative control);
+- OCF loading (anonymous mmap RW, then mprotect RX), compile-and-run and the
+  trap path need neither JIT nor unsigned-executable-memory entitlements;
+- GTK callbacks go through libffi closures; a regularly signed libffi (or
+  Apple's) is killed with `Code Signature Invalid` unless
+  `allow-unsigned-executable-memory` is granted (`allow-jit` does not help).
+  The Homebrew libffi passes without it only because it is linker-signed.
+
+### Self-contained GTK bundle
+
+```sh
+Dev/Arm64/build-release --smoke --bundle-gtk "$PWD/BlackBox-alpha.app"
+Check/DarwinArm64/run-bundled-app "$PWD/BlackBox-alpha.app"
+```
+
+Verified: 35 dylibs in Contents/Frameworks, no `/opt/homebrew` or
+`/usr/local` reference in any binary, every binary signed with the runtime
+flag, compile-and-run with an empty environment, clean-HOME GUI launch (shell
+and `open`) mapping only bundled dylibs; also with an Apple Development
+identity (one Team ID, no library-validation entitlement).
+Pending: Developer ID + notarization + stapling, quarantined download under
+Gatekeeper, a Mac without Homebrew, input-method (im-quartz) and printing
+use, and the Finder edit/compile/trap checklist on the bundled app.

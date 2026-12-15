@@ -1,0 +1,59 @@
+#!/bin/sh
+# Verify a GTK-bundled BlackBox.app (Dev/Arm64/bundle-gtk) is self-contained:
+# no host references, valid Hardened Runtime signatures, working compile-and-run,
+# and a GUI launch that maps only bundled dylibs. Works on a disposable copy.
+# Usage: run-bundled-app /path/BlackBox.app
+set -eu
+[ "$#" = 1 ] || { echo "Usage: $0 BlackBox.app" >&2; exit 2; }
+[ "$(uname -s):$(uname -m)" = Darwin:arm64 ] || { echo "Requires Apple Silicon macOS" >&2; exit 1; }
+src=$(CDPATH= cd -- "$1" && pwd)
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+app=$work/BlackBox.app; cp -R "$src" "$app"
+macos=$app/Contents/MacOS
+[ -d "$app/Contents/Frameworks" ] || { echo "Not a bundled app (no Contents/Frameworks)" >&2; exit 1; }
+
+echo "== Static audit"
+codesign --verify --deep --strict "$app"
+n=0
+for f in "$app"/Contents/Frameworks/* "$macos"/*; do
+    n=$((n+1))
+    flags=$(codesign -dv "$f" 2>&1 | sed -n 's/.*flags=\(0x[0-9a-f]*\).*/\1/p')
+    [ $(( flags & 0x10000 )) != 0 ] || { echo "No Hardened Runtime flag: $f" >&2; exit 1; }
+    if otool -l "$f" | grep -E '^ +(name|path) ' | grep -v -E ' (/usr/lib/|/System/|@rpath|@loader_path)' | grep -q .; then
+        echo "Host or absolute reference in $f:" >&2
+        otool -l "$f" | grep -E '^ +(name|path) ' | grep -v -E ' (/usr/lib/|/System/|@rpath|@loader_path)' >&2
+        exit 1
+    fi
+done
+echo "OK: $n binaries signed with runtime flag and free of host paths"
+
+echo "== Compile and run generated code (no BBCP_* variables, empty environment)"
+ws=$work/ws; cp -R "$app/Contents/Resources/BlackBox" "$ws"
+cat > "$ws/HRGood.cp" <<'CP'
+MODULE HRGood; VAR n: INTEGER;
+PROCEDURE F(a: INTEGER): INTEGER; BEGIN RETURN a*6 END F;
+PROCEDURE Run*; BEGIN n := F(7); IF n # 42 THEN HALT(1) END END Run;
+END HRGood.
+CP
+( cd "$ws"; env -i HOME="$work/h1" PATH=/usr/bin:/bin "$macos/bbcp-command.macho" compile HRGood.cp >/dev/null 2>&1 \
+  && env -i HOME="$work/h1" PATH=/usr/bin:/bin "$macos/bbcp-command.macho" HRGood Run >/dev/null 2>&1 ) \
+  || { echo "compile-and-run failed" >&2; exit 1; }
+echo "OK"
+
+echo "== GUI launch (clean HOME, 15 s) and mapped libraries"
+home=$work/home; mkdir "$home"
+env -i HOME="$home" PATH=/usr/bin:/bin "$macos/BlackBox" > "$work/gui.log" 2>&1 &
+pid=$!; sleep 15
+p=$(pgrep -f "$macos/bbcp-command.macho LinInit" || true)
+[ -n "$p" ] || { cat "$work/gui.log" >&2; echo "GUI exited early" >&2; exit 1; }
+vmmap "$p" > "$work/vmmap.txt" 2>/dev/null || true
+pkill -f "$macos/bbcp-command.macho LinInit" || true; kill "$pid" 2>/dev/null || true
+if grep -E '/opt/homebrew|/opt/local|/usr/local' "$work/vmmap.txt" | grep -q .; then
+    grep -E '/opt/homebrew|/opt/local|/usr/local' "$work/vmmap.txt" >&2
+    echo "Process mapped host libraries" >&2; exit 1
+fi
+m=$(grep -o 'Contents/Frameworks/[^ ]*' "$work/vmmap.txt" | sort -u | wc -l | tr -d ' ')
+[ "$m" -ge 20 ] || { echo "Only $m bundled dylibs mapped" >&2; exit 1; }
+[ ! -s "$work/gui.log" ] || { cat "$work/gui.log" >&2; exit 1; }
+echo "OK: $m bundled dylibs mapped, none from /opt/homebrew, /opt/local or /usr/local"
+echo "Bundled GTK witness passed (ad hoc; no notarization, no Finder/quarantine)."

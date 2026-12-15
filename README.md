@@ -180,6 +180,88 @@ Dev/Arm64/build-application --finish "$PWD/BlackBox-candidate.app"
 open "$PWD/BlackBox-candidate.app"
 ```
 
+##### Building the application package
+
+Build one current `BlackBox.app` from the pristine seed image with a single
+command (Apple Silicon, Apple command-line tools, `python3`, `pkg-config`,
+libffi and an ARM64 GTK 2 Quartz stack; set `PKG_CONFIG_PATH` if
+`pkg-config --exists libffi` fails):
+
+```sh
+Dev/Arm64/build-release --smoke "$PWD/BlackBox-alpha.app"
+open "$PWD/BlackBox-alpha.app"
+```
+
+`build-release` unpacks `Check/bbcp-arm64-native-text-interaction-image.tar.gz`
+into a fresh work tree, runs `Check/DarwinArm64/run-native-windows` and
+`Dev/Arm64/build-application` (runtime, loader and trap-stack rebuild, GTK
+modules, editor compiler, StdTextConv, packaging, native launcher, kernel
+dylib, ad-hoc signing), stamps `Contents/Resources/BlackBox/BUILD-INFO`
+(git revision, seed digest, image ID), re-signs, audits the bundle and, with
+`--smoke`, launches it with a clean `HOME`. Use `--work DIR` to keep the work
+tree. The bundle is read-only: on first launch the launcher copies
+`Contents/Resources/BlackBox` to
+`~/Library/Application Support/BBCP/<image-id>` and runs from that copy, so
+user files persist across launches. Delete that directory to reset it.
+
+`Check/DarwinArm64/run-hardened-runtime BlackBox-alpha.app --gui` re-signs a
+copy with Hardened Runtime and verifies OCF loading, compile-and-run and GUI
+startup. Entitlements (`Dev/Arm64/hardened-runtime.entitlements`):
+`disable-library-validation` is needed while GTK comes from outside the
+bundle or the bundle is ad-hoc signed; `allow-unsigned-executable-memory` is
+needed for GTK callbacks, because libffi closures are killed (`Code Signature
+Invalid`) under Hardened Runtime without it when libffi carries a regular
+signature. `allow-jit` does not help. OCF loading itself (anonymous mmap
+read/write, then mprotect read/execute) needs neither.
+
+##### GTK dependencies and bundling
+
+By default the app does not bundle GTK. `libbbcp-kernel.dylib` links the
+Homebrew `libffi` and the kernel `dlopen`s GTK 2 (Quartz), GDK, GLib, GObject,
+Pango, PangoCairo, Cairo and GdkPixbuf. Unless overridden it tries the plain
+names, then `/opt/homebrew/lib`, `/opt/local/lib` and `/usr/local/lib`; full
+paths can be given with `BBCP_GTK2_LIBRARY` (its sibling `libgdk-*` is derived
+unless `BBCP_GDK2_LIBRARY` is set), `BBCP_GLIB_LIBRARY`, `BBCP_GOBJECT_LIBRARY`,
+`BBCP_PANGO_LIBRARY`, `BBCP_PANGOCAIRO_LIBRARY`, `BBCP_CAIRO_LIBRARY` and
+`BBCP_GDK_PIXBUF_LIBRARY`.
+
+To make the bundle self-contained, build with the bundler (it must run last,
+because `build-application --finish` rebuilds the launcher and kernel dylib):
+
+```sh
+Dev/Arm64/build-release --smoke --bundle-gtk "$PWD/BlackBox-alpha.app"
+# or, on a finished bundle:
+python3 Dev/Arm64/bundle-gtk [--prefix /opt/homebrew] [--identity ID] BlackBox.app
+Check/DarwinArm64/run-bundled-app "$PWD/BlackBox-alpha.app"
+```
+
+`bundle-gtk` copies the 35-library closure (GTK, GLib, Pango, Cairo, harfbuzz,
+fontconfig, freetype, libpng, libffi, ...) from the Homebrew prefix to
+`Contents/Frameworks`, rewrites every install name and dependency to `@rpath`
+with an `@loader_path` rpath (host rpaths removed), retargets the kernel
+dylib's libffi, adds the GTK Quartz input method, the file and CUPS print
+backends, three themes, an empty pixbuf-loader list (PNG/JPEG are built in)
+and a fontconfig file that only names macOS font directories, then signs every
+binary with Hardened Runtime and audits that no `/opt/homebrew` or
+`/usr/local` reference remains. At startup the launcher sets the `BBCP_*`
+library paths (an explicit override still wins), `GTK_EXE_PREFIX`,
+`GTK_DATA_PREFIX`, `GTK_PATH`, `GDK_PIXBUF_MODULE_FILE`, `GIO_MODULE_DIR`,
+`XDG_DATA_DIRS` and the fontconfig variables, and writes a per-launch
+`gtk-immodules.cache` (absolute paths) next to the workspace.
+
+Verified on Apple Silicon (ad hoc and with an Apple Development identity,
+which gives one Team ID and omits library validation): static audit, compile
+and run with an empty environment, a clean-`HOME` GUI launch from the shell
+and via `open`, with 35 bundled dylibs mapped and none from the host. Not yet
+verified: Developer ID signing, notarization and stapling, Gatekeeper with a
+quarantined download, a Mac without Homebrew, interactive input-method
+and printing behavior, and bundle size/licence notices (GTK is LGPL; ship the
+notices and keep the dylibs replaceable). The bundle is a snapshot of the
+host's Homebrew versions, so rebuild when they change. To notarize, sign with
+`--identity "Developer ID Application: ..."`, add `--timestamp` to the
+`codesign` calls, then `xcrun notarytool submit --wait` and
+`xcrun stapler staple`.
+
 Apple Silicon checks have passed for GTK drawing and native trap backtraces,
 including tagged-pointer values and fixed-array previews in the Quartz trap
 window. Scalar record-field previews have passed under Linux ARM64/QEMU and

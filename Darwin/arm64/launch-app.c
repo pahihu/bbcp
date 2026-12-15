@@ -24,6 +24,47 @@ static void directory(const char *path) {
     if (mkdir(path, 0700) && errno != EEXIST) fail(path);
     if (lstat(path, &s) || !S_ISDIR(s.st_mode)) { errno = ENOTDIR; fail(path); }
 }
+
+/* A self-contained bundle (Dev/Arm64/bundle-gtk) carries its dylibs in
+ * Contents/Frameworks and GTK data in Resources/gtk. Point the runtime at
+ * them; explicit BBCP_*_LIBRARY overrides still win. */
+static int exists(const char *path) { struct stat s; return !stat(path, &s); }
+static void bundled_gtk(const char *macos, const char *cachedir) {
+    char frameworks[PATH_MAX], gtk[PATH_MAX], path[PATH_MAX], cache[PATH_MAX];
+    join(path, macos, "../Frameworks");
+    if (!exists(path)) return;
+    if (!realpath(path, frameworks)) fail("Frameworks");
+    join(path, macos, "../Resources/gtk");
+    if (!realpath(path, gtk)) fail("Resources/gtk");
+    static const struct { const char *env, *file; } libs[] = {
+        {"BBCP_GTK2_LIBRARY", "libgtk-quartz-2.0.0.dylib"},
+        {"BBCP_GLIB_LIBRARY", "libglib-2.0.0.dylib"},
+        {"BBCP_GOBJECT_LIBRARY", "libgobject-2.0.0.dylib"},
+        {"BBCP_PANGO_LIBRARY", "libpango-1.0.0.dylib"},
+        {"BBCP_PANGOCAIRO_LIBRARY", "libpangocairo-1.0.0.dylib"},
+        {"BBCP_CAIRO_LIBRARY", "libcairo.2.dylib"},
+        {"BBCP_GDK_PIXBUF_LIBRARY", "libgdk_pixbuf-2.0.0.dylib"}};
+    for (size_t i = 0; i < sizeof libs / sizeof libs[0]; ++i) {
+        join(path, frameworks, libs[i].file);
+        if (setenv(libs[i].env, path, 0)) fail(libs[i].env);
+    }
+    setenv("GTK_EXE_PREFIX", gtk, 1);
+    setenv("GTK_DATA_PREFIX", gtk, 1);
+    setenv("GTK_PATH", gtk, 1);
+    join(path, gtk, "loaders.cache"); setenv("GDK_PIXBUF_MODULE_FILE", path, 1);
+    join(path, gtk, "lib/gio-modules"); setenv("GIO_MODULE_DIR", path, 1);
+    join(path, gtk, "share"); setenv("XDG_DATA_DIRS", path, 1);
+    join(path, gtk, "etc/fonts/fonts.conf"); setenv("FONTCONFIG_FILE", path, 1);
+    join(path, gtk, "etc/fonts"); setenv("FONTCONFIG_PATH", path, 1);
+    /* The input-method cache needs absolute paths, so write it per launch. */
+    join(cache, cachedir, "gtk-immodules.cache");
+    FILE *f = fopen(cache, "w");
+    if (!f) fail(cache);
+    fprintf(f, "\"%s/lib/gtk-2.0/2.10.0/immodules/im-quartz.so\"\n"
+               "\"quartz\" \"Mac OS X Quartz\" \"gtk20\" \"\" \"ja:ko:zh:*\"\n\n", gtk);
+    if (fclose(f)) fail(cache);
+    setenv("GTK_IM_MODULE_FILE", cache, 1);
+}
 int main(int argc, char **argv) {
     (void)argc; (void)argv;
     char executable[PATH_MAX], macos[PATH_MAX], seed[PATH_MAX], parent[PATH_MAX],
@@ -53,6 +94,7 @@ int main(int argc, char **argv) {
         errno = EINVAL; fail("image-id");
     }
     join(workspace, parent, version);
+    bundled_gtk(macos, parent);
     struct stat st;
     if (lstat(workspace, &st)) {
         if (errno != ENOENT) fail(workspace);
