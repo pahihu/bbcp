@@ -965,7 +965,7 @@ MODULE DevArm64C;
 		END;
 		r := Expr(n.right); TempDecl(id, n.typ);
 		IF n.subcl = member THEN
-			Put("(cp_bit("); Temp(l); Put(") & "); Temp(r); Put(") != 0"); EndStatement; RETURN
+			Put("cp_in("); Temp(l); Put(", "); Temp(r); Put(")"); EndStatement; RETURN
 		END;
 		IF n.typ.form = T.Set THEN
 			CASE n.subcl OF
@@ -1541,6 +1541,9 @@ MODULE DevArm64C;
 		Line("        if (!ch) return;");
 		Line("    }");
 		Line("    cp_trap(202);");
+		Line("}");
+		Line("CP_INLINE int cp_in(long long bit, unsigned set) {");
+		Line("    return bit >= 0 && bit < 32 && ((set >> bit) & 1u) != 0;");
 		Line("}");
 		Line("CP_INLINE unsigned cp_bit(long long bit) {");
 		Line("    if (bit < 0 || bit >= 32) cp_trap(134);");

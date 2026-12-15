@@ -13,7 +13,7 @@ VAR i: INTEGER; s: SHORTINT; flag: BOOLEAN;
 BEGIN
  CASE SHORT(a) OF
  | 0: s:=NativePrimitives.Narrow()
- | 1: flag:=NativePrimitives.BadSet()
+ | 1: flag:=NativePrimitives.BadIncl()
  | 2: i:=NativePrimitives.BadShift()
  | 3: i:=NativePrimitives.BadAbs()
  | 4: i:=NativePrimitives.Overflow()

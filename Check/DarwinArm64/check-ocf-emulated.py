@@ -387,7 +387,7 @@ finally:
     uc.hook_del(hook)
 assert small_calls == [(3,2,0),(2,2,1),(1,2,0),(9,2,1),(6,2,0),(11,2,0)]
 expect_trap("Narrow", 134, primitives)
-expect_trap("BadSet", 134, primitives)
+expect_trap("BadIncl", 134, primitives)
 expect_trap("BadShift", 134, primitives)
 expect_trap("Overflow", 138, primitives)
 expect_trap("BadAbs", 138, primitives)
