@@ -585,3 +585,29 @@ identity (one Team ID, no library-validation entitlement).
 Pending: Developer ID + notarization + stapling, quarantined download under
 Gatekeeper, a Mac without Homebrew, input-method (im-quartz) and printing
 use, and the Finder edit/compile/trap checklist on the bundled app.
+
+### SET membership with out-of-range elements
+
+`x IN s` is FALSE (not a trap) when x is outside 0..31; INCL/EXCL still trap.
+The ARM64 backend wrongly applied the INCL range check to IN, which made every
+mouse click in a text view (after the first focusing click) trap with 134 in
+`TextControllers.PrepareToTrack` (`mode = none = -1`). `NativeSetIn` is part of
+`run-native-language`. Every OCF compiled by an earlier backend still contains
+the trap, so the application must be rebuilt with all framework modules
+recompiled by the fixed compiler. Physical check: new document, paste, select
+all, click the Dev menu, click inside the document: no trap.
+
+Regression and release flow for this fix:
+
+```sh
+Dev/Arm64/build-release --smoke --bundle-gtk "$PWD/BlackBox-alpha2.app"
+Check/DarwinArm64/run-bundled-app "$PWD/BlackBox-alpha2.app"
+Check/DarwinArm64/run-native-text-click "$PWD/BlackBox-alpha2.app"
+```
+
+`build-release` now runs `Dev/Arm64/recompile-image` after `build-application`:
+all production modules are recompiled with the final compiler, in dependency
+order, relinked, and repeated until every OSF and OCF (compile-time stamp
+masked) reproduces; the app is then repackaged. `run-native-text-click` drives
+the real GTK startup (New, Paste, Select All, mouse track) and fails on any
+trap; it fails on builds made before the `IN` fix.

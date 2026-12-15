@@ -1,0 +1,46 @@
+#!/bin/sh
+# Real GTK2/Quartz regression: paste into a new document, select all, then click
+# inside it (mouse tracking with a selection) through the original StdWindows.Track.
+# Any trap is printed as a TRAP REPORT on stdout and fails the test. Needs macOS
+# arm64 with a display and GTK2 (installed, or bundled in the app). Opens windows.
+# Usage: run-native-text-click /path/BlackBox.app
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+[ "$#" = 1 ] || { echo "Usage: $0 BlackBox.app" >&2; exit 2; }
+[ "$(uname -s):$(uname -m)" = Darwin:arm64 ] || { echo "Requires Apple Silicon macOS" >&2; exit 1; }
+app=$(CDPATH= cd -- "$1" && pwd)
+macho=$app/Contents/MacOS/bbcp-command.macho
+work=$(mktemp -d); trap 'rm -rf "$work"; pkill -f "$macho NativeTextClick" 2>/dev/null || true' EXIT
+cp -R "$app/Contents/Resources/BlackBox" "$work/ws"
+cp "$tests/NativeTextClick.cp" "$tests/NativeTextClickSteps.cp" "$work/ws/"
+mkdir "$work/home"
+if [ -d "$app/Contents/Frameworks" ]; then
+    f=$app/Contents/Frameworks; g=$app/Contents/Resources/gtk
+    set -- env -i HOME="$work/home" PATH=/usr/bin:/bin \
+        BBCP_GTK2_LIBRARY="$f/libgtk-quartz-2.0.0.dylib" BBCP_GLIB_LIBRARY="$f/libglib-2.0.0.dylib" \
+        BBCP_GOBJECT_LIBRARY="$f/libgobject-2.0.0.dylib" BBCP_PANGO_LIBRARY="$f/libpango-1.0.0.dylib" \
+        BBCP_PANGOCAIRO_LIBRARY="$f/libpangocairo-1.0.0.dylib" BBCP_CAIRO_LIBRARY="$f/libcairo.2.dylib" \
+        BBCP_GDK_PIXBUF_LIBRARY="$f/libgdk_pixbuf-2.0.0.dylib" GTK_EXE_PREFIX="$g" GTK_DATA_PREFIX="$g" \
+        GTK_PATH="$g" GDK_PIXBUF_MODULE_FILE="$g/loaders.cache" GIO_MODULE_DIR="$g/lib/gio-modules" \
+        XDG_DATA_DIRS="$g/share" FONTCONFIG_FILE="$g/etc/fonts/fonts.conf" FONTCONFIG_PATH="$g/etc/fonts"
+else
+    l=${BBCP_LIB_DIR:-/opt/homebrew/lib}
+    set -- env HOME="$work/home" \
+        BBCP_GTK2_LIBRARY="$l/libgtk-quartz-2.0.0.dylib" BBCP_GLIB_LIBRARY="$l/libglib-2.0.0.dylib" \
+        BBCP_GOBJECT_LIBRARY="$l/libgobject-2.0.0.dylib" BBCP_PANGO_LIBRARY="$l/libpango-1.0.0.dylib" \
+        BBCP_PANGOCAIRO_LIBRARY="$l/libpangocairo-1.0.0.dylib" BBCP_CAIRO_LIBRARY="$l/libcairo.2.dylib" \
+        BBCP_GDK_PIXBUF_LIBRARY="$l/libgdk_pixbuf-2.0.0.dylib"
+fi
+( cd "$work/ws"; "$@" "$macho" compile NativeTextClickSteps.cp NativeTextClick.cp >/dev/null 2>&1 ) \
+    || { echo "harness compile failed" >&2; exit 1; }
+saved=$(pbpaste | base64 || true)
+trap 'printf %s "$saved" | base64 -D | pbcopy 2>/dev/null || true; rm -rf "$work"; pkill -f "$macho NativeTextClick" 2>/dev/null || true' EXIT
+printf 'MODULE DevEditorDemo;\nIMPORT Log;\nPROCEDURE Run*;\nBEGIN Log.String("Editor compilation OK"); Log.Ln END Run;\nEND DevEditorDemo.' | pbcopy
+( cd "$work/ws"; "$@" "$macho" NativeTextClick > "$work/out.txt" 2>&1 ) &
+pid=$!
+i=0; while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 45 ]; do sleep 1; i=$((i+1)); done
+kill -0 "$pid" 2>/dev/null && { kill "$pid" 2>/dev/null || true; echo "Harness did not finish" >&2; cat "$work/out.txt" >&2; exit 1; }
+if grep -q "TRAP REPORT" "$work/out.txt"; then cat "$work/out.txt" >&2; echo "Trap during click" >&2; exit 1; fi
+grep -q "click returned" "$work/out.txt" || { cat "$work/out.txt" >&2; echo "Click did not complete" >&2; exit 1; }
+grep -q "DevEditorDemo" "$work/out.txt" || { cat "$work/out.txt" >&2; echo "Pasted text missing" >&2; exit 1; }
+echo "Native text click: paste, select all and a mouse track inside the selection OK"

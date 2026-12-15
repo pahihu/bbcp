@@ -1356,3 +1356,10 @@ temporary C structs) when changing metadata. For the currently selected
   compile-and-run, GUI launch maps only bundled dylibs). Developer ID,
   notarization, quarantine/Gatekeeper and a Homebrew-free Mac are untested;
   never claim a notarized or clean-machine bundle without testing it.
+- `x IN s` is FALSE, not a trap, for x outside 0..31 (frameworks use
+  `mode = none = -1`); only INCL/EXCL range-trap. An OCF keeps the code
+  generation of the compiler that produced it, so after any backend change
+  `build-release` must recompile every production module
+  (`Dev/Arm64/recompile-image`, fixed point on OSF/OCF with the embedded
+  compile-time stamp masked) before packaging. Guard with `NativeSetIn`
+  (in run-native-language) and `Check/DarwinArm64/run-native-text-click APP`.

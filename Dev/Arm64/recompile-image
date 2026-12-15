@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Recompile every production module of a prepared image with its own native
+compiler, in dependency order, relink the command Mach-O, and repeat to a
+fixed point (the second pass must reproduce every OCF and OSF byte for byte).
+
+An OCF produced by an earlier backend keeps that backend's code generation
+bugs (e.g. the IN range trap), so run this after the compiler is final and
+before packaging. macOS/arm64 only; test modules (Native*) are not touched.
+
+Usage: recompile-image IMAGE
+"""
+import hashlib
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+image = Path(sys.argv[1]).resolve() if len(sys.argv) == 2 else sys.exit(__doc__)
+macho = image / "bbcp-command.macho"
+subsystems = [d.name for d in image.iterdir() if d.is_dir() and (d / "Code").is_dir()]
+
+def run(*args, check=True):
+    r = subprocess.run([str(macho), *args], cwd=image, capture_output=True, text=True)
+    if check and r.returncode:
+        sys.stderr.write(r.stdout[-4000:] + r.stderr[-4000:])
+        sys.exit(f"{' '.join(args[:3])}... failed with status {r.returncode}")
+    return r
+
+def prepare():
+    macho.chmod(0o755)
+    subprocess.run(["codesign", "--verify", "--strict", str(macho)], check=True)
+
+def ocf_path(module):
+    """Map DevCPCommand -> Dev/Code/CPCommand.ocf etc. (subsystem prefix rule)."""
+    for s in subsystems:
+        if module.startswith(s) and (image / s / "Code" / f"{module[len(s):]}.ocf").is_file():
+            return image / s / "Code" / f"{module[len(s):]}.ocf"
+    # Modules without a subsystem prefix (Kernel, Files, Views, ...) live in System.
+    for s in sorted(subsystems, key=lambda x: x == "Native"):   # Native holds stray test copies
+        if (image / s / "Code" / f"{module}.ocf").is_file():
+            return image / s / "Code" / f"{module}.ocf"
+    return None
+
+modules = {}   # name -> (file, imports)
+for f in sorted(image.glob("*.cp")):
+    text = f.read_text(encoding="utf-8", errors="replace")
+    m = re.search(r"^\s*MODULE\s+(\w+)\s*;", text, re.M)
+    if not m or m.group(1).startswith("Native"):
+        continue
+    name = m.group(1)
+    if ocf_path(name) is None or ocf_path(name).parent.parent.name == "Native":
+        continue
+    imp = re.search(r"\bIMPORT\b(.*?);", text, re.S)
+    deps = set()
+    if imp:
+        body = re.sub(r"\(\*.*?\*\)", "", imp.group(1), flags=re.S)
+        for item in body.split(","):
+            deps.add(item.split(":=")[-1].strip())
+    modules[name] = (f.name, deps)
+
+order, done, visiting = [], set(), set()
+def visit(n):
+    if n in done or n not in modules:
+        return
+    if n in visiting:
+        sys.exit(f"import cycle at {n}")
+    visiting.add(n)
+    for d in sorted(modules[n][1]):
+        visit(d)
+    visiting.discard(n); done.add(n); order.append(n)
+for n in sorted(modules):
+    visit(n)
+print(f"{len(order)} production modules in dependency order")
+
+def compile_all():
+    files = [modules[n][0] for n in order]
+    for i in range(0, len(files), 30):
+        run("compile", *files[i:i + 30])
+
+STAMP = re.compile(rb"[\x00-\xff][\x07\x08][\x01-\x0c]\x00[\x01-\x1f]\x00[\x00-\x17]\x00[\x00-\x3b]\x00[\x00-\x3b]\x00")
+
+def normalized(data):
+    """Zero the module compile-time stamp (six little-endian 16-bit fields)."""
+    return STAMP.sub(lambda m: b"\0" * len(m.group(0)), data)
+
+def digest():
+    h = {}
+    for n in order:
+        p = ocf_path(n)
+        sym = p.parent.parent / "Sym" / (p.stem + ".osf")
+        h[n] = (hashlib.sha256(normalized(p.read_bytes())).hexdigest(),
+                hashlib.sha256(sym.read_bytes()).hexdigest() if sym.is_file() else "")
+    return h
+
+prepare()
+shutil_link = ["NativeLinkCommand", "Link"]
+run("compile", "NativeLinkCommand.cp")
+compile_all()
+first = digest()
+run(*shutil_link); prepare()
+print("pass 1 done; relinked, restarting with the regenerated runtime")
+run("compile", "NativeLinkCommand.cp")
+compile_all()
+second = digest()
+changed = [n for n in order if first[n] != second[n]]
+if changed:
+    sys.exit("Not a fixed point; differing modules: " + ", ".join(changed[:20]))
+run(*shutil_link); prepare()
+print(f"fixed point: {len(order)} modules reproduced identically; Mach-O relinked")
