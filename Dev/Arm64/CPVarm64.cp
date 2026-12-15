@@ -1079,9 +1079,14 @@ MODULE DevCPVarm64;
 			C.LoadConstant(code,32,16,1);
 			C.Emit(code,L.LogicalReg(32,L.and,FALSE,rd,rd,16,L.lsl,0))
 		ELSIF n.subcl = member THEN
-			SetBit(r1,w,rd); C.Emit(code,L.LogicalReg(32,L.and,FALSE,rd,rd,r2,L.lsl,0));
-			C.LoadConstant(code,32,16,0); C.Compare(code,32,rd,16); C.LoadConstant(code,32,16,1);
-			C.Emit(code,L.Select(32,rd,16,L.zr,L.ne))
+			(* x IN s is FALSE, not a trap, when x is outside 0..MAX(SET): the
+			   original frameworks rely on it (e.g. TextControllers mode = none).
+			   INCL/EXCL keep their range trap in SetBit. The flags from the
+			   unsigned compare survive the following non-flag-setting moves. *)
+			C.LoadConstant(code,w,16,32); C.Compare(code,w,r1,16);
+			C.Emit(code,L.ShiftReg(32,L.lsr,rd,r2,r1));
+			C.LoadConstant(code,32,16,1); C.Emit(code,L.LogicalReg(32,L.and,FALSE,rd,rd,16,L.lsl,0));
+			C.Emit(code,L.Select(32,rd,rd,L.zr,L.lo))
 		ELSIF (n.typ.form = T.Set) & (((n.subcl = plus) OR (n.subcl = minus) OR (n.subcl = times) OR (n.subcl = slash))) THEN
 			CASE n.subcl OF
 			| plus: cond := L.orr

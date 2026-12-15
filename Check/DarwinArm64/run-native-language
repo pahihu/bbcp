@@ -37,7 +37,7 @@ else
     cp -R "$source" "$image"
 fi
 ulimit -c 0
-modules="NativeControlFlow NativeCase NativePrimitives NativeArrays NativeTypes NativeGuards NativeCallbacks NativeIndirect NativeHeap NativeMethods NativeLanguageBatch NativeLanguageTraps DirectCompound DirectParams DirectStrings NativeLanguageNumeric NativeGCRoots NativeLifeState NativeLifePlugin NativeModuleLifetime NativeNegativeDiagnostics NativeDebugRefs NativeTrapStack"
+modules="NativeControlFlow NativeCase NativePrimitives NativeArrays NativeTypes NativeGuards NativeCallbacks NativeIndirect NativeHeap NativeMethods NativeLanguageBatch NativeLanguageTraps DirectCompound DirectParams DirectStrings NativeLanguageNumeric NativeSetIn NativeGCRoots NativeLifeState NativeLifePlugin NativeModuleLifetime NativeNegativeDiagnostics NativeDebugRefs NativeTrapStack"
 # The candidate seed may predate the public trap-frame reader.
 if [ -n "$kernel_source" ]; then modules="$modules NativeTrapViewerFrames"; fi
 if [ "$debug_compiler" = yes ]; then modules="$modules NativeDebugLocals"; fi
@@ -127,6 +127,7 @@ for mode in 0 1; do
     run "$mode" NativeLanguageBatch Run
     run "$mode" NativeLanguageTraps Run
     run "$mode" NativeLanguageNumeric Run
+    run "$mode" NativeSetIn Run
     run "$mode" NativeGCRoots Run
     run "$mode" NativeModuleLifetime Run
     run "$mode" NativeNegativeDiagnostics Run
