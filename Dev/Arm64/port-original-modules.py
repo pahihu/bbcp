@@ -28,7 +28,7 @@ from runpy import run_path
 repo = Path(__file__).resolve().parents[2]
 read = run_path(str(Path(__file__).with_name("export-foundation.py")))["read"]
 
-SUBSYSTEMS = ["Dev", "Std", "System", "Text", "Form", "Fig", "Obx", "Xhtml", "Comm", "Paket"]
+SUBSYSTEMS = ["Dev", "Std", "System", "Text", "Form", "Fig", "Obx", "Xhtml", "Comm", "Paket", "Sql"]
 
 # Platform-specific or toolchain modules that have no meaning for the ARM64
 # application (x86/AMD64 code generators, PE/ELF linkers, 32-bit variants).
@@ -138,7 +138,9 @@ VARIANTS = {
 
 
 # Darwin sources compiled first (module Darwin<Name>), in dependency order.
-NATIVE = ["NetIoctl", "NetLib", "NetExt", "SerialLib"]
+NATIVE = ["NetIoctl", "NetLib", "NetExt", "SerialLib", "SqliteLib", "OdbcLib"]
+# Darwin database drivers for the original SqlDrivers interface (compiled after it).
+SQL_DRIVERS = ["SqlMemTable", "SqlSqlite", "SqlOdbc"]
 
 
 def excluded(name):
@@ -252,6 +254,16 @@ def main():
             else:
                 failed[n] = out[-400:] or f"status {r.returncode}"
                 src.unlink()
+    if has("Sym", ".osf", "SqlDrivers") and not names or "SqlDrivers" in names:
+        for d in SQL_DRIVERS:
+            if has("Sym", ".osf", d):
+                continue
+            shutil.copyfile(repo / "Darwin/Mod" / (d + ".cp"), image / (d + ".cp"))
+            r = subprocess.run([str(macho), "compile", d + ".cp"], cwd=image,
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                sys.exit(f"cannot compile Darwin/Mod/{d}.cp:\n{(r.stdout + r.stderr)[-600:]}")
+            compiled.append(d)
     blocked = [n for n in todo if n not in compiled and n not in failed]
     print(f"compiled {len(compiled)}: {' '.join(compiled)}")
     bad = False

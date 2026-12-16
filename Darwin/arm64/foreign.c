@@ -114,6 +114,25 @@ int bbcp_kernel_load_library(long long address, int count)
             path = "libcairo.so.2";
 #endif
         }
+    } else if (!strcmp(name, "sqlite3")) {
+        path = getenv("BBCP_SQLITE_LIBRARY");
+        if (!path || !*path) {
+#ifdef __APPLE__
+            path = "libsqlite3.dylib";
+#else
+            path = "libsqlite3.so.0";
+#endif
+        }
+    } else if (!strcmp(name, "iodbc")) {
+        /* iODBC driver manager; unixODBC is selected by naming its library here. */
+        path = getenv("BBCP_ODBC_LIBRARY");
+        if (!path || !*path) {
+#ifdef __APPLE__
+            path = "libiodbc.2.dylib";
+#else
+            path = "libodbc.so.2";
+#endif
+        }
     } else if (!strcmp(name, "gdkpixbuf")) {
         path = getenv("BBCP_GDK_PIXBUF_LIBRARY");
         if (!path || !*path) {
@@ -158,6 +177,16 @@ int bbcp_kernel_load_library(long long address, int count)
                 if (p->handle) break;
             }
         }
+    }
+#endif
+#ifdef __APPLE__
+    /* No iODBC: unixODBC exports the same ODBC entry points. An explicit
+       BBCP_ODBC_LIBRARY is never replaced. */
+    if (!p->handle && !strcmp(name, "iodbc") && !getenv("BBCP_ODBC_LIBRARY")) {
+        const char *alt[] = {"libodbc.2.dylib", "/opt/homebrew/lib/libodbc.2.dylib",
+                             "/usr/local/lib/libodbc.2.dylib", "/opt/local/lib/libodbc.2.dylib"};
+        for (size_t i = 0; i < sizeof alt / sizeof alt[0] && !p->handle; ++i)
+            p->handle = dlopen(alt[i], RTLD_NOW | RTLD_LOCAL);
     }
 #endif
     if (!p->handle) {

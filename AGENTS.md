@@ -1381,3 +1381,10 @@ temporary C structs) when changing metadata. For the currently selected
   `SO_NOSIGPIPE`, LP64 `addrinfo`/`termios`). `ioctl` and `open` are variadic:
   use the fixed `bbcp_net_ioctl` helper and the two-argument `open`; do not
   copy Linux values. Run `Check/DarwinArm64/run-native-comm APP`.
+- Sql: the original Sql modules compile unchanged; drivers are
+  `Darwin/Mod/{SqliteLib,OdbcLib,SqlMemTable,SqlSqlite,SqlOdbc}.cp` (compiled by
+  `port-original-modules.py` after SqlDrivers). Library aliases `sqlite3` and
+  `iodbc` are in `foreign.c`. `SYSTEM.THISARRAY` as an open-array actual is
+  supported. Run `Check/DarwinArm64/run-native-sql APP` (SQLite plus the
+  ODBC driver manager with the `odbc-fixture.c` driver) and
+  `run-native-paket-http APP` (loopback server; never bind port 80).

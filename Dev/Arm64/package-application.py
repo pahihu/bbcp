@@ -48,7 +48,7 @@ shutil.copy2(image / "bbcp-command.macho", macos)
 for subsystem in sorted(image.iterdir()):
     if not subsystem.is_dir() or subsystem.name in {"Native", "Check"}:
         continue
-    if subsystem.name in {"Mdi", "Win", "Ole", "Ctl", "Com", "Fbsd", "Nbsd", "Obsd", "Sql", "Cons"}:
+    if subsystem.name in {"Mdi", "Win", "Ole", "Ctl", "Com", "Fbsd", "Nbsd", "Obsd", "Cons"}:
         continue
     for kind, suffix in (("Code", ".ocf"), ("Sym", ".osf")):
         for f in sorted((subsystem / kind).glob("*" + suffix)):
@@ -59,11 +59,11 @@ for subsystem in sorted(image.iterdir()):
 # with exported CP text. Do not copy host-specific compiled files.
 # Only the subsystems of the Linux distribution (the platform whose GTK2
 # frameworks this application shares). Mdi, Win, Ole, Ctl, Com and the BSD
-# variants carry Windows-only menus and modules. Sql and Cons have menus or
-# tools whose modules are not ported (database, console): a menu without
-# code only produces errors. Comm (TCP, serial) and Paket use the Darwin
+# variants carry Windows-only menus and modules. Cons has menus or
+# tools whose modules are not ported (console): a menu without
+# code only produces errors. Sql runs on the SQLite and ODBC drivers. Comm (TCP, serial) and Paket use the Darwin
 # socket and termios bindings.
-DISTRIBUTION = {"Comm", "Darwin", "Dev", "Docu", "Fig", "Form", "Lin", "Obx", "Paket", "Std", "System", "Text", "Xhtml"}
+DISTRIBUTION = {"Comm", "Darwin", "Dev", "Docu", "Fig", "Form", "Lin", "Obx", "Paket", "Sql", "Std", "System", "Text", "Xhtml"}
 # The documentation subsystem keeps its documents directly in Docu/.
 for f in sorted((repo / "Docu").rglob("*")):
     if f.is_file() and f.suffix.lower() in {".odc", ".png", ".jpg", ".gif"}:

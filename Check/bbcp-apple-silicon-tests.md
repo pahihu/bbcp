@@ -696,8 +696,54 @@ name, an unknown protocol and a refused connection. `NativeCommV24` opens a
 pseudo-terminal slave as a 9600 baud port, exchanges bytes in both directions,
 checks `Available`, `SetBreak`, `Close` and a missing device.
 
-Not verified: the Paket download end to end (`PaketHttp` connects to port 80
-and keeps all state in Services actions and views, so it needs a display and a
-privileged local server), HTTPS (no TLS module exists), real serial hardware,
-modem-line control (`SetDTR`/`SetRTS`/`CTSState` compile; a pty has no modem
-lines), IPv6 (the original driver is IPv4 only) and the Paket menu clicks.
+Paket download:
+
+```sh
+Check/DarwinArm64/run-native-paket-http /path/BlackBox.app
+```
+
+starts the real LinInit, runs an in-process `CommTCP` HTTP server on a loopback
+port and downloads through a test copy of the original `PaketHttp` (made by
+`export-paket-test.py`; the only change is a `testPort` variable replacing the
+literal `:80`; the copy is never installed). It checks a 300000 byte
+`Content-Length` body, a chunked body in 500 byte chunks and a 404 that produces
+no file. The real port 80 is not used (it needs privileges and exposes a local
+service), so the Paket controller window and the menu clicks stay unverified.
+
+Not verified: HTTPS (no TLS module exists), real serial hardware, modem-line
+control (`SetDTR`/`SetRTS`/`CTSState` compile; a pty has no modem lines), IPv6
+(the original driver is IPv4 only) and the Paket menu clicks.
+
+### Sql
+
+The original `Sql` subsystem (SqlDrivers, SqlDB, SqlControls, SqlBrowser and the
+Obx examples) is compiled unchanged. Two Darwin drivers implement the original
+`SqlDrivers` interface (`Open(id, password, datasource, ...)`):
+
+- `SqlSqlite` (protocol `"SqlSqlite"`, datasource a file name or `:memory:`) on
+  the system `libsqlite3` (`DarwinSqliteLib`, alias `sqlite3`, override
+  `BBCP_SQLITE_LIBRARY`). One transaction is always open; `Commit` ends it and
+  begins the next.
+- `SqlOdbc` (protocol `"SqlOdbc"`, as in the original documentation and
+  `SqlObxDB`) on an ODBC 3 driver manager (`DarwinOdbcLib`, alias `iodbc`, default
+  `libiodbc.2.dylib` which macOS provides, then unixODBC's `libodbc.2.dylib`;
+  override `BBCP_ODBC_LIBRARY`). Auto-commit is off; blobs go through
+  `SQLBindParameter`; every column is read with `SQLGetData` in chunks, so long
+  values are not truncated.
+- `SqlMemTable` is the in-memory result table both drivers share.
+- Backend: `SYSTEM.THISARRAY(adr, len)` is accepted as the actual for a tagged
+  open-array `VAR`/`OUT` formal (needed by `SqlDB.ReadItem`).
+
+```sh
+Check/DarwinArm64/run-native-sql /path/BlackBox.app
+```
+
+`NativeSqlSqlite` runs the original `SqlDB` (embedded variables, `Row`, dates,
+currency, blobs up to 300 bytes, names/types, rollback/commit, errors, bad
+protocol/file). `NativeSqlOdbc` runs against the system driver manager and
+`odbc-fixture.c`, a small ODBC driver built by the runner (DSN `BBCPFixture`
+through `ODBCINI`; fixed result sets for column types, NULLs, a 20000 character
+value, blobs, transaction counters and errors). It tests the manager and the
+BBCP driver, not any database product. Not verified: a real database ODBC
+driver, the original `SqlObxDB` example (it expects a text-file data source
+"Test Database"), asynchronous execution, and the Sql menu windows on screen.

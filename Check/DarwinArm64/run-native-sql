@@ -1,0 +1,56 @@
+#!/bin/sh
+# Original Sql subsystem on Darwin: SqlDB over the SQLite driver (system libsqlite3) and over
+# the ODBC driver (driver manager libiodbc or unixODBC plus a small test driver built from
+# odbc-fixture.c). Needs macOS arm64, clang and an ODBC driver manager for the second part
+# (the part is skipped with a message when none is installed). No network.
+# Usage: run-native-sql /path/BlackBox.app   (or a prepared image directory)
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+[ "$#" = 1 ] || { echo "Usage: $0 BlackBox.app" >&2; exit 2; }
+[ "$(uname -s):$(uname -m)" = Darwin:arm64 ] || { echo "Requires Apple Silicon macOS" >&2; exit 1; }
+src=$(CDPATH= cd -- "$1" && pwd)
+if [ -d "$src/Contents" ]; then
+    macho=$src/Contents/MacOS/bbcp-command.macho; seed=$src/Contents/Resources/BlackBox
+else
+    macho=$src/bbcp-command.macho; seed=$src
+fi
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+cp -R "$seed" "$work/ws"
+for m in Drivers DB Sqlite Odbc MemTable Browser; do
+    [ -f "$work/ws/Sql/Code/$m.ocf" ] || { echo "missing Sql/Code/$m.ocf" >&2; exit 1; }
+done
+cp "$tests/NativeSqlSqlite.cp" "$tests/NativeSqlOdbc.cp" "$work/ws/"
+( cd "$work/ws"; "$macho" compile NativeSqlSqlite.cp NativeSqlOdbc.cp >"$work/compile.txt" 2>&1 ) \
+    || { cat "$work/compile.txt" >&2; echo "harness compile failed" >&2; exit 1; }
+( cd "$work/ws"; "$macho" NativeSqlSqlite Run ) > "$work/sqlite.txt" 2>&1 || { cat "$work/sqlite.txt" >&2; echo "SQLite failed" >&2; exit 1; }
+grep -q "NativeSqlSqlite OK" "$work/sqlite.txt" || { cat "$work/sqlite.txt" >&2; echo "SQLite failed" >&2; exit 1; }
+echo "Native Sql: SqlDB over SQLite OK"
+# ODBC: find a driver manager (BBCP_ODBC_LIBRARY, iODBC or unixODBC)
+inc=
+for d in /usr/local/include /opt/homebrew/include /opt/local/include /usr/include; do
+    [ -f "$d/sql.h" ] && { inc=$d; break; }
+done
+if [ -z "$inc" ]; then
+    echo "Native Sql: ODBC part skipped (no sql.h found; install iODBC or unixODBC)"; exit 0
+fi
+clang -arch arm64 -dynamiclib -O1 -I"$inc" -o "$work/libbbcpodbcfix.dylib" "$tests/odbc-fixture.c" \
+    || { echo "cannot build the ODBC test driver" >&2; exit 1; }
+sysini=$work/odbc; mkdir "$sysini"
+cat > "$sysini/odbcinst.ini" <<EOF
+[BBCPFixtureDriver]
+Driver = $work/libbbcpodbcfix.dylib
+Setup = $work/libbbcpodbcfix.dylib
+EOF
+cat > "$sysini/odbc.ini" <<EOF
+[ODBC Data Sources]
+BBCPFixture = BBCP test driver
+
+[BBCPFixture]
+Driver = $work/libbbcpodbcfix.dylib
+EOF
+( cd "$work/ws"
+  ODBCSYSINI=$sysini ODBCINI=$sysini/odbc.ini SYSODBCINI=$sysini/odbc.ini SYSODBCINSTINI=$sysini/odbcinst.ini \
+      "$macho" NativeSqlOdbc Run ) > "$work/odbc.txt" 2>&1 \
+    || { cat "$work/odbc.txt" >&2; echo "ODBC failed" >&2; exit 1; }
+grep -q "NativeSqlOdbc OK" "$work/odbc.txt" || { cat "$work/odbc.txt" >&2; echo "ODBC failed" >&2; exit 1; }
+echo "Native Sql: SqlDB over ODBC (driver manager + test driver) OK"

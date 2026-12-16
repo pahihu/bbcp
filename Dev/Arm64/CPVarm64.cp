@@ -16,7 +16,7 @@ MODULE DevCPVarm64;
 		times = 1; slash = 2; div = 3; mod = 4; and = 5; plus = 6; minus = 7; or = 8;
 		eql = 9; neq = 10; lss = 11; leq = 12; gtr = 13; geq = 14; conv = 20; abs = 21; cap = 22; min = 34; max = 35; typOf = 36;
 		member = 15; is = 16; ash = 17; msk = 18; len = 19; odd = 23; adr = 24; bit = 26; lsh = 27; rot = 28; val = 29; not = 33;
-		getfn = 24; thisRecord = 45; putfn = 25; getrfn = 26; movefn = 31;
+		getfn = 24; thisRecord = 45; thisArray = 46; putfn = 25; getrfn = 26; movefn = 31;
 		processor* = 13;
         assertions* = 2; objectOutput* = 3; oberonMode* = 30;
         defaultOptions* = {assertions, objectOutput};
@@ -634,6 +634,16 @@ MODULE DevCPVarm64;
 			(arg.left.typ.form = T.Int64) & (arg.right.typ.form = T.Int64)
 	END ExplicitRecord;
 
+	(* SYSTEM.THISARRAY(adr, len) is an explicit address/length pair for a
+	   one-dimensional tagged open-array VAR/OUT/IN formal. The caller
+	   guarantees len elements at adr; no heap header is inferred. *)
+	PROCEDURE ExplicitArray(formal: T.Object; arg: T.Node): BOOLEAN;
+	BEGIN
+		RETURN (formal.mode = varPar) & OpenView(formal.typ) & (formal.typ.n = 0) &
+			(arg.class = nDy) & (arg.subcl = thisArray) &
+			(arg.left.typ.form = T.Int64) & Integral(arg.right.typ)
+	END ExplicitArray;
+
 	PROCEDURE Foreign(o: T.Object): BOOLEAN;
 	BEGIN RETURN (o # NIL) & (o.mnolev < 0) & (T.GlbMod[-o.mnolev].library # NIL)
 	END Foreign;
@@ -856,6 +866,16 @@ MODULE DevCPVarm64;
 				id := Address(arg); IF failed THEN RETURN -1 END;
 				list[i].id := id; list[i].floating := FALSE; list[i].signed := FALSE;
 				C.PlaceScalar(a,FALSE,8,list[i].loc);
+				INC(i); arg := arg.link; formal := formal.link
+			ELSIF (formal # NIL) & ExplicitArray(formal,arg) THEN
+				IF i >= maxArgs-1 THEN Error("too many open array arguments"); RETURN -1 END;
+				id := Expr(arg.left); IF failed THEN RETURN -1 END;
+				list[i].id := id; list[i].floating := FALSE; list[i].signed := FALSE;
+				C.PlaceScalar(a,FALSE,8,list[i].loc);
+				INC(i); id := Expr(arg.right); IF failed THEN RETURN -1 END;
+				r := C.ReadValue(alloc,id); ConvertInteger(arg.right.typ,T.int32typ,r); C.Unpin(alloc,id);
+				list[i].id := id; list[i].floating := FALSE; list[i].signed := TRUE;
+				C.PlaceScalar(a,FALSE,4,list[i].loc);
 				INC(i); arg := arg.link; formal := formal.link
 			ELSE
 			IF (i >= maxArgs) OR (formal = NIL) OR ~(formal.mode IN {var,varPar}) OR
