@@ -13,6 +13,26 @@ MODULE WinAmd64Check;
 		RETURN w + l
 	END WindowProc;
 
+	(* WM_KEYDOWN/WM_SYSKEYDOWN pass LPARAM to WmKeydown as INTEGER.
+	   Keep the full 32-bit flags, including context bit 29 (Alt). *)
+	PROCEDURE KeyFlags (messageParam: A.LPARAM): SET;
+		VAR lParam: INTEGER;
+	BEGIN
+		lParam := SHORT(messageParam);
+		RETURN BITS(lParam)
+	END KeyFlags;
+
+	PROCEDURE CheckKeyFlags;
+		VAR flags: SET;
+	BEGIN
+		flags := KeyFlags(20210001H); (* Alt+F, scan code 21H *)
+		ASSERT(flags = {0, 16, 21, 29}, 109);
+		flags := KeyFlags(00210001H); (* same key without Alt *)
+		ASSERT(flags = {0, 16, 21}, 110);
+		flags := KeyFlags(614D0002H); (* repeated extended Alt+Right *)
+		ASSERT(flags = {1, 16, 18, 19, 22, 24, 29, 30}, 111)
+	END CheckKeyFlags;
+
 	PROCEDURE Run*;
 		CONST high = 100000000L;
 		VAR dll: A.HMODULE; proc: ProcessId; callback: WindowCallback; left, right, name: ARRAY 16 OF CHAR;
@@ -31,6 +51,7 @@ MODULE WinAmd64Check;
 
 		callback := WindowProc;
 		ASSERT(A.CallWindowProcW(SYSTEM.VAL(A.FARPROC, callback), A.GetDesktopWindow(), 400H, high, 31) = high + 31, 108);
+		CheckKeyFlags;
 		StdLog.String("Windows amd64 ABI checks passed"); StdLog.Ln
 	END Run;
 
