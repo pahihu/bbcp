@@ -1375,3 +1375,9 @@ temporary C structs) when changing metadata. For the currently selected
   subsystems whose menus have code (`check-menu-commands.py` runs in
   `build-release`); run `run-native-menu-commands APP` on a display. DevDebug
   must not install its own trap viewer on ARM64.
+- Comm and Paket: `CommTCP__Lin`/`CommV24__Lin` come from the original Linux
+  ODCs through `VARIANTS` in `port-original-modules.py`, bound to
+  `Darwin/Mod/{NetLib,NetExt,NetIoctl,SerialLib}.cp` (Darwin errno/constants,
+  `SO_NOSIGPIPE`, LP64 `addrinfo`/`termios`). `ioctl` and `open` are variadic:
+  use the fixed `bbcp_net_ioctl` helper and the two-argument `open`; do not
+  copy Linux values. Run `Check/DarwinArm64/run-native-comm APP`.

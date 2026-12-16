@@ -650,12 +650,13 @@ MODULE DevCPVarm64;
 			(f.typ.BaseTyp.form IN {T.Char8,T.Char16})
 	END ForeignString;
 
-	(* Only scalar and untagged record reference parameters use the C
-	   address-only ABI. Nullable references require the frontend's [nil]. *)
+	(* Only scalar, untagged record and fixed untagged scalar array (fd_set)
+	   reference parameters use the C address-only ABI. Nullable references require the frontend's [nil]. *)
 	PROCEDURE ForeignReference(f: T.Object): BOOLEAN;
 	BEGIN
 		RETURN (f.mode = varPar) & (f.sysflag IN {0,nilBit}) &
-			(ForeignScalar(f.typ) OR ((f.typ.comp = rec) & f.typ.untagged))
+			(ForeignScalar(f.typ) OR ((f.typ.comp = rec) & f.typ.untagged) OR
+			((f.typ.comp = arr) & f.typ.untagged & ForeignScalar(f.typ.BaseTyp)))
 	END ForeignReference;
 
 	PROCEDURE CStringPointer(f: T.Object; arg: T.Node): BOOLEAN;

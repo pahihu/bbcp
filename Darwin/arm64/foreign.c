@@ -1,6 +1,7 @@
 /* Darwin native foreign import service. Libraries are pinned for process
  * lifetime because the original Kernel permits procedure values to escape
  * the importing module. The single-threaded CP loader owns this registry. */
+#include <sys/ioctl.h>
 #include "kernel.h"
 #include <dlfcn.h>
 #include <stdint.h>
@@ -260,4 +261,13 @@ int bbcp_gtk_key_data(long long event, int *key, int *state)
     *key = (int)e.keyval;
     *state = (int)e.state;
     return 1;
+}
+
+/* ioctl() is variadic: on Apple ARM64 the variadic argument is passed on the
+ * stack, which the native ccall subset cannot express. Provide the one fixed
+ * prototype Comm needs (a single pointer argument: FIONBIO, FIONREAD,
+ * TIOCMGET, ...). */
+int bbcp_net_ioctl(int fd, int request, void *arg)
+{
+    return ioctl(fd, (unsigned long)(unsigned)request, arg);
 }

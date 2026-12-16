@@ -1,0 +1,29 @@
+#!/bin/sh
+# Original Comm (CommStreams, CommTCP, CommV24) on Darwin sockets and termios:
+# loopback TCP echo with partial writes, peer close, name resolution, error
+# results, and a serial connection over a pseudo-terminal. Also checks that
+# the Paket modules are present. Needs macOS arm64; no display, no network.
+# Usage: run-native-comm /path/BlackBox.app   (or a prepared image directory)
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+[ "$#" = 1 ] || { echo "Usage: $0 BlackBox.app" >&2; exit 2; }
+[ "$(uname -s):$(uname -m)" = Darwin:arm64 ] || { echo "Requires Apple Silicon macOS" >&2; exit 1; }
+src=$(CDPATH= cd -- "$1" && pwd)
+if [ -d "$src/Contents" ]; then
+    macho=$src/Contents/MacOS/bbcp-command.macho; seed=$src/Contents/Resources/BlackBox
+else
+    macho=$src/bbcp-command.macho; seed=$src
+fi
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+cp -R "$seed" "$work/ws"
+for m in Comm/Code/TCP__Lin Comm/Code/V24__Lin Paket/Code/Http Paket/Code/Controller; do
+    [ -f "$work/ws/$m.ocf" ] || { echo "missing $m.ocf" >&2; exit 1; }
+done
+cp "$tests/NativeCommTCP.cp" "$tests/NativeCommPty.cp" "$tests/NativeCommV24.cp" "$work/ws/"
+( cd "$work/ws"; "$macho" compile NativeCommTCP.cp NativeCommPty.cp NativeCommV24.cp >"$work/compile.txt" 2>&1 ) \
+    || { cat "$work/compile.txt" >&2; echo "harness compile failed" >&2; exit 1; }
+( cd "$work/ws"; "$macho" NativeCommTCP Run ) > "$work/tcp.txt" 2>&1 || { cat "$work/tcp.txt" >&2; echo "CommTCP failed" >&2; exit 1; }
+grep -q "NativeCommTCP OK" "$work/tcp.txt" || { cat "$work/tcp.txt" >&2; echo "CommTCP failed" >&2; exit 1; }
+( cd "$work/ws"; "$macho" NativeCommV24 Run ) > "$work/v24.txt" 2>&1 || { cat "$work/v24.txt" >&2; echo "CommV24 failed" >&2; exit 1; }
+grep -q "NativeCommV24 OK" "$work/v24.txt" || { cat "$work/v24.txt" >&2; echo "CommV24 failed" >&2; exit 1; }
+echo "Native Comm: TCP loopback (echo, partial writes, close, errors) and V24 over a pty OK"

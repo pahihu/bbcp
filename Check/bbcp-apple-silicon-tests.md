@@ -637,9 +637,9 @@ Windows-only `Mdi` menu was shipped. Fixed by:
   touched in order so the stack guard is still hit.
   `NativeStringJoin` (in `run-native-language`) checks results and 202 traps.
 - Packaging copies only the Linux distribution subsystems that have ported
-  code (Dev, Docu, Fig, Form, Lin, Obx, Std, System, Text, Xhtml) and the top-level
-  `Docu/` documents. `Mdi`, `Win`, `Ole`, `Ctl`, `Com`, BSD, `Sql`,
-  `Paket`, `Comm`, `Cons` are left out.
+  code (Comm, Dev, Docu, Fig, Form, Lin, Obx, Paket, Std, System, Text, Xhtml)
+  and the top-level `Docu/` documents. `Mdi`, `Win`, `Ole`, `Ctl`, `Com`, BSD,
+  `Sql` and `Cons` are left out.
 - `Controls` computes `-c.min` for a default INTEGER up-down field; the export
   keeps the original (wrapped) result instead of trapping. `DevDebug` no longer
   replaces the ARM64 `StdDebug` trap viewer.
@@ -658,3 +658,46 @@ through every menu item; Edit > Preferences controls, Text > Find/Replace
 dialog interaction, Obx examples, Dev > Loaded Modules view, the Client Interface browser output,
 the DevAnalyzer marker results and the Fig menu (only compiled and opened by
 `run-native-menu-commands`, not exercised).
+
+### Comm and Paket
+
+`Comm` (CommStreams, CommTCP, CommV24, the Obx stream examples) and `Paket`
+(HTTP package feed) are ported from the original ODCs. The portable modules are
+compiled unchanged; the platform drivers `CommTCP__Lin` and `CommV24__Lin` are
+read from the original Linux ODCs and adapted by `VARIANTS` in
+`Dev/Arm64/port-original-modules.py` (regular-expression edits with expected
+match counts) onto Darwin bindings:
+
+- `Darwin/Mod/NetLib.cp` (`DarwinNetLib`, libSystem sockets with Darwin
+  constants and LP64 layouts: `sin_len`, `addrinfo` with `ai_canonname` before
+  `ai_addr`, 16-byte `timeval`, `fd_set` of 32 words), `NetExt.cp`
+  (`DarwinNetExt`: sockets get `SO_NOSIGPIPE` because Darwin has no
+  `MSG_NOSIGNAL`; `htons`, `sockaddr_in` initialisation),
+  `NetIoctl.cp` (`ioctl` is variadic and its argument goes on the stack on Apple
+  ARM64, so `foreign.c` exports `bbcp_net_ioctl`; this needs the rebuilt
+  `libbbcp-kernel.dylib`) and `SerialLib.cp` (Darwin `termios`, 72 bytes with
+  8-byte flags; `open` declared with its two fixed arguments).
+- Backend: `VAR [nil]` references to fixed untagged scalar arrays (`fd_set`
+  for `select`) use the C address-only ABI, like untagged records.
+- Ports above 32767 no longer pass through a checked `SHORT`
+  (`htons(INTEGER)`); Darwin's ephemeral ports start at 49152.
+- Without `Dialog.platform = linux` (the headless starters) `CommTCP` does not
+  load its driver; the tests call `Kernel.LoadMod("CommTCP__Lin")`.
+
+```sh
+Check/DarwinArm64/run-native-comm /path/BlackBox.app
+```
+
+(also accepts a prepared image directory; no display or network is needed).
+`NativeCommTCP` does a loopback listener/accept/connect with 5000 and 30000 byte
+transfers (partial writes), `IsConnected` after the peer closes, `127.0.0.1` and
+`localhost`, address in use, malformed local/remote addresses, an unresolvable
+name, an unknown protocol and a refused connection. `NativeCommV24` opens a
+pseudo-terminal slave as a 9600 baud port, exchanges bytes in both directions,
+checks `Available`, `SetBreak`, `Close` and a missing device.
+
+Not verified: the Paket download end to end (`PaketHttp` connects to port 80
+and keeps all state in Services actions and views, so it needs a display and a
+privileged local server), HTTPS (no TLS module exists), real serial hardware,
+modem-line control (`SetDTR`/`SetRTS`/`CTSState` compile; a pty has no modem
+lines), IPv6 (the original driver is IPv4 only) and the Paket menu clicks.

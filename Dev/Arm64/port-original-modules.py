@@ -19,6 +19,7 @@ is not named in PENDING is an error. macOS/arm64: compiles with the image's
 own bbcp-command.macho.
 """
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -27,7 +28,7 @@ from runpy import run_path
 repo = Path(__file__).resolve().parents[2]
 read = run_path(str(Path(__file__).with_name("export-foundation.py")))["read"]
 
-SUBSYSTEMS = ["Dev", "Std", "System", "Text", "Form", "Fig", "Obx", "Xhtml"]
+SUBSYSTEMS = ["Dev", "Std", "System", "Text", "Form", "Fig", "Obx", "Xhtml", "Comm", "Paket"]
 
 # Platform-specific or toolchain modules that have no meaning for the ARM64
 # application (x86/AMD64 code generators, PE/ELF linkers, 32-bit variants).
@@ -101,6 +102,45 @@ ADAPT = {
 }
 
 
+# Platform variants (X__Lin) that are ported by substituting the Darwin
+# bindings for the Linux ones. Each entry: module -> (original ODC, edits);
+# an edit is (regular expression, replacement, expected number of matches).
+# The module keeps the original name: the portable front module loads it
+# through Kernel.LoadMod("CommTCP__Lin") because Dialog.platform is linux.
+VARIANTS = {
+    "CommTCP__Lin": ("Comm/Mod/TCP__Lin.odc", [
+        (r"SYSTEM, Libc := LinLibc, Net := LinNet, Ioctl := LinIoctl,",
+         "SYSTEM, Net := DarwinNetLib, Ext := DarwinNetExt, Ioctl := DarwinNetIoctl,", 1),
+        (r"Libc\.__errno_location\(\)", "Libc.__error()", 1),
+        (r"\bLibc\.", "Net.", 0),
+        (r"\bNet\.(socket|accept|htons)\(", r"Ext.\1(", 0),
+        (r"Ext\.htons\(SHORT\((\w+)\)\)", r"Ext.htons(\1)", 3),     # ports above 32767 must not range-trap
+        (r"adr\.sin_family := Net\.PF_INET;", "Ext.InitIn(adr);", 3),
+        (r"SYSTEM\.VAL\(Net\.sockaddr, adr\)", "adr", 5),
+        (r"MakeAdr\(SYSTEM\.VAL\(Net\.sockaddr_in, adr\), tcpstream\.remoteAdr\);",
+         "Ext.StorageToIn(adr, inadr); MakeAdr(inadr, tcpstream.remoteAdr);", 1),
+        (r"adr: Net\.sockaddr_storage;", "adr: Net.sockaddr_storage; inadr: Net.sockaddr_in;", 1),
+        (r"Net\.getaddrinfo\(shortPName, NIL, hints, result\)",
+         "Net.getaddrinfo(shortPName, 0, hints, result)", 1),
+        (r"Ioctl\.ioctl1\(([^,]+), ([^,]+), ([^)]+)\)", r"Ioctl.Ioctl(\1, \2, SYSTEM.ADR(\3))", 3),
+        (r"LinLibc symbol file and in the Linux documentation", "DarwinNetLib symbol file and in the macOS documentation", 1),
+        (r"LinNet symbol file and in the Linux documentation", "DarwinNetLib symbol file and in the macOS documentation", 1),
+    ]),
+    "CommV24__Lin": ("Comm/Mod/V24__Lin.odc", [
+        (r"SYSTEM, Libc := LinLibc, Termios := LinTermios, Ioctl := LinIoctl, CommV24;",
+         "SYSTEM, Lib := DarwinSerialLib, Ioctl := DarwinNetIoctl, CommV24;", 1),
+        (r"\b(Libc|Termios)\.", "Lib.", 0),
+        (r"Lib\.open\(ss, flags, \{1,4\} \(\* 022 \*\)\)", "Lib.open(ss, flags)", 1),
+        (r"Ioctl\.ioctl1\(([^,]+), ([^,]+), (\w+)\)", r"Ioctl.Ioctl(\1, \2, SYSTEM.ADR(\3))", 8),
+        (r"Ioctl\.ioctl0\(([^,]+), ([^)]+)\)", r"Ioctl.Ioctl(\1, \2, 0)", 2),
+    ]),
+}
+
+
+# Darwin sources compiled first (module Darwin<Name>), in dependency order.
+NATIVE = ["NetIoctl", "NetLib", "NetExt", "SerialLib"]
+
+
 def excluded(name):
     return any(re.fullmatch(p, name) for p in EXCLUDE_PATTERNS)
 
@@ -134,6 +174,16 @@ def candidates():
                     sys.exit(f"{m.group(1)}: adaptation text not found exactly once: {old!r}")
                 text = text.replace(old, new)
             found[m.group(1)] = (text, deps)
+    for name, (odc, edits) in VARIANTS.items():
+        text = read(repo / odc).replace("￼", "")
+        for pat, new, count in edits:
+            text, n = re.subn(pat, new, text)
+            if n == 0 or (count and n != count):
+                sys.exit(f"{name}: edit {pat!r} matched {n} times, expected {count or 'at least one'}")
+        imp = re.search(r"\bIMPORT\b(.*?);", text, re.S)
+        body = re.sub(r"\(\*.*?\*\)", "", imp.group(1), flags=re.S)
+        deps = [i.split(":=")[-1].strip() for i in body.split(",") if i.strip()]
+        found[name] = (text, deps)
     return found
 
 
@@ -174,6 +224,14 @@ def main():
         for n in sorted(todo):
             print(" ", n, "(pending)" if n in PENDING else "")
         return
+    # Darwin bindings that the platform variants (CommTCP__Lin, CommV24__Lin) import.
+    for native in NATIVE:
+        if not (image / "Darwin/Sym" / (native + ".osf")).is_file():
+            shutil.copyfile(repo / "Darwin/Mod" / (native + ".cp"), image / (native + ".cp"))
+            r = subprocess.run([str(macho), "compile", native + ".cp"], cwd=image,
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                sys.exit(f"cannot compile Darwin/Mod/{native}.cp:\n{(r.stdout + r.stderr)[-600:]}")
     compiled, failed = [], {}
     progress = True
     while progress:
