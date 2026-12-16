@@ -106,7 +106,7 @@ cp "$work/save-exports/Converters.cp" "$image/"
 run 0 compile Converters.cp
 if [ "$rebuild" = yes ]; then
     python3 "$repo/Dev/Arm64/prepare-native-backend.py" "$repo/Dev/Arm64/CPVarm64.cp" "$image/CPVarm64.cp"
-    cp "$tests/NativeLinkCommand.cp" "$repo/Dev/Arm64/CPMachO.cp" "$image/"
+    cp "$tests/NativeLinkCommand.cp" "$repo/Dev/Arm64/CPMachO.cp" "$repo/Dev/Arm64/CPLarm64.cp" "$repo/Dev/Arm64/CPCarm64.cp" "$image/"
     python3 "$repo/Dev/Arm64/prepare-fin-identifier.py" "$image/Kernel.cp"
     if [ "$buildApplication" = yes ]; then
         python3 "$repo/Dev/Arm64/prepare-trap-stack.py" "$image/Kernel.cp"
@@ -116,7 +116,7 @@ if [ "$rebuild" = yes ]; then
     else
         run 0 compile Kernel.cp
     fi
-    run 0 compile CPVarm64.cp CPMachO.cp NativeLinkCommand.cp
+    run 0 compile CPLarm64.cp CPCarm64.cp CPVarm64.cp CPMachO.cp NativeLinkCommand.cp
     if [ "$dialogLoc" = yes ]; then
         cp "$repo/Darwin/Mod/DarwinBootFiles.cp" "$image/"
         run 0 compile DarwinBootFiles.cp
@@ -126,7 +126,7 @@ if [ "$rebuild" = yes ]; then
     prepare
     # A seed can predate the current compiler interface. Check that the OSF
     # stabilizes when the regenerated compiler rebuilds its own backend.
-    run 0 compile CPVarm64.cp
+    run 0 compile CPLarm64.cp CPCarm64.cp CPVarm64.cp
     cmp "$work/backend.osf" "$image/Dev/Sym/CPVarm64.osf"
     run 0 NativeLinkCommand Link
     prepare
@@ -386,6 +386,7 @@ if [ "$fonts" != no ]; then
     if [ "$init" = yes ]; then
         python3 "$repo/Dev/Arm64/export-lin-init.py" "$image"
         cp "$tests/NativeLinInitSelect.cp" "$tests/NativeLinInitWitness.cp" "$image/"
+        python3 "$repo/Dev/Arm64/port-original-modules.py" "$image" StdStdCFrames
         run 0 compile LinGuiStart.cp LinInit.cp NativeLinInitSelect.cp NativeLinInitWitness.cp
         if [ "$buildApplication" = yes ]; then
             python3 "$repo/Dev/Arm64/export-std-debug.py" "$image"
@@ -487,6 +488,7 @@ PYPDF
 
         if [ "$init" = yes ]; then
             python3 "$repo/Dev/Arm64/export-lin-init.py" "$image" --headless-fixture
+            python3 "$repo/Dev/Arm64/port-original-modules.py" "$image" StdStdCFrames
             run 0 compile LinGuiStart.cp LinInit.cp
             check_init 0
             if [ "$(uname -s)" = Linux ]; then check_init 1; fi

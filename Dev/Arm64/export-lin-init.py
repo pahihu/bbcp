@@ -19,7 +19,8 @@ def replace(old, new):
 # LinGui exposes Start instead so that bootstrap-only clients need no display.
 replace("SYSTEM, Kernel, Services, Log, Dialog, Converters, Loop, Meta,",
         "LinGuiStart, SYSTEM, Kernel, Services, Log, Dialog, Converters, Loop, LinInitConfig,")
-replace("StdStdCFrames", "StdCFrames")
+# StdStdCFrames (the original control frames, Std/Mod/StdCFrames.odc) stays
+# imported; port-original-modules.py compiles it before LinInit.
 start = s.index("\tPROCEDURE SearchVar")
 end = s.index("\tPROCEDURE Init;", start)
 s = s[:start] + s[end:]

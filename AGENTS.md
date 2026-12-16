@@ -1363,3 +1363,15 @@ temporary C structs) when changing metadata. For the currently selected
   (`Dev/Arm64/recompile-image`, fixed point on OSF/OCF with the embedded
   compile-time stamp masked) before packaging. Guard with `NativeSetIn`
   (in run-native-language) and `Check/DarwinArm64/run-native-text-click APP`.
+
+- Original framework modules beyond the earlier adapted stages are ported by
+  `Dev/Arm64/port-original-modules.py` (exports unchanged ODC text; the few
+  textual adaptations live in its `ADAPT` table and must match once). Keep
+  `StdStdCFrames` imported by LinInit: without it `StdCFrames.dir` is NIL and
+  every dialog control traps. The backend supports `a + b` string assignment,
+  `x$` actuals for fixed and open character-array formals and REAL MIN/MAX;
+  traps on destination overflow are 202. Do not replace a failing original
+  module with a stub; add it to `PENDING` with the reason. Package only
+  subsystems whose menus have code (`check-menu-commands.py` runs in
+  `build-release`); run `run-native-menu-commands APP` on a display. DevDebug
+  must not install its own trap viewer on ARM64.

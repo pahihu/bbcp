@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Export and compile the original framework modules that the application
+needs but that no earlier porting stage prepared (control frames, text and
+developer commands, debugger, Obx examples, ...).
+
+Every module is read from its original ODC in the Linux distribution
+(Dev Std System Text Form Fig Obx Xhtml; Mod64 overrides Mod as in the AMD64
+build). Embedded-view markers are dropped; the ODC files are never changed.
+ADAPT lists the few textual substitutions that are still needed, each of
+which must match exactly once. Modules that already have an OCF in the image
+are left alone, so earlier adapted exports keep precedence.
+
+Usage:
+    port-original-modules.py IMAGE [Module ...]   export and compile
+    port-original-modules.py IMAGE --list         show what would be done
+Without module names every missing module is attempted, in dependency order
+(repeated passes until no further module compiles). Anything that fails and
+is not named in PENDING is an error. macOS/arm64: compiles with the image's
+own bbcp-command.macho.
+"""
+import re
+import subprocess
+import sys
+from pathlib import Path
+from runpy import run_path
+
+repo = Path(__file__).resolve().parents[2]
+read = run_path(str(Path(__file__).with_name("export-foundation.py")))["read"]
+
+SUBSYSTEMS = ["Dev", "Std", "System", "Text", "Form", "Fig", "Obx", "Xhtml"]
+
+# Platform-specific or toolchain modules that have no meaning for the ARM64
+# application (x86/AMD64 code generators, PE/ELF linkers, 32-bit variants).
+EXCLUDE_PATTERNS = [r"DevCP.*", r"DevCompiler64", r"DevLnk.*", r"DevLinker.*",
+                    r"DevBootLinker", r"DevDecoder386", r"SMath",
+                    r"Kernel64", r"Files64", r"Stores64"]
+
+# Compile or runtime gaps that are known and documented; they are reported
+# but are not errors. See Check/bbcp-apple-silicon-tests.md.
+PENDING = {
+    "DevAnalyzer": "needs the original DevCPM.Init(reader, log) frontend interface",
+    "DevBrowser": "needs the original DevCPM.Init(reader, log) frontend interface",
+    "DevHeapSpy": "walks heap tags with 4-byte SYSTEM.VAL conversions of pointers",
+    "DevPacker": "local variable larger than the 30000 byte frame limit",
+    "FigModels": "local ARRAY 5000 OF Store exceeds the 30000 byte frame limit",
+    "FigViews": "imports FigModels", "FigBasic": "imports FigModels",
+    "FigCmds": "imports FigModels", "FigPoints": "imports FigModels",
+}
+
+# module -> list of (old, new); each old string must occur exactly once.
+ADAPT = {
+    # Same text as export-dev-commanders.py (the two compile paths must agree).
+    "Controls": [
+        ("\t\t\tm := -c.min;\n",
+         "\t\t\tIF c.min = MIN(INTEGER) THEN m := MIN(INTEGER) ELSE m := -c.min END;\n"),
+    ],
+    "DevDebug": [
+        # The ARM64 trap viewer is StdDebug (Kernel.GetTrapFrame). DevDebug's
+        # stack walker assumes the 32-bit Kernel layout and faults while
+        # reporting, so loading DevDebug must not replace the viewer.
+        ("\tKernel.InstallTrapViewer(Trap);\n", "\t(* ARM64: StdDebug stays the trap viewer *)\n"),
+        # LP64: a primitive-type code is stored in a pointer-sized field; the
+        # original converts a 4-byte INTEGER with SYSTEM.VAL.
+        ("SYSTEM.VAL(Kernel.Type, ORD(f))", "TypeCode(f)"),
+        ("\tPROCEDURE ShowVar (",
+         "\tPROCEDURE TypeCode (f: SHORTCHAR): Kernel.Type;\n"
+         "\t\tVAR a: SYSTEM.ADDRESS; t: Kernel.Type;\n"
+         "\tBEGIN\n\t\ta := ORD(f); SYSTEM.PUT(SYSTEM.ADR(t), a); RETURN t\n"
+         "\tEND TypeCode;\n\n\tPROCEDURE ShowVar ("),
+    ],
+}
+
+
+def excluded(name):
+    return any(re.fullmatch(p, name) for p in EXCLUDE_PATTERNS)
+
+
+def candidates():
+    """name -> (source text, imports), from the original ODC files."""
+    found = {}
+    for sub in SUBSYSTEMS:
+        files = {}
+        for kind in ("Mod", "Mod64"):
+            d = repo / sub / kind
+            if d.is_dir():
+                for f in sorted(d.glob("*.odc")):
+                    if "__" not in f.name:      # per-platform variants
+                        files[f.name] = f
+        for f in files.values():
+            try:
+                text = read(f).replace("￼", "")
+            except Exception:
+                continue                         # e.g. documents that are not modules
+            m = re.search(r"^\s*MODULE\s+(\w+)\s*;", text, re.M)
+            if not m or excluded(m.group(1)):
+                continue
+            imp = re.search(r"\bIMPORT\b(.*?);", text, re.S)
+            deps = []
+            if imp:
+                body = re.sub(r"\(\*.*?\*\)", "", imp.group(1), flags=re.S)
+                deps = [i.split(":=")[-1].strip() for i in body.split(",") if i.strip()]
+            for old, new in ADAPT.get(m.group(1), []):
+                if text.count(old) != 1:
+                    sys.exit(f"{m.group(1)}: adaptation text not found exactly once: {old!r}")
+                text = text.replace(old, new)
+            found[m.group(1)] = (text, deps)
+    return found
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        sys.exit(__doc__)
+    image = Path(args.pop(0)).resolve()
+    listing = "--list" in args
+    names = [a for a in args if not a.startswith("--")]
+    macho = image / "bbcp-command.macho"
+
+    def has(kind, suffix, module):
+        # Subsystem directories can appear while compiling (Obx/Code, ...).
+        for s in [d.name for d in image.iterdir() if d.is_dir()]:
+            if module.startswith(s) and len(module) > len(s) and module[len(s)].isupper() \
+                    and (image / s / kind / (module[len(s):] + suffix)).is_file():
+                return True
+        return (image / "System" / kind / (module + suffix)).is_file() and not any(
+            module.startswith(s) and len(module) > len(s) and module[len(s)].isupper()
+            for s in ("Dev", "Std", "Text", "Form", "Fig", "Lin", "Obx", "Xhtml"))
+
+    allmods = candidates()
+    for n in names:
+        if n not in allmods:
+            sys.exit(f"unknown or excluded original module: {n}")
+    wanted = set(names)
+    if names:       # also port the original modules they import that are still missing
+        pending = list(names)
+        while pending:
+            for d in allmods[pending.pop()][1]:
+                if d in allmods and d not in wanted and not has("Code", ".ocf", d):
+                    wanted.add(d); pending.append(d)
+    todo = {n: v for n, v in allmods.items()
+            if (not names or n in wanted) and not has("Code", ".ocf", n)}
+    print(f"{len(allmods)} original modules, {len(todo)} to port")
+    if listing:
+        for n in sorted(todo):
+            print(" ", n, "(pending)" if n in PENDING else "")
+        return
+    compiled, failed = [], {}
+    progress = True
+    while progress:
+        progress = False
+        for n in sorted(todo):
+            if n in compiled or n in failed:
+                continue
+            text, deps = todo[n]
+            if not all(has("Sym", ".osf", d) or d == "SYSTEM" for d in deps):
+                continue
+            src = image / f"{n}.cp"
+            src.write_text(text, encoding="utf-8")
+            r = subprocess.run([str(macho), "compile", src.name], cwd=image,
+                               capture_output=True, text=True)
+            out = (r.stdout + r.stderr).strip()
+            if r.returncode == 0 and has("Sym", ".osf", n):
+                compiled.append(n); progress = True
+            else:
+                failed[n] = out[-400:] or f"status {r.returncode}"
+                src.unlink()
+    blocked = [n for n in todo if n not in compiled and n not in failed]
+    print(f"compiled {len(compiled)}: {' '.join(compiled)}")
+    bad = False
+    for n, why in sorted(failed.items()):
+        known = n in PENDING
+        print(f"  {'pending' if known else 'FAILED '} {n}: {PENDING.get(n, why.replace(chr(10), ' | '))}")
+        bad |= not known
+    for n in sorted(blocked):
+        missing = [d for d in todo[n][1] if d != "SYSTEM" and not has("Sym", ".osf", d)]
+        known = n in PENDING or all(d in PENDING or d in failed and d in PENDING for d in missing)
+        print(f"  {'pending' if known else 'BLOCKED'} {n}: waits for {' '.join(missing)}")
+        bad |= not known
+    if bad:
+        sys.exit("some original modules could not be ported (see above)")
+
+
+main()

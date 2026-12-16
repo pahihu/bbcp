@@ -2,7 +2,7 @@
 # Reproducible build of one current BlackBox.app candidate on Apple Silicon.
 #
 # Extracts a pristine prepared text-interaction image into a fresh work tree,
-# runs run-native-windows, Dev/Arm64/build-application, recompile-image (runtime/loader/trap-stack rebuild, GTK
+# runs run-native-windows, Dev/Arm64/build-application, port-original-modules, recompile-image (runtime/loader/trap-stack rebuild, GTK
 # modules, editor compiler, StdTextConv, packaging, launcher, signing), then
 # stamps the bundle with the git revision and base archive digest and re-signs.
 #
@@ -60,6 +60,10 @@ basesum=$(shasum -a 256 "$base" | cut -d' ' -f1)
 
 "$repo/Dev/Arm64/build-application" "$image" "$app"
 
+# Compile the remaining original framework modules (text and developer
+# commands, debugger, Obx examples, Form, ...) with the new compiler.
+python3 "$repo/Dev/Arm64/port-original-modules.py" "$image"
+
 # Every OCF in the seed was produced by an older backend and keeps its code
 # generation bugs (e.g. the IN range trap). Recompile all production modules
 # with the final compiler to a fixed point, relink, and package again.
@@ -67,6 +71,7 @@ rm -rf "$app"
 python3 "$repo/Dev/Arm64/recompile-image" "$image"
 python3 "$repo/Dev/Arm64/package-application.py" "$image" "$app"
 "$repo/Dev/Arm64/build-application" --finish "$app"
+python3 -I "$repo/Check/DarwinArm64/check-menu-commands.py" "$app"
 
 seed=$app/Contents/Resources/BlackBox
 {

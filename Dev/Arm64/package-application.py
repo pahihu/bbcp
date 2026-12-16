@@ -48,6 +48,8 @@ shutil.copy2(image / "bbcp-command.macho", macos)
 for subsystem in sorted(image.iterdir()):
     if not subsystem.is_dir() or subsystem.name in {"Native", "Check"}:
         continue
+    if subsystem.name in {"Mdi", "Win", "Ole", "Ctl", "Com", "Fbsd", "Nbsd", "Obsd", "Fig", "Sql", "Paket", "Comm", "Cons"}:
+        continue
     for kind, suffix in (("Code", ".ocf"), ("Sym", ".osf")):
         for f in sorted((subsystem / kind).glob("*" + suffix)):
             dest = seed / subsystem.name / kind / f.name
@@ -55,8 +57,21 @@ for subsystem in sorted(image.iterdir()):
             shutil.copyfile(f, dest)
 # Preserve original ODC resources and documentation without replacing them
 # with exported CP text. Do not copy host-specific compiled files.
+# Only the subsystems of the Linux distribution (the platform whose GTK2
+# frameworks this application shares). Mdi, Win, Ole, Ctl, Com and the BSD
+# variants carry Windows-only menus and modules. Fig is omitted until FigModels
+# fits the ARM64 backend's 30000 byte frame limit; Sql, Paket, Comm and Cons
+# have menus or tools whose modules are not ported (database, package feed,
+# serial communication, console): a menu without code only produces errors.
+DISTRIBUTION = {"Darwin", "Dev", "Docu", "Form", "Lin", "Obx", "Std", "System", "Text", "Xhtml"}
+# The documentation subsystem keeps its documents directly in Docu/.
+for f in sorted((repo / "Docu").rglob("*")):
+    if f.is_file() and f.suffix.lower() in {".odc", ".png", ".jpg", ".gif"}:
+        dest = seed / "Docu" / f.relative_to(repo / "Docu")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(f, dest)
 for subsystem in sorted(repo.iterdir()):
-    if not subsystem.is_dir() or subsystem.name.startswith("."):
+    if not subsystem.is_dir() or subsystem.name not in DISTRIBUTION:
         continue
     for kind in ("Rsrc", "Docu", "Mod", "Mod64"):
         source = subsystem / kind

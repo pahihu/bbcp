@@ -611,3 +611,45 @@ order, relinked, and repeated until every OSF and OCF (compile-time stamp
 masked) reproduces; the app is then repackaged. `run-native-text-click` drives
 the real GTK startup (New, Paste, Select All, mouse track) and fails on any
 trap; it fails on builds made before the `IN` fix.
+
+### Menu commands, control frames and the original framework modules
+
+The alpha menus failed because the image carried only a subset of the original
+framework: `StdStdCFrames` (the control-frame directory behind every dialog
+control) was never built, so Help > About and Edit > Preferences dereferenced
+`StdCFrames.dir = NIL`; `TextCmds`, `DevDebug`, `DevCmds`, the Obx examples and
+others were absent; the top-level `Docu/` documents were not packaged; and the
+Windows-only `Mdi` menu was shipped. Fixed by:
+
+- `Dev/Arm64/port-original-modules.py IMAGE [Module ...]` exports the original
+  ODC modules the image lacks (Dev, Std, System, Text, Form, Obx, Xhtml) and
+  compiles them in dependency order. `build-release` runs it after
+  `build-application`; `run-native-lin-gtk --init` runs it for `StdStdCFrames`
+  (and `Controls`) before `LinInit`, which again imports `StdStdCFrames` as in
+  the original. Known gaps are listed in `PENDING`: DevAnalyzer, DevBrowser
+  (need the original `DevCPM.Init(reader, log)`), DevHeapSpy, DevPacker,
+  FigModels and the Fig subsystem (30000 byte frame limit).
+- Backend: string concatenation `a + b + ...` in assignments, `x$` views passed
+  to fixed-array value/IN and open-array formals, floating-point MIN/MAX, and
+  larger code buffers (modules like StdStdCFrames have 8000 lines).
+  `NativeStringJoin` (in `run-native-language`) checks results and 202 traps.
+- Packaging copies only the Linux distribution subsystems that have ported
+  code (Dev, Docu, Form, Lin, Obx, Std, System, Text, Xhtml) and the top-level
+  `Docu/` documents. `Mdi`, `Win`, `Ole`, `Ctl`, `Com`, BSD, `Fig`, `Sql`,
+  `Paket`, `Comm`, `Cons` are left out.
+- `Controls` computes `-c.min` for a default INTEGER up-down field; the export
+  keeps the original (wrapped) result instead of trapping. `DevDebug` no longer
+  replaces the ARM64 `StdDebug` trap viewer.
+
+Checks (macOS arm64, display required for the second):
+
+```sh
+python3 -I Check/DarwinArm64/check-menu-commands.py /path/BlackBox.app
+Check/DarwinArm64/run-native-menu-commands /path/BlackBox.app
+Check/DarwinArm64/run-native-language --require-trap-stack /path/BlackBox.app
+```
+
+`check-menu-commands.py` also runs inside `build-release`: every module named by
+an installed `Rsrc/Menus.odc` must have an OCF. Pending physical checks: click
+through every menu item; Edit > Preferences controls, Text > Find/Replace
+dialog interaction, Obx examples, Dev > Loaded Modules view.
