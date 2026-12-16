@@ -383,23 +383,49 @@ MODULE DevCPVarm64;
 		C.LoadConstant(code,32,16,0); C.Compare(code,32,r,16); C.TrapUnless(code,L.gt,202)
 	END CheckStringCount;
 
+	PROCEDURE AppendStrings(a,al,aw: INTEGER; right: T.Node);
+	(* Copy a string or a chain of "+" operands to the destination address a
+	   with capacity al (in characters). The two values are advanced in place and
+	   stay unpinned; the caller releases them. As in the AMD64 backend the
+	   frontend delivers right-nested plus nodes and has already introduced a
+	   temporary when the destination overlaps an operand. Only the last operand
+	   stores its terminator; capacity and source length are checked on every
+	   character. *)
+		VAR b,bl,bw,ra,rb,rl,rs,loop,done: INTEGER; op: T.Node; last: BOOLEAN;
+	BEGIN
+		REPEAT
+			IF (right.class = nDy) & (right.subcl = plus) THEN op := right.left; right := right.right; last := FALSE
+			ELSE op := right; last := TRUE
+			END;
+			StringView(op,b,bl,bw); IF failed THEN RETURN END;
+			ra := C.ReadValue(alloc,a); rb := C.ReadValue(alloc,b);
+			rl := C.ReadValue(alloc,al); rs := C.ReadValue(alloc,bl);
+			loop := C.NewLabel(code); done := C.NewLabel(code); C.Bind(code,loop);
+			CheckStringCount(rl); CheckStringCount(rs);
+			C.Memory(code,TRUE,FALSE,bw,17,rb,0,16);
+			IF aw < bw THEN
+				C.LoadConstant(code,32,16,255); C.Compare(code,32,17,16); C.TrapUnless(code,L.ls,134)
+			END;
+			IF last THEN
+				C.Memory(code,FALSE,FALSE,aw,17,ra,0,16);
+				C.JumpZero(code,32,17,done,FALSE)
+			ELSE
+				C.JumpZero(code,32,17,done,FALSE);
+				C.Memory(code,FALSE,FALSE,aw,17,ra,0,16)
+			END;
+			StringStep(ra,rl,aw); StringStep(rb,rs,bw); C.Jump(code,loop);
+			C.Bind(code,done);
+			ReleaseString(b,bl);
+			C.Unpin(alloc,a); C.Unpin(alloc,al)
+		UNTIL last
+	END AppendStrings;
+
 	PROCEDURE CopyString(n: T.Node);
-		VAR a,b,al,bl,aw,bw,ra,rb,rl,rs,loop,done: INTEGER;
+		VAR a,al,aw: INTEGER;
 	BEGIN
 		StringView(n.left,a,al,aw); IF failed THEN RETURN END;
-		StringView(n.right,b,bl,bw); IF failed THEN RETURN END;
-		ra := C.ReadValue(alloc,a); rb := C.ReadValue(alloc,b);
-		rl := C.ReadValue(alloc,al); rs := C.ReadValue(alloc,bl);
-		loop := C.NewLabel(code); done := C.NewLabel(code); C.Bind(code,loop);
-		CheckStringCount(rl); CheckStringCount(rs);
-		C.Memory(code,TRUE,FALSE,bw,17,rb,0,16);
-		IF aw < bw THEN
-			C.LoadConstant(code,32,16,255); C.Compare(code,32,17,16); C.TrapUnless(code,L.ls,134)
-		END;
-		C.Memory(code,FALSE,FALSE,aw,17,ra,0,16);
-		C.JumpZero(code,32,17,done,FALSE);
-		StringStep(ra,rl,aw); StringStep(rb,rs,bw); C.Jump(code,loop);
-		C.Bind(code,done); ReleaseString(a,al); ReleaseString(b,bl)
+		AppendStrings(a,al,aw,n.right); IF failed THEN RETURN END;
+		C.FreeValue(alloc,a); C.FreeValue(alloc,al)
 	END CopyString;
 
 	PROCEDURE ArrayLength(n: T.Node; dimension: INTEGER): INTEGER;
@@ -707,6 +733,39 @@ MODULE DevCPVarm64;
 			(StringWidth(arg)>0)
 	END FixedStringView;
 
+	PROCEDURE FixedStringDynamic(formal: T.Object; arg: T.Node): BOOLEAN;
+	(* A non-constant string (a $ view or a concatenation temporary) passed
+	   to a fixed character-array value or IN formal. *)
+	BEGIN
+		RETURN ((formal.mode = var) OR (formal.mode = varPar) & (formal.vis = inPar)) & (formal.typ.comp = arr) &
+			(formal.typ.BaseTyp.form IN {T.Char8,T.Char16}) &
+			(StringNode(arg).class # nConst) & (StringWidth(arg) > 0) &
+			(arg.class = nDeref) & (arg.subcl = 1)
+	END FixedStringDynamic;
+
+	PROCEDURE FixedStringDynamicCopy(arg: T.Node; t: T.Struct; VAR copies: INTEGER): INTEGER;
+	(* Build a zero-filled argument block of the formal's size on the stack and
+	   copy the string into it with the same checks as an assignment. The
+	   callee copies the aggregate from this address. *)
+		VAR dest,scan,cap,r,rc,size,bytes,i,w: INTEGER;
+	BEGIN
+		w := Bytes(t.BaseTyp); size := Layout(t); IF failed THEN RETURN -1 END;
+		IF (size < w) OR (size > 30000) THEN Error("invalid fixed string parameter"); RETURN -1 END;
+		bytes := (size+15) DIV 16*16;
+		IF copies > 30000-bytes THEN Error("oversized aggregate argument area"); RETURN -1 END;
+		C.AdjustSP(code,TRUE,bytes); INC(copies,bytes);
+		dest := AddressValue(); r := C.WriteValue(alloc,dest);
+		C.Emit(code,L.AddSubImm(64,FALSE,FALSE,r,L.sp,0,0));
+		FOR i := 0 TO bytes-8 BY 8 DO C.Memory(code,FALSE,FALSE,8,L.zr,r,i,16) END;
+		scan := C.NewValue(alloc,8,FALSE,FALSE); rc := C.WriteValue(alloc,scan);
+		C.Move(code,64,rc,r); C.Unpin(alloc,scan); C.Unpin(alloc,dest);
+		cap := C.NewValue(alloc,4,FALSE,FALSE); rc := C.WriteValue(alloc,cap);
+		C.LoadConstant(code,32,rc,size DIV w); C.Unpin(alloc,cap);
+		AppendStrings(scan,cap,w,arg); IF failed THEN RETURN -1 END;
+		C.FreeValue(alloc,scan); C.FreeValue(alloc,cap);
+		RETURN dest
+	END FixedStringDynamicCopy;
+
 	PROCEDURE FixedStringCopy(arg: T.Node; t: T.Struct; VAR copies: INTEGER): INTEGER;
 		VAR n: T.Node; c: T.Const; source,length,dest,r,j,i,b,w,size,bytes: INTEGER;
 	BEGIN
@@ -803,7 +862,7 @@ MODULE DevCPVarm64;
 					~((formal.typ.form = T.ProcTyp) & (arg.class = nProc)) & ~(Integral(formal.typ) & Integral(arg.typ)) &
 					~((formal.mode = var) & Floating(formal.typ) & (Integral(arg.typ) OR
 						(Floating(arg.typ) & (Width(arg.typ) < Width(formal.typ))))) &
-					~(OpenView(formal.typ) & (StringWidth(arg) > 0)) & ~FixedStringParameter(formal,arg) & ~FixedStringView(formal,arg) & ~ExplicitRecord(formal,arg)) THEN
+					~(OpenView(formal.typ) & (StringWidth(arg) > 0)) & ~FixedStringParameter(formal,arg) & ~FixedStringDynamic(formal,arg) & ~FixedStringView(formal,arg) & ~ExplicitRecord(formal,arg)) THEN
 				Error("unsupported parameter"); RETURN -1
 			END;
 			list[i].signed := FALSE;
@@ -815,9 +874,9 @@ MODULE DevCPVarm64;
 				IF (rank = 1) & ((formal.vis = inPar) OR (formal.mode = var)) & (StringNode(arg).class = nConst) &
 					(((rt.form = T.Char8) & (StringWidth(arg) = 1)) OR ((rt.form = T.Char16) & (StringWidth(arg) = 2))) THEN
 					StringLiteral(StringNode(arg),id,lens[0]); IF failed THEN RETURN -1 END
-				ELSIF (rank = 1) & (formal.vis = inPar) & (arg.class = nDeref) & (arg.subcl = 1) &
-					RawView(StringNode(arg).typ) & (StringWidth(arg) = Bytes(rt)) &
-					(rt.form IN {T.Char8,T.Char16}) THEN
+				ELSIF (rank = 1) & (arg.class = nDeref) & (arg.subcl = 1) &
+					(RawView(StringNode(arg).typ) OR (StringNode(arg).typ.comp = arr) OR HeapView(StringNode(arg).typ)) &
+					(StringWidth(arg) = Bytes(rt)) & (rt.form IN {T.Char8,T.Char16}) THEN
 					StringView(arg,id,lens[0],size); IF failed THEN RETURN -1 END
 				ELSE
 					at := ArrayElement(arg.typ,rank);
@@ -831,7 +890,9 @@ MODULE DevCPVarm64;
                            Scalar(at) & Scalar(rt) & T.EqualType(at,rt)) THEN
                         StdLog.String("open array formal "); StdLog.String(LONG(formal.name^));
                         StdLog.String(" actual form "); StdLog.Int(arg.typ.form);
-                        StdLog.String(" class "); StdLog.Int(arg.class); StdLog.Ln;
+                        StdLog.String(" class "); StdLog.Int(arg.class); StdLog.String(" subcl "); StdLog.Int(arg.subcl);
+                        IF at # NIL THEN StdLog.String(" element "); StdLog.Int(at.form) END;
+                        StdLog.String(" expected "); StdLog.Int(rt.form); StdLog.Ln;
                         Error("unsupported open array parameter"); RETURN -1
                     END;
 					id := Address(arg); IF failed THEN RETURN -1 END;
@@ -860,6 +921,9 @@ MODULE DevCPVarm64;
 				END
 			ELSIF FixedStringView(formal,arg) THEN
 				id := Address(StringNode(arg)); IF failed THEN RETURN -1 END;
+				list[i].floating := FALSE; C.PlaceScalar(a,FALSE,8,list[i].loc)
+			ELSIF FixedStringDynamic(formal,arg) THEN
+				id := FixedStringDynamicCopy(arg,formal.typ,copies); IF failed THEN RETURN -1 END;
 				list[i].floating := FALSE; C.PlaceScalar(a,FALSE,8,list[i].loc)
 			ELSIF FixedStringParameter(formal,arg) THEN
 				id := FixedStringCopy(arg,formal.typ,copies); IF failed THEN RETURN -1 END;
@@ -1108,6 +1172,8 @@ MODULE DevCPVarm64;
 			C.LoadConstant(code,32,16,1); C.Emit(code,L.Select(32,rd,16,L.zr,cond))
 		ELSIF fp THEN
 			CASE n.subcl OF
+			| min: C.Emit(code,L.FloatBinary(w,L.fmin,rd,r1,r2))
+			| max: C.Emit(code,L.FloatBinary(w,L.fmax,rd,r1,r2))
 			| plus: C.Emit(code,L.FloatBinary(w,L.fadd,rd,r1,r2))
 			| minus: C.Emit(code,L.FloatBinary(w,L.fsub,rd,r1,r2))
 			| times: C.Emit(code,L.FloatBinary(w,L.fmul,rd,r1,r2))
@@ -1836,7 +1902,7 @@ MODULE DevCPVarm64;
 		rootCount := 0; interfaceCount := 0;
 		GlobalRoots(T.topScope.right); IF failed THEN RETURN END;
 		IF objectMode THEN BiasGlobals(T.topScope.right) END;
-		code := C.New(262144,32768,32768,8192); procs := NIL; main := NIL; refs := NIL; closeOffset := 0; debugFirst := NIL; debugLast := NIL;
+		code := C.New(1048576,131072,131072,65536); procs := NIL; main := NIL; refs := NIL; closeOffset := 0; debugFirst := NIL; debugLast := NIL;
 		Register(program.left,main); IF failed THEN RETURN END;
 		IF ~objectMode & ((main = NIL) OR (main.mode # exportedProc) OR (main.link # NIL) OR (main.typ.form # T.Int32)) THEN
 			Error("expected Main*(): INTEGER"); RETURN

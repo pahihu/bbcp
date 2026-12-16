@@ -18,7 +18,7 @@ MODULE DevCPLarm64;
 		and* = 0; orr* = 1; eor* = 2; ands* = 3;
 		lsl* = 0; lsr* = 1; asr* = 2; ror* = 3;
 		offset* = 0; preIndex* = 1; postIndex* = 2;
-		fmul* = 0; fdiv* = 1; fadd* = 2; fsub* = 3;
+		fmul* = 0; fdiv* = 1; fadd* = 2; fsub* = 3; fmax* = 4; fmin* = 5;
 		itemConst* = 0; itemRegister* = 1; itemMemory* = 2;
 		maxBranch* = 134217724; minBranch* = -134217728;
 		maxCondBranch* = 1048572; minCondBranch* = -1048576;
@@ -339,7 +339,7 @@ MODULE DevCPLarm64;
 
 	PROCEDURE FloatBinary* (width, kind, rd, rn, rm: INTEGER): Word;
 	BEGIN
-		Reg(rd); Reg(rn); Reg(rm); ASSERT((kind >= fmul) & (kind <= fsub), 20);
+		Reg(rd); Reg(rn); Reg(rm); ASSERT((kind >= fmul) & (kind <= fmin), 20);
 		RETURN Bits(1E200800L + FloatWidth(width) + kind * 4096 +
 			rm * 65536 + rn * 32 + rd)
 	END FloatBinary;

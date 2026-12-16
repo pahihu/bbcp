@@ -1,6 +1,6 @@
 MODULE NativeLanguageTraps;
 IMPORT SYSTEM, Kernel, DarwinPlatformHooks, Log := DevCompilerLog,
- NativePrimitives, NativeArrays, NativeIndirect, NativeGuards, NativeCase;
+ NativePrimitives, NativeArrays, NativeIndirect, NativeGuards, NativeCase, NativeStringJoin;
 VAR reports, actual: INTEGER;
 PROCEDURE Viewer;
 VAR pc,sp,fp,val: SYSTEM.ADDRESS; recursive: BOOLEAN;
@@ -24,6 +24,8 @@ BEGIN
  | 9: NativeIndirect.BadWith
  | 10: NativeGuards.Bad
  | 11: NativeCase.Bad
+ | 12: NativeStringJoin.BadJoin
+ | 13: NativeStringJoin.BadView
  END
 END Fault;
 PROCEDURE Expect(which,expected: INTEGER);
@@ -41,7 +43,7 @@ BEGIN
  NEW(NativeIndirect.p);
  Expect(0,134); Expect(1,134); Expect(2,134); Expect(3,138); Expect(4,138);
  Expect(5,135); Expect(6,135); Expect(7,138);
- Expect(8,203); Expect(9,129); Expect(10,132); Expect(11,130);
+ Expect(8,203); Expect(9,129); Expect(10,132); Expect(11,130); Expect(12,202); Expect(13,202);
  Log.String("Exact trap numbers and recovery OK"); Log.Ln
 END Run;
 END NativeLanguageTraps.
