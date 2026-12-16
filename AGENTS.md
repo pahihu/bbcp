@@ -1417,3 +1417,13 @@ temporary C structs) when changing metadata. For the currently selected
   replacement alone cannot fix this. Run run-native-loop-trap on the full
   rebuilt app, and run-native-o7 --expect-trap IMAGE O7.zip to deliberately
   reproduce and recover the original strict O7 arithmetic trap.
+
+- ARM64 editor compiler logging uses the parsed module name and the OCF
+  writer's byte counts (zero code/data for symbol-only or foreign
+  interface translations). In automatic subsystem lists, retain the
+  physical source name for compilation and dependency-order by the
+  declared MODULE name. A canonical source (including its selected
+  __variant) follows other files declaring that module and precedes
+  importers; a lone noncanonical source is valid. Multiple noncanonical
+  providers without a canonical source require explicit source selection.
+  Run run-native-options and run-native-o7 --alias IMAGE O7.zip.

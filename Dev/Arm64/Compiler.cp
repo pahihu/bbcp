@@ -2,13 +2,13 @@ MODULE DevCompiler;
 (** Native ARM64 implementation of the original editor-facing commands.
     Keep the live TextModels document and the headless compiler independent. *)
 IMPORT TextModels, TextViews, TextControllers, Dialog, Log, Kernel,
-       Utf, Views, Files, Converters, Librarian, Strings, LinDialogPaths, TextMappers, DevCommanders, DevSelectors, DevMarkers, DevCPM, DevCPS, DevCPT, V:=DevCPVarm64;
+       Utf, Views, Files, Converters, Librarian, Strings, LinDialogPaths, TextMappers, DevCommanders, DevSelectors, DevMarkers, DevCPM, DevCPS, DevCPT, E:=DevCPEarm64, V:=DevCPVarm64;
 
 TYPE Choice = POINTER TO RECORD title,entry: Files.Name; next: Choice END;
  NameNode = POINTER TO RECORD name: Files.Name; next: NameNode; pos: INTEGER;
   opt: SET; hints: BOOLEAN; choices: Choice
  END;
- BuildNode = POINTER TO RECORD name,source: Files.Name; next: BuildNode; deps: NameNode; state: INTEGER; variant: BOOLEAN END;
+ BuildNode = POINTER TO RECORD name,stem,source: Files.Name; next: BuildNode; deps: NameNode; state: INTEGER; variant: BOOLEAN END;
 VAR logMarks: BOOLEAN; failedAt: INTEGER;
 
 (* Match the original editor's optional integer overflow and narrowing
@@ -33,6 +33,25 @@ BEGIN
  ELSIF minus#0 THEN RETURN FALSE END;
  RETURN TRUE
 END ParseOptions;
+
+(* Use the parser's declared module name and the original OCF writer's
+   code/data byte counts, not the document title or source filename.
+   Symbol-only and foreign interface compilations emit no object. *)
+PROCEDURE LogCompilation(error: BOOLEAN; opt: SET);
+ VAR label,name: Files.Name; res,csize,dsize: INTEGER;
+BEGIN
+ Dialog.MapString("#Dev:Compiling",label); Log.String(label);
+ Utf.Utf8ToString(DevCPT.SelfName,name,res);
+ IF (res=0)&(name#"") THEN
+  Log.String(' "'); Log.String(name); Log.Char('"')
+ END;
+ IF ~error THEN
+  csize:=0; dsize:=0;
+  IF (V.objectOutput IN opt)&(DevCPT.libName="") THEN csize:=E.pc; dsize:=E.dsize END;
+  Log.String("  "); Log.Int(csize); Log.String("  "); Log.Int(dsize)
+ END;
+ Log.Ln
+END LogCompilation;
 
 PROCEDURE Range(text: TextModels.Model; beg,end: INTEGER; opt: SET; hints: BOOLEAN; OUT error: BOOLEAN; OUT pos: INTEGER);
  VAR source: POINTER TO ARRAY OF CHAR; r: TextModels.Reader;
@@ -62,7 +81,9 @@ BEGIN
   IF r.view#NIL THEN source[i]:=" " ELSE source[i]:=r.char END
  END;
  source[n]:=0X;
+ DevCPT.SelfName:=""; (* a malformed header must not reuse the previous name *)
  error:=~V.CompileTextOptions(source^,n,opt);
+ LogCompilation(error,opt);
  i:=0;
  WHILE (error OR hints) & DevCPM.Diagnostic(i,number,offset) DO
   offset:=first+MAX(0,MIN(n,offset));
@@ -78,9 +99,7 @@ BEGIN
   Log.String("Compiler diagnostic "); Log.Int(number);
   Log.String(" at "); Log.Int(offsets[i]); Log.Ln; INC(i)
  END;
- IF error THEN Log.String("ARM64 compilation failed")
- ELSE Log.String("ARM64 compilation succeeded") END;
- Log.Ln
+ IF error THEN Log.String("ARM64 compilation failed"); Log.Ln END
 END Range;
 
 PROCEDURE CompileRange*(text: TextModels.Model; beg,end: INTEGER; OUT error: BOOLEAN; OUT pos: INTEGER);
@@ -323,7 +342,8 @@ BEGIN
   DevCPS.Get(sym);
   IF sym=DevCPS.ident THEN
    Utf.Utf8ToString(DevCPS.name,decl,res);
-   IF (res=0)&(decl=node.name) THEN
+   IF res=0 THEN
+    node.name:=decl$;
     DevCPS.Get(sym);
     IF sym=DevCPS.lbrak THEN
      REPEAT DevCPS.Get(sym) UNTIL (sym=DevCPS.rbrak) OR (sym=DevCPS.eof);
@@ -361,11 +381,29 @@ BEGIN
  DevCPM.Close
 END Header;
 
-PROCEDURE FindNode(list: BuildNode; IN name: ARRAY OF CHAR): BuildNode;
+(* The stem is only for selecting filename variants before reading headers. *)
+PROCEDURE FindStem(list: BuildNode; IN name: ARRAY OF CHAR): BuildNode;
 BEGIN
- WHILE (list#NIL)&(list.name#name) DO list:=list.next END;
+ WHILE (list#NIL)&(list.stem#name) DO list:=list.next END;
  RETURN list
-END FindNode;
+END FindStem;
+
+(* Imports refer to declared names. Prefer the normal source (including its
+   selected platform variant) over alternate filenames declaring the same
+   module. A lone alternate is a valid provider too. *)
+PROCEDURE Provider(list: BuildNode; IN name: ARRAY OF CHAR): BuildNode;
+ VAR candidate: BuildNode;
+BEGIN
+ candidate:=NIL;
+ WHILE list#NIL DO
+  IF list.name=name THEN
+   IF list.stem=name THEN RETURN list END;
+   IF candidate=NIL THEN candidate:=list END
+  END;
+  list:=list.next
+ END;
+ RETURN candidate
+END Provider;
 
 PROCEDURE Contains(list: NameNode; IN name: ARRAY OF CHAR): BOOLEAN;
 BEGIN
@@ -379,9 +417,19 @@ BEGIN
   error:=TRUE; Dialog.ShowParamMsg("Cyclic import: ^0",node.name,"","");
   Log.String("Cyclic import: "); Log.String(node.name); Log.Ln; RETURN
  ELSIF node.state=2 THEN RETURN END;
- node.state:=1; dep:=node.deps;
+ node.state:=1;
+ (* Include every selected physical source, but leave the preferred provider
+    last, so importers see the same interface as the final object on disk. *)
+ IF Provider(all,node.name)=node THEN
+  next:=all;
+  WHILE (next#NIL)&~error DO
+   IF (next#node)&(next.name=node.name) THEN Visit(next,all,subs,w,error) END;
+   next:=next.next
+  END
+ END;
+ dep:=node.deps;
  WHILE (dep#NIL)&~error DO
-  next:=FindNode(all,dep.name);
+  next:=Provider(all,dep.name);
   IF next#NIL THEN Visit(next,all,subs,w,error)
   ELSE
    Librarian.lib.SplitName(dep.name,head,tail);
@@ -476,9 +524,9 @@ BEGIN
      IF selected & ValidName(physical) THEN
       mod:=physical$; IF variant THEN mod[at]:=0X END;
       IF ValidName(mod) THEN
-       node:=FindNode(all,mod);
+       node:=FindStem(all,mod);
        IF node=NIL THEN
-        NEW(node); node.name:=mod$; node.source:=physical$; node.variant:=variant;
+        NEW(node); node.stem:=mod$; node.source:=physical$; node.variant:=variant;
         IF all=NIL THEN all:=node ELSE last.next:=node END; last:=node
        ELSIF variant & ~node.variant THEN node.source:=physical$; node.variant:=TRUE
        ELSIF variant & node.variant & (node.source#physical) THEN
@@ -500,6 +548,17 @@ BEGIN
   node:=node.next
  END;
  IF error THEN RETURN END;
+ node:=all;
+ WHILE node#NIL DO
+  IF node.stem#node.name THEN
+   last:=Provider(all,node.name);
+   IF (last#node)&(last.stem#last.name) THEN
+    error:=TRUE; Dialog.ShowParamMsg("Ambiguous module sources: ^0",node.name,"","");
+    RETURN
+   END
+  END;
+  node:=node.next
+ END;
  copy:=TextModels.dir.New(); w:=copy.NewWriter(NIL); node:=all;
  WHILE (node#NIL)&~error DO Visit(node,all,subs,w,error); node:=node.next END;
  IF ~error THEN result:=copy END

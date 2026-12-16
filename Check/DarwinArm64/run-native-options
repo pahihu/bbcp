@@ -42,7 +42,7 @@ case "$(uname -s):$(uname -m)" in
     );;
  *) echo "Unsupported host" >&2; exit 1;;
 esac
-python3 "$repo/Dev/Arm64/prepare-native-backend.py" "$repo/Dev/Arm64/CPVarm64.cp" "$image/CPVarm64.cp"
+python3 "$repo/Dev/Arm64/prepare-native-backend.py" --editor "$repo/Dev/Arm64/CPVarm64.cp" "$image/CPVarm64.cp"
 cp "$repo/Dev/Arm64/CPLarm64.cp" "$repo/Dev/Arm64/CPCarm64.cp" "$image/"
 cp "$tests/NativeLinkCommand.cp" "$image/"
 prepare
@@ -94,7 +94,7 @@ if [ "$(uname -s)" = Linux ]; then checkOptions 1; fi
 check() {
  image="$work/witness-$1"
  cp -R "$production" "$image"
- mkdir -p "$image/Dev/Mod" "$image/Build/Mod" "$image/Build/Code" "$image/Build/Sym" "$image/Cycle/Mod" "$image/Bad/Mod" "$image/Missing/Mod"
+ mkdir -p "$image/Dev/Mod" "$image/Build/Mod" "$image/Build/Code" "$image/Build/Sym" "$image/Cycle/Mod" "$image/Bad/Mod" "$image/Missing/Mod" "$image/Alias/Mod" "$image/Alias/Code" "$image/Alias/Sym"
  cat > "$image/Dev/Mod/BatchA.cp" <<'CP'
 MODULE DevBatchA; PROCEDURE Value*(): INTEGER; BEGIN RETURN 42 END Value; END DevBatchA.
 CP
@@ -113,6 +113,15 @@ MODULE BuildAUse; (* imports follow *) IMPORT Base := BuildZBase; PROCEDURE Chec
 CP
  cat > "$image/Build/Mod/ZBase.cp" <<'CP'
 MODULE BuildZBase; IMPORT SYSTEM; PROCEDURE Value*(): INTEGER; BEGIN RETURN 42 END Value; END BuildZBase.
+CP
+ cat > "$image/Build/Mod/ZBase2.cp" <<'CP'
+MODULE BuildZBase; PROCEDURE Value*(): INTEGER; BEGIN RETURN 99 END Value; END BuildZBase.
+CP
+ cat > "$image/Alias/Mod/Physical.cp" <<'CP'
+MODULE AliasLogical; CONST Value*=42; END AliasLogical.
+CP
+ cat > "$image/Alias/Mod/AUse.cp" <<'CP'
+MODULE AliasAUse; IMPORT AliasLogical; PROCEDURE Check*; BEGIN ASSERT(AliasLogical.Value=42) END Check; END AliasAUse.
 CP
  cat > "$image/Cycle/Mod/A.cp" <<'CP'
 MODULE CycleA; IMPORT CycleB; END CycleA.

@@ -845,3 +845,29 @@ procedure and source offset; the app must remain usable. Close the trap
 window, invoke it again, and then invoke a normal command. This step
 checks real GTK2/Quartz event dispatch and window rendering, not covered
 by the QEMU headless view hook.
+
+### ARM64 compiler Log format and alternate source filenames
+
+Rebuild the application from the patched sources. Open
+`O7/Mod/Files2.odc`, whose declaration is `MODULE O7Files;`, and compile it
+with Ctrl+K (or use `DevCompiler.CompileThis O7Files2`). The Log should
+display `compiling "O7Files"   <code bytes>   <global data bytes>`.
+The sizes are ARM64 OCF sizes, not the AMD64 sizes. Outputs must be
+`O7/Code/Files.ocf` and `O7/Sym/Files.osf`, not Files2.ocf/osf.
+
+Use the existing options and subsystem-list regression on a disposable
+prepared image (the options runner relinks the compiler):
+
+```sh
+Check/DarwinArm64/run-native-options "$PWD/options-image"
+Check/DarwinArm64/run-native-o7 --alias "$PWD/BlackBox.app" /path/to/O7.zip
+```
+
+The latter isolates the unmodified Files2.odc in a private copy and
+generates the compile list from its declared name. It must emit the
+O7Files log line and canonical object filename. The module-list witness
+compares logged code/data bytes with the OCF header, tests symbol-only
+compilation after a normal compilation, and exercises both a lone
+alternate filename and a canonical/alternate pair. With both sources
+present, the automatic list builds alternates before the canonical
+provider and importers; explicit compile lists can choose either file.

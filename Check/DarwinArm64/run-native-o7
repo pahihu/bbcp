@@ -3,12 +3,13 @@
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
-full=no; expect_trap=no
+full=no; expect_trap=no; alias=no
 case "${1:-}" in
  --full) full=yes; shift;;
  --expect-trap) expect_trap=yes; shift;;
+ --alias) alias=yes; shift;;
 esac
-[ "$#" = 2 ] || { echo "Usage: $0 [--full|--expect-trap] patched-image-or-application.app O7.zip" >&2; exit 2; }
+[ "$#" = 2 ] || { echo "Usage: $0 [--full|--expect-trap|--alias] patched-image-or-application.app O7.zip" >&2; exit 2; }
 source=$(CDPATH= cd -- "$1" && pwd)
 archive=$(realpath "$2")
 work=$(mktemp -d)
@@ -18,8 +19,8 @@ if [ -d "$source/Contents/Resources/BlackBox" ]; then
  cp -R "$source/Contents/Resources/BlackBox" "$image"
  cp "$source/Contents/MacOS/bbcp-command.macho" "$image/"
 else cp -R "$source" "$image"; fi
-python3 - "$repo" "$image" "$archive" "$full" <<'PY'
-import importlib.util, pathlib, re, sys, zipfile
+python3 - "$repo" "$image" "$archive" "$full" "$alias" <<'PY'
+import importlib.util, pathlib, re, shutil, sys, zipfile
 repo, image, archive = map(pathlib.Path,sys.argv[1:4])
 full = sys.argv[4] == "yes"
 spec = importlib.util.spec_from_file_location('odc',repo/'Dev/Arm64/export-foundation.py')
@@ -27,6 +28,16 @@ odc = importlib.util.module_from_spec(spec); spec.loader.exec_module(odc)
 with zipfile.ZipFile(archive) as z:
     for sub in ('O7/Code','O7/Sym','O7/Files','Micro/Files'):
         (image/sub).mkdir(parents=True,exist_ok=True)
+    if sys.argv[5] == "yes":
+        # Only in the private image: isolate the physical alternate filename,
+        # without an existing canonical source or previously generated object.
+        mod = image/'O7/Mod'
+        if mod.exists(): shutil.rmtree(mod)
+        mod.mkdir()
+        (mod/'Files2.odc').write_bytes(z.read('O7/Mod/Files2.odc'))
+        for output in ('O7/Code/Files.ocf','O7/Code/Files2.ocf','O7/Sym/Files.osf','O7/Sym/Files2.osf'):
+            (image/output).unlink(missing_ok=True)
+        sys.exit(0)
     source='Micro/Files/CRC16CCITT1021.odc'
     (image/source).write_bytes(z.read(source))
     modules = ('Files2','Texts','Oberon','S','B','ARMv6M','ARMv6MG','ARMv6MP')
@@ -72,6 +83,18 @@ case "$(uname -s):$(uname -m)" in
  *) echo "Unsupported host" >&2; exit 1;;
 esac
 ulimit -c 0
+if [ "$alias" = yes ]; then
+ cp "$tests/NativeO7Alias.cp" "$image/"
+ run 0 compile NativeTestFonts.cp NativeO7Alias.cp
+ clean="$image"
+ for mode in 0 1; do
+  [ "$mode" = 0 ] || [ "$(uname -s)" = Linux ] || continue
+  image="$work/alias-$mode"; cp -R "$clean" "$image"
+  run "$mode" NativeO7Alias Run
+ done
+ echo 'Original O7 alias-source and compilation log regression passed'
+ exit 0
+fi
 if [ "$expect_trap" = yes ]; then
  # Intentionally use the strict CLI mode to regenerate the original fault.
  # The normal O7 build uses the editor's compatible integer arithmetic.
