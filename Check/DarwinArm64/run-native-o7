@@ -1,0 +1,79 @@
+#!/bin/sh
+# Test a patched, relinked command image using the user's unmodified O7 archive.
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$tests/../.." && pwd)
+[ "$#" = 2 ] || { echo "Usage: $0 patched-image-or-application.app O7.zip" >&2; exit 2; }
+source=$(CDPATH= cd -- "$1" && pwd)
+archive=$(realpath "$2")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+image="$work/image"
+if [ -d "$source/Contents/Resources/BlackBox" ]; then
+ cp -R "$source/Contents/Resources/BlackBox" "$image"
+ cp "$source/Contents/MacOS/bbcp-command.macho" "$image/"
+else cp -R "$source" "$image"; fi
+python3 - "$repo" "$image" "$archive" <<'PY'
+import importlib.util, pathlib, re, sys, zipfile
+repo, image, archive = map(pathlib.Path,sys.argv[1:])
+spec = importlib.util.spec_from_file_location('odc',repo/'Dev/Arm64/export-foundation.py')
+odc = importlib.util.module_from_spec(spec); spec.loader.exec_module(odc)
+with zipfile.ZipFile(archive) as z:
+    for sub in ('O7/Code','O7/Sym','O7/Files','Micro/Files'):
+        (image/sub).mkdir(parents=True,exist_ok=True)
+    source='Micro/Files/CRC16CCITT1021.odc'
+    (image/source).write_bytes(z.read(source))
+    for name in ('Files2','Texts','Oberon','S','B','ARMv6M','ARMv6MG','ARMv6MP'):
+        path=image/'O7'/('Mod'+name+'.odc'); path.write_bytes(z.read('O7/Mod/'+name+'.odc'))
+        text=odc.read(path); path.unlink()
+        module=re.search(r'^MODULE\s+(\w+)\s*;',text)[1]
+        end=re.search(r'\bEND\s+'+module+r'\.',text)
+        (image/(module+'.cp')).write_text(text[:end.end()]+'\n')
+PY
+cp "$tests/NativeTestFonts.cp" "$tests/NativeO7Build.cp" "$tests/NativeO7Compiler.cp" "$tests/NativeArithmeticCompatibility.cp" "$image/"
+case "$(uname -s):$(uname -m)" in
+ Darwin:arm64)
+    make -C "$repo/Darwin/arm64" kernel-shared BUILD="$work/kernel"
+    cp "$work/kernel/libbbcp-kernel.dylib" "$image/"
+    chmod +x "$image/bbcp-command.macho"; codesign --verify --strict "$image/bbcp-command.macho"
+    run() ( shift; cd "$image"; ./bbcp-command.macho "$@" );;
+ Linux:*)
+    cc=${AARCH64_DYNAMIC_CC:-aarch64-linux-gnu-gcc}
+    if [ -z "${AARCH64_DYNAMIC_CC:-}" ] && [ -x "$HOME/bbcp-cross/cc-dynamic" ]; then
+        cc="$HOME/bbcp-cross/cc-dynamic"
+        QEMU_AARCH64=${QEMU_AARCH64:-$HOME/bbcp-cross/qemu-dynamic}
+    fi
+    [ "$(uname -m)" != aarch64 ] || cc=${AARCH64_DYNAMIC_CC:-cc}
+    python3 "$tests/check-linked-macho.py" "$image/bbcp-command.macho" "$work/audit"
+    "$cc" -O2 -fno-omit-frame-pointer -I"$repo/Darwin/arm64" -I"$work/audit" \
+        "$tests/command-macho-run.c" "$repo/Darwin/arm64/bootimage.c" \
+        "$repo/Darwin/arm64/kernel.c" "$repo/Darwin/arm64/platform.c" \
+        "$repo/Darwin/arm64/foreign.c" "$repo/Darwin/arm64/bootstrap.c" \
+        -lffi -ldl -lm -pthread -o "$work/audit/run"
+    run() (
+        cd "$image"
+        if [ "$(uname -m)" = aarch64 ]; then "$work/audit/run" "$work/audit/mapped.bin" "$@"
+        else "${QEMU_AARCH64:-qemu-aarch64}" "$work/audit/run" "$work/audit/mapped.bin" "$@"; fi
+    );;
+ *) echo "Unsupported host" >&2; exit 1;;
+esac
+ulimit -c 0
+run 0 compile NativeO7Build.cp
+run 0 NativeO7Build Run
+run 0 compile NativeTestFonts.cp NativeO7Compiler.cp NativeArithmeticCompatibility.cp
+compiled="$image"
+for mode in 0 1; do
+ [ "$mode" = 0 ] || [ "$(uname -s)" = Linux ] || continue
+ image="$work/mapping-$mode"; cp -R "$compiled" "$image"
+ for path in Micro/Files/CRC16CCITT1021 O7/Files/Smoke; do rm -f "$image/$path.smb" "$image/$path.a6m"; done
+ run "$mode" NativeO7Compiler Run
+ run "$mode" NativeArithmeticCompatibility Run
+ for path in Micro/Files/CRC16CCITT1021 O7/Files/Smoke; do
+    test -s "$image/$path.smb"; test -s "$image/$path.a6m"
+    if [ "$mode" = 1 ]; then
+        cmp "$work/mapping-0/$path.smb" "$image/$path.smb"
+        cmp "$work/mapping-0/$path.a6m" "$image/$path.a6m"
+    fi
+ done
+done
+echo 'O7 ARMv6M regression passed'

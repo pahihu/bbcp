@@ -18,8 +18,11 @@ MODULE DevCPVarm64;
 		member = 15; is = 16; ash = 17; msk = 18; len = 19; odd = 23; adr = 24; bit = 26; lsh = 27; rot = 28; val = 29; not = 33;
 		getfn = 24; thisRecord = 45; thisArray = 46; putfn = 25; getrfn = 26; movefn = 31;
 		processor* = 13;
-        assertions* = 2; objectOutput* = 3; oberonMode* = 30;
-        defaultOptions* = {assertions, objectOutput};
+        arithmeticChecks* = 1; assertions* = 2; objectOutput* = 3; oberonMode* = 30;
+        (* Keep the established strict headless default; the original GUI
+           compiler (AMD64 CPC.achk = 1) enables arithmetic checks only with +. *)
+        defaultOptions* = {arithmeticChecks, assertions, objectOutput};
+        editorOptions* = {assertions, objectOutput};
         (* Existing LP64 symbol-file/frontend dialect, not the OCF processor.
            The writer always emits processor 13. *)
         lp64Symbols = 12;
@@ -88,12 +91,24 @@ MODULE DevCPVarm64;
 	PROCEDURE Fit(t: T.Struct; width, r: INTEGER);
 	BEGIN
 		IF Integral(t) & (Bytes(t)*8 < width) THEN
-			C.CheckNarrow(code,width,Bytes(t)*8,r,16,Signed(t));
+			IF arithmeticChecks IN compileOptions THEN C.CheckNarrow(code,width,Bytes(t)*8,r,16,Signed(t)) END;
 			IF Signed(t) THEN C.Emit(code,L.SignExtend(32,Bytes(t)*8,r,r))
 			ELSE C.Emit(code,L.ZeroExtend(32,Bytes(t)*8,r,r))
 			END
 		END
 	END Fit;
+
+	PROCEDURE IntegerAddSub(w: INTEGER; sub: BOOLEAN; rd,a,b: INTEGER);
+	BEGIN
+		IF arithmeticChecks IN compileOptions THEN C.CheckedAddSub(code,w,sub,rd,a,b)
+		ELSE C.Emit(code,L.AddSubReg(w,sub,FALSE,rd,a,b,L.lsl,0)) END
+	END IntegerAddSub;
+
+	PROCEDURE IntegerMul(w,rd,a,b: INTEGER);
+	BEGIN
+		IF arithmeticChecks IN compileOptions THEN C.CheckedMul(code,w,rd,a,b,16,17)
+		ELSE C.Emit(code,L.MulAdd(w,FALSE,rd,a,b,L.zr)) END
+	END IntegerMul;
 
 	PROCEDURE ConvertInteger(src,dst: T.Struct; r: INTEGER);
 	BEGIN
@@ -1113,7 +1128,7 @@ MODULE DevCPVarm64;
 			C.Emit(code,L.ShiftReg(w,L.ror,rd,a,16))
 		ELSE
 			C.Emit(code,L.ShiftReg(w,L.lsl,rd,a,b));
-			IF op = ash THEN
+			IF (op = ash) & (arithmeticChecks IN compileOptions) THEN
 				C.Emit(code,L.ShiftReg(w,L.asr,17,rd,b)); C.Compare(code,w,17,a); C.TrapUnless(code,L.eq,138)
 			END
 		END;
@@ -1203,8 +1218,8 @@ MODULE DevCPVarm64;
 			END
 		ELSE
 			CASE n.subcl OF
-			| plus,minus: C.CheckedAddSub(code,w,n.subcl = minus,rd,r1,r2)
-			| times: C.CheckedMul(code,w,rd,r1,r2,16,17)
+			| plus,minus: IntegerAddSub(w,n.subcl = minus,rd,r1,r2)
+			| times: IntegerMul(w,rd,r1,r2)
 			| msk: C.Emit(code,L.LogicalReg(w,L.and,TRUE,rd,r1,r2,L.lsl,0))
 			| div,mod:
 				extra := Make(n.typ); re := C.WriteValue(alloc,extra);
@@ -1347,9 +1362,9 @@ MODULE DevCPVarm64;
 				ELSIF n.subcl = abs THEN
 					C.Move(code,w,r,ra); C.LoadConstant(code,w,16,0); C.Compare(code,w,ra,16);
 					done := C.NewLabel(code); C.JumpCond(code,L.ge,done);
-					C.CheckedAddSub(code,w,TRUE,r,16,ra); C.Bind(code,done)
+					IntegerAddSub(w,TRUE,r,16,ra); C.Bind(code,done)
 				ELSIF t.form = T.Set THEN C.Emit(code,L.LogicalReg(32,L.orr,TRUE,r,L.zr,ra,L.lsl,0))
-				ELSE C.LoadConstant(code,w,16,0); C.CheckedAddSub(code,w,TRUE,r,16,ra)
+				ELSE C.LoadConstant(code,w,16,0); IntegerAddSub(w,TRUE,r,16,ra)
 				END
 			| cap: C.LoadConstant(code,32,16,32); C.Emit(code,L.LogicalReg(32,L.and,TRUE,r,ra,16,L.lsl,0))
 			| bit: SetBit(ra,Width(n.left.typ),r)
@@ -1734,7 +1749,7 @@ MODULE DevCPVarm64;
 						IF Floating(n.left.typ) THEN Error("unsupported FP increment"); RETURN END;
 						old := Make(n.left.typ); q := C.WriteValue(alloc,old);
 						C.LoadItem(code,item,q,16);
-						C.CheckedAddSub(code,Width(n.left.typ),n.subcl = T.decfn,q,q,r);
+						IntegerAddSub(Width(n.left.typ),n.subcl = T.decfn,q,q,r);
 						Fit(n.left.typ,Width(n.left.typ),q); C.StoreItem(code,item,q,16); C.Unpin(alloc,old); C.FreeValue(alloc,old)
 					ELSE ConvertInteger(n.right.typ,n.left.typ,r); C.StoreItem(code,item,r,16)
 					END;
@@ -2125,11 +2140,11 @@ MODULE DevCPVarm64;
 		DevCPB.typSize := typeSize; DevCPM.Close
 	END Translate;
 
-	PROCEDURE CompileMode (sourceName: Files.Name; obj: BOOLEAN);
+	PROCEDURE CompileMode (sourceName: Files.Name; obj: BOOLEAN; opt: SET);
 		VAR loc: Files.Locator; f: Files.File; store: Stores.Store;
 			target: TextModels.Model; out: TextMappers.Formatter; i,res: INTEGER;
 	BEGIN
-		failed := FALSE; objectMode := obj; compileOptions := defaultOptions;
+		failed := FALSE; objectMode := obj; compileOptions := opt;
 		loc := Files.dir.This(""); f := Files.dir.Old(loc,sourceName,TRUE);
 		IF f = NIL THEN Error("cannot open source"); RETURN END;
 		IF f.type = Files.docType THEN Documents.ImportDocument(f,store)
@@ -2166,13 +2181,16 @@ MODULE DevCPVarm64;
 	END CompileMode;
 
 	PROCEDURE Compile* (sourceName: Files.Name);
-	BEGIN CompileMode(sourceName,FALSE)
+	BEGIN CompileMode(sourceName,FALSE,defaultOptions)
 	END Compile;
 
 	PROCEDURE CompileOCF* (sourceName: Files.Name);
-	BEGIN CompileMode(sourceName,TRUE)
+	BEGIN CompileMode(sourceName,TRUE,defaultOptions)
 	END CompileOCF;
 	PROCEDURE CompileOCFChecked* (sourceName: Files.Name): BOOLEAN;
-	BEGIN CompileMode(sourceName,TRUE); RETURN ~failed
+	BEGIN CompileMode(sourceName,TRUE,defaultOptions); RETURN ~failed
 	END CompileOCFChecked;
+	PROCEDURE CompileOCFOptions* (sourceName: Files.Name; opt: SET): BOOLEAN;
+	BEGIN CompileMode(sourceName,TRUE,opt); RETURN ~failed
+	END CompileOCFOptions;
 END DevCPVarm64.

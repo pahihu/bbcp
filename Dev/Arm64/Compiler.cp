@@ -11,16 +11,18 @@ TYPE Choice = POINTER TO RECORD title,entry: Files.Name; next: Choice END;
  BuildNode = POINTER TO RECORD name,source: Files.Name; next: BuildNode; deps: NameNode; state: INTEGER; variant: BOOLEAN END;
 VAR logMarks: BOOLEAN; failedAt: INTEGER;
 
-(* The native backend currently has no variable/source-position reference
-   emitter. Partial '-' modes and general check-elision are not silently
-   accepted. Four '-' switches mean original symbol-only compilation. *)
+(* Match the original editor's optional integer overflow and narrowing
+   checks: '+' enables them. Other safety checks remain enabled. Partial
+   '-' modes and general check-elision are not accepted; four '-' switches
+   mean original symbol-only compilation. *)
 PROCEDURE ParseOptions*(IN flags: ARRAY OF CHAR; OUT opt: SET; OUT hints: BOOLEAN): BOOLEAN;
  VAR i,minus: INTEGER;
 BEGIN
- opt:=V.defaultOptions; hints:=FALSE; minus:=0;
+ opt:=V.editorOptions; hints:=FALSE; minus:=0;
  FOR i:=0 TO LEN(flags$)-1 DO
   CASE flags[i] OF
   | "!": IF ~(V.assertions IN opt) THEN RETURN FALSE END; EXCL(opt,V.assertions)
+  | "+": INCL(opt,V.arithmeticChecks)
   | "$": INCL(opt,V.oberonMode)
   | "?": hints:=TRUE
   | "-": INC(minus)
@@ -82,7 +84,7 @@ BEGIN
 END Range;
 
 PROCEDURE CompileRange*(text: TextModels.Model; beg,end: INTEGER; OUT error: BOOLEAN; OUT pos: INTEGER);
-BEGIN Range(text,beg,end,V.defaultOptions,FALSE,error,pos) END CompileRange;
+BEGIN Range(text,beg,end,V.editorOptions,FALSE,error,pos) END CompileRange;
 
 PROCEDURE CompileRangeOptions*(text: TextModels.Model; beg,end: INTEGER; IN flags: ARRAY OF CHAR; OUT error: BOOLEAN; OUT pos: INTEGER);
  VAR opt: SET; hints: BOOLEAN;
@@ -220,7 +222,7 @@ BEGIN
 END Named;
 
 PROCEDURE CompileNamed*(IN mod: ARRAY OF CHAR; OUT error: BOOLEAN);
-BEGIN Named(mod,V.defaultOptions,FALSE,NIL,error) END CompileNamed;
+BEGIN Named(mod,V.editorOptions,FALSE,NIL,error) END CompileNamed;
 
 (* Validate the entire bounded list, including flags and selectors, before compiling. *)
 PROCEDURE CompileList*(text: TextModels.Model; beg,end: INTEGER; OUT error: BOOLEAN);

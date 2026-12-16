@@ -23,18 +23,23 @@ def prepare(s, editor=False):
     replace("program: T.Node; reader: TextModels.Reader; p:", "program: T.Node; p:")
     replace("reader := source.NewReader(NIL); DevCPM.Init(reader,StdLog.text);", "")
     replace("DevCPB.typSize := typeSize; DevCPM.Close", "DevCPB.typSize := typeSize; IF ~DevCPM.noerr THEN DevCPM.ReportErrors END; DevCPM.Close")
-    section("\tPROCEDURE CompileMode", "END DevCPVarm64.", """    PROCEDURE CompileOCF* (sourceName: Files.Name);
+    section("\tPROCEDURE CompileMode", "END DevCPVarm64.", """    PROCEDURE CompileOCFOptions* (sourceName: Files.Name; opt: SET): BOOLEAN;
         VAR loc: Files.Locator; f: Files.File;
     BEGIN
-        failed:=FALSE; objectMode:=TRUE; compileOptions:=defaultOptions;
+        failed:=FALSE; objectMode:=TRUE; compileOptions:=opt;
         loc:=Files.dir.This(""); f:=Files.dir.Old(loc,sourceName,TRUE);
-        IF f=NIL THEN Error("cannot open source"); RETURN END;
+        IF f=NIL THEN Error("cannot open source"); RETURN FALSE END;
         DevCPM.Init(f); Translate; f.Close;
         IF ~failed THEN
             IF interfaceMode THEN StdLog.String("arm64 interface translation complete "); StdLog.ShortString(interfaceName)
             ELSE StdLog.String("arm64 OCF translation complete") END; StdLog.Ln
-        END
-    END CompileOCF;
+        END;
+        RETURN ~failed
+    END CompileOCFOptions;
+
+    PROCEDURE CompileOCF* (sourceName: Files.Name);
+    VAR ok: BOOLEAN;
+    BEGIN ok:=CompileOCFOptions(sourceName,defaultOptions) END CompileOCF;
 
     PROCEDURE CompileOCFChecked* (sourceName: Files.Name): BOOLEAN;
     BEGIN CompileOCF(sourceName); RETURN ~failed END CompileOCFChecked;

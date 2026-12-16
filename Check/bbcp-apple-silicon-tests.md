@@ -747,3 +747,33 @@ value, blobs, transaction counters and errors). It tests the manager and the
 BBCP driver, not any database product. Not verified: a real database ODBC
 driver, the original `SqlObxDB` example (it expects a text-file data source
 "Test Database"), asynchronous execution, and the Sql menu windows on screen.
+
+### O7 ARMv6M compatibility: optional integer arithmetic checks
+
+The unmodified O7 BlackBox 2 compiler uses `SHORT(SHORT(x))` to serialize
+bytes and 32-bit modular arithmetic to construct instruction words/checksums.
+Before this fix `O7ARMv6MP.Compile MicroCRC16CCITT1021/s` traps 134 in
+`O7Files.WriteNum`; a minimal module traps 138 in `O7ARMv6MG.Put2orig`.
+The original AMD64 editor enables arithmetic overflow/narrowing checks only
+with `+`. Restore that editor behavior while keeping checked CLI `compile`
+and explicit `+`, array bounds, pointer, allocation and other checks intact.
+The headless test uses `CompileOCFOptions` with `editorOptions`.
+
+On Apple Silicon, rebuild the alpha from the patched source (old OCFs retain
+old instructions; merely replacing a launcher does not fix them):
+
+```sh
+Dev/Arm64/build-release --smoke --bundle-gtk "$PWD/BlackBox-o7.app"
+Check/DarwinArm64/run-native-o7 "$PWD/BlackBox-o7.app" /absolute/path/O7.zip
+```
+
+The regression compiles the original O7Files2 and ARMv6M dependency chain,
+feeds the exact Commander argument from Micro/Docu/Quick-Start.odc, compiles a
+minimal second source, checks nonempty `.smb` and `.a6m` output, and checks
+strict traps 134 and 138 as well as retained bounds trap 135 in compatibility
+mode. QEMU verifies both independent mappings and byte-identical O7 outputs.
+For the physical GUI test install the O7/Micro subsystems, unload or restart
+BlackBox, recompile O7 using the BlackBox 2 commands from O7/Docu/Quick-Start
+(no `+`), then execute `O7ARMv6MP.Compile MicroCRC16CCITT1021/s`. Expected:
+normal return and both output files under Micro/Files. Physical macOS GUI
+trap recovery, the entire Micro list and ARMv7M are not covered by this test.

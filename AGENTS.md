@@ -1388,3 +1388,12 @@ temporary C structs) when changing metadata. For the currently selected
   supported. Run `Check/DarwinArm64/run-native-sql APP` (SQLite plus the
   ODBC driver manager with the `odbc-fixture.c` driver) and
   `run-native-paket-http APP` (loopback server; never bind port 80).
+
+- The original editor arithmetic-check option `+` controls integer overflow
+  and narrowing checks (AMD64 CPC.achk = 1). ARM64 editor compilation uses
+  original modular integer behavior by default; strict headless `compile`
+  remains unchanged; `CompileOCFOptions` with `editorOptions` selects the
+  original editor mode.
+  Never use compatibility mode to bypass pointer, index, allocation or GC
+  invariants. `Check/DarwinArm64/run-native-o7` checks the user's original O7
+  archive, both mappings, output bytes and strict/compatibility arithmetic.

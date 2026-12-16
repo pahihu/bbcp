@@ -1,7 +1,7 @@
 MODULE NativeOptions;
 IMPORT NativeTestFonts, StdWindows, StdDialog, StdTextConv, Converters, Dialog,
        LinDialogLoc, TextModels, TextViews, Files, Documents, Kernel, DevCompiler,
-       DevSelectors, Strings, DevCompilerLog;
+       DevSelectors, Strings, DevCompilerLog, V:=DevCPVarm64;
 TYPE Reporter = POINTER TO RECORD (Dialog.ShowHook) END;
 PROCEDURE (h: Reporter) ShowParamMsg(IN str,p0,p1,p2: ARRAY OF CHAR);
 BEGIN END ShowParamMsg;
@@ -35,7 +35,8 @@ BEGIN
  StdTextConv.Install; DevCompiler.InitLogMarks;
  ASSERT(DevCompiler.ParseOptions("!?$",opt,hints) & hints);
  ASSERT(~DevCompiler.ParseOptions("!!",opt,hints));
- ASSERT(~DevCompiler.ParseOptions("+",opt,hints));
+ ASSERT(DevCompiler.ParseOptions("+",opt,hints) & (V.arithmeticChecks IN opt));
+ ASSERT(DevCompiler.ParseOptions("",opt,hints) & ~(V.arithmeticChecks IN opt));
  ASSERT(~DevCompiler.ParseOptions("-",opt,hints));
  ASSERT(~DevCompiler.ParseOptions("@",opt,hints));
  (* ASSERT expression side effects are retained by default and omitted only by !.
@@ -48,7 +49,7 @@ BEGIN
  Compile("MODULE DevOberonOption; TYPE R*=ABSTRACT RECORD END; END DevOberonOption.","$",error); ASSERT(error);
  Compile("MODULE DevOberonOption; TYPE R*=ABSTRACT RECORD END; END DevOberonOption.","",error); ASSERT(~error);
  (* Actual per-entry options, including full-list validation before side effects. *)
- t:=TextModels.dir.NewFromString("DevOptionList ! DevOptionSymbol ---- DevOptionAfter +");
+ t:=TextModels.dir.NewFromString("DevOptionList ! DevOptionSymbol ---- DevOptionAfter !!");
  DevCompiler.CompileList(t,0,t.Length(),error); ASSERT(error & ~Exists("Dev/Code","OptionList.ocf"));
  t:=TextModels.dir.NewFromString("DevOptionList ! DevOptionSymbol ----");
  DevCompiler.CompileList(t,0,t.Length(),error); ASSERT(~error); Execute("DevOptionList");

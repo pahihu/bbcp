@@ -1797,3 +1797,17 @@ The next native document dependencies are Meta, Converters and Views.
 Meta currently fails at PutSStringVal with unsupported array length:
 it copies into an untagged array after checking its explicit LenOf bound.
 The native backend must not synthesize a heap header for this raw pointer.
+
+### Original editor integer arithmetic mode
+
+The AMD64 BlackBox editor defaults to optional arithmetic overflow and
+narrowing checks off (`+` enables them). ARM64 now follows that convention
+for editor compilation, without disabling index, pointer, allocation, or
+other safety checks. Headless `bbcp compile` remains strict;
+`DevCPVarm64.CompileOCFOptions` with `editorOptions` selects the editor's
+modular integer arithmetic and low-bit narrowing semantics. Floating-point range, invalid shift counts,
+division and other safety checks are unchanged. Recompile O7 (BlackBox 2
+Files2 variant) and its dependents with the patched compiler. The optional
+`Check/DarwinArm64/run-native-o7` regression accepts a relinked image and an
+external O7.zip archive; it tests the real CRC16 compiler command and both
+arithmetic modes.
