@@ -360,7 +360,17 @@ int bbcp_platform_file_move(long long a,int ac,long long b,int bc,int ask)
     if (!file_path(a,ac,from) || !file_path(b,bc,to) || !*from || !*to) return 1;
     if (!strcmp(from,to)) return 0;
     if (ask) {
-        /* No UI during bootstrap: never overwrite without confirmation. */
+        /* Files.ask requests retry/cancel on errors, not confirmation of
+           ordinary replacement. Bootstrap has no UI; return real errors. */
+        struct stat st;
+        if (!lstat(to,&st)) {
+            if (!S_ISREG(st.st_mode)) return 3;
+            if (!(st.st_mode & (S_IWUSR|S_IWGRP|S_IWOTH))) return 4;
+            if (access(to,W_OK)) return files_error();
+            return rename(from,to)?files_error():0;
+        }
+        if (errno!=ENOENT) return files_error();
+        /* Do not clobber a destination created concurrently. */
         if (link(from,to)) return files_error();
         if (unlink(from)) { int e=files_error(); unlink(to); return e; }
         return 0;

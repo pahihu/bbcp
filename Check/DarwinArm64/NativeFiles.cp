@@ -36,14 +36,14 @@ BEGIN
  f:=Files.dir.Old(loc,"sample.bin",Files.exclusive); ASSERT(f#NIL,118);
  w:=f.NewWriter(NIL); ASSERT(w.Pos()=5,119); w.WriteByte(6); f.Close;
  f:=Files.dir.New(loc,Files.dontAsk); ASSERT(f#NIL,120);
- w:=f.NewWriter(NIL); w.WriteByte(99); f.Register("sample","bin",Files.ask,res); ASSERT(res#0,121);
+ w:=f.NewWriter(NIL); w.WriteByte(99); f.Register("sample","bin",Files.ask,res); ASSERT(res=0,121);
  f.Close;
- g:=Files.dir.Old(loc,"sample.bin",Files.shared); ASSERT((g#NIL)&(g.Length()=6),122);
+ g:=Files.dir.Old(loc,"sample.bin",Files.shared); ASSERT((g#NIL)&(g.Length()=1),122); r:=g.NewReader(NIL); r.ReadByte(x); ASSERT(x=99);
  g.Close;
  ASSERT(Files.dir.SameFile(loc,"sample.bin",loc,"./sample.bin"),123);
  fi:=Files.dir.FileList(loc); found:=FALSE;
  WHILE fi#NIL DO
-  IF fi.name="sample.bin" THEN ASSERT((fi.length=6)&(fi.type="bin")&(fi.modified.year>=2020),124); found:=TRUE END;
+  IF fi.name="sample.bin" THEN ASSERT((fi.length=1)&(fi.type="bin")&(fi.modified.year>=2020),124); found:=TRUE END;
   fi:=fi.next
  END;
  ASSERT(found&(loc.res=0),125);
@@ -52,7 +52,7 @@ BEGIN
  ASSERT(found&(loc.res=0),126);
  Files.dir.Rename(loc,"sample.bin","renamed.bin",Files.dontAsk); ASSERT(loc.res=0,127);
  g:=Files.dir.Old(loc,"sample.bin",Files.shared); ASSERT(g=NIL,28);
- g:=Files.dir.Old(loc,"renamed.bin",Files.shared); ASSERT((g#NIL)&(g.Length()=6),29); g.Close;
+ g:=Files.dir.Old(loc,"renamed.bin",Files.shared); ASSERT((g#NIL)&(g.Length()=1),29); g.Close;
  Files.dir.Delete(loc,"renamed.bin"); ASSERT(loc.res=0,30);
  t:=Files.dir.Temp(); ASSERT(t#NIL,31); w:=t.NewWriter(NIL); w.WriteByte(42);
  r:=t.NewReader(NIL); r.ReadByte(x); ASSERT(x=42,32); t.Close;

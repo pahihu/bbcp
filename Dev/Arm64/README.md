@@ -1233,9 +1233,11 @@ nonblocking advisory flock. Flush calls fsync.
 
 New files are staged as private same-directory .bbcp-XXXXXX files (missing
 parent directories are created). Register flushes and publishes them
-atomically with rename; if ask=TRUE and the destination exists, the
-headless implementation refuses to replace it rather than pretending a
-confirmation was obtained. A successful Register closes the file, matching
+atomically with rename. As in LinFiles, ask=TRUE is an error-handling
+request, not a confirmation of ordinary writable-file replacement.
+The headless implementation returns errors rather than displaying a
+retry/cancel dialog; with ask=TRUE it refuses read-only, inaccessible
+and nonregular destinations (including symlinks). A successful Register closes the file, matching
 LinFiles. Close and FINALIZE remove unregistered staging files; Temp uses
 an immediately unlinked temporary file. Delete, Rename, SameFile, FileList
 and LocList are implemented. Lists include portable attributes, length,

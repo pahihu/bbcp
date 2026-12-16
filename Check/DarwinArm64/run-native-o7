@@ -3,7 +3,9 @@
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
-[ "$#" = 2 ] || { echo "Usage: $0 patched-image-or-application.app O7.zip" >&2; exit 2; }
+full=no
+if [ "${1:-}" = --full ]; then full=yes; shift; fi
+[ "$#" = 2 ] || { echo "Usage: $0 [--full] patched-image-or-application.app O7.zip" >&2; exit 2; }
 source=$(CDPATH= cd -- "$1" && pwd)
 archive=$(realpath "$2")
 work=$(mktemp -d)
@@ -13,9 +15,10 @@ if [ -d "$source/Contents/Resources/BlackBox" ]; then
  cp -R "$source/Contents/Resources/BlackBox" "$image"
  cp "$source/Contents/MacOS/bbcp-command.macho" "$image/"
 else cp -R "$source" "$image"; fi
-python3 - "$repo" "$image" "$archive" <<'PY'
+python3 - "$repo" "$image" "$archive" "$full" <<'PY'
 import importlib.util, pathlib, re, sys, zipfile
-repo, image, archive = map(pathlib.Path,sys.argv[1:])
+repo, image, archive = map(pathlib.Path,sys.argv[1:4])
+full = sys.argv[4] == "yes"
 spec = importlib.util.spec_from_file_location('odc',repo/'Dev/Arm64/export-foundation.py')
 odc = importlib.util.module_from_spec(spec); spec.loader.exec_module(odc)
 with zipfile.ZipFile(archive) as z:
@@ -23,13 +26,21 @@ with zipfile.ZipFile(archive) as z:
         (image/sub).mkdir(parents=True,exist_ok=True)
     source='Micro/Files/CRC16CCITT1021.odc'
     (image/source).write_bytes(z.read(source))
-    for name in ('Files2','Texts','Oberon','S','B','ARMv6M','ARMv6MG','ARMv6MP'):
+    modules = ('Files2','Texts','Oberon','S','B','ARMv6M','ARMv6MG','ARMv6MP')
+    if full: modules += ('ARMv7M','ARMv7MG','ARMv7MP')
+    for name in modules:
         path=image/'O7'/('Mod'+name+'.odc'); path.write_bytes(z.read('O7/Mod/'+name+'.odc'))
         text=odc.read(path); path.unlink()
         module=re.search(r'^MODULE\s+(\w+)\s*;',text)[1]
         end=re.search(r'\bEND\s+'+module+r'\.',text)
         (image/(module+'.cp')).write_text(text[:end.end()]+'\n')
 PY
+if [ "$full" = yes ]; then
+ python3 "$tests/o7-quick-start.py" prepare "$repo" "$image" "$archive" "$work/lists.json"
+ cp "$tests/NativeO7Lists.cp" "$image/"
+ # Remove stale output from the private copy, never the installed application.
+ find "$image/Micro/Files" -type f \( -name '*.smb' -o -name '*.a6m' -o -name '*.a7m' \) -delete
+fi
 cp "$tests/NativeTestFonts.cp" "$tests/NativeO7Build.cp" "$tests/NativeO7Compiler.cp" "$tests/NativeArithmeticCompatibility.cp" "$image/"
 case "$(uname -s):$(uname -m)" in
  Darwin:arm64)
@@ -59,6 +70,38 @@ case "$(uname -s):$(uname -m)" in
 esac
 ulimit -c 0
 run 0 compile NativeO7Build.cp
+if [ "$full" = yes ]; then
+ run 0 NativeO7Build All
+ run 0 compile NativeTestFonts.cp NativeO7ListData.cp NativeO7Lists.cp NativeArithmeticCompatibility.cp
+ compiled="$image"
+ audit() { python3 "$tests/o7-quick-start.py" audit "$work/lists.json" "$image/Micro/Files" "$@"; }
+ # Independent clean trees per architecture and address mapping.
+ for mode in 0 1; do
+  [ "$mode" = 0 ] || [ "$(uname -s)" = Linux ] || continue
+  for target in 6 7; do
+   image="$work/full-$target-$mode"; cp -R "$compiled" "$image"
+   run "$mode" NativeO7Lists "V$target"
+   if [ "$mode" = 0 ]; then audit "$target"
+   else audit "$target" "$work/full-$target-0/Micro/Files"; fi
+  done
+  run "$mode" NativeArithmeticCompatibility Run
+ done
+ # Both commands in one process, using shared symbol files, in both orders.
+ for order in Both Reverse Warm; do
+  mode=0
+  if [ "$order" = Reverse ] && [ "$(uname -s)" = Linux ]; then mode=1; fi
+  image="$work/$order"; cp -R "$compiled" "$image"
+  run "$mode" NativeO7Lists "$order"
+  for target in 6 7; do audit "$target" "$work/full-$target-0/Micro/Files"; done
+  if [ "$order" = Warm ]; then
+   # Also repeat across a fresh process with all outputs already present.
+   run "$mode" NativeO7Lists Both
+   for target in 6 7; do audit "$target" "$work/full-$target-0/Micro/Files"; done
+  fi
+ done
+ echo 'O7 ARMv6M and ARMv7M full Quick-Start regressions passed'
+ exit 0
+fi
 run 0 NativeO7Build Run
 run 0 compile NativeTestFonts.cp NativeO7Compiler.cp NativeArithmeticCompatibility.cp
 compiled="$image"

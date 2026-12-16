@@ -777,3 +777,34 @@ BlackBox, recompile O7 using the BlackBox 2 commands from O7/Docu/Quick-Start
 (no `+`), then execute `O7ARMv6MP.Compile MicroCRC16CCITT1021/s`. Expected:
 normal return and both output files under Micro/Files. Physical macOS GUI
 trap recovery, the entire Micro list and ARMv7M are not covered by this test.
+
+### Both full O7 Micro Quick-Start lists and repeat builds
+
+The full regression reads both ordered Commander lists directly from the
+original O7.zip (38 ARMv6M and 51 ARMv7M modules in the tested archive).
+It rebuilds both O7 compilers in editor-compatible arithmetic mode and
+checks the generated .smb and .a6m/.a7m files, checksums, imported keys,
+section lengths and byte reproducibility. The two targets share symbol
+files. Run against a freshly built app after applying both O7 patches:
+
+```sh
+Dev/Arm64/build-release --smoke --bundle-gtk "$PWD/BlackBox-o7.app"
+Check/DarwinArm64/run-native-o7 --full "$PWD/BlackBox-o7.app" /absolute/path/O7.zip
+```
+
+The runner uses private copies of the application resources; it does not
+modify the installed O7 archive or files. It executes each list alone,
+both orders in a shared directory, and repeats both lists without removing
+the outputs, including again in a fresh process. Linux QEMU additionally
+checks a second mapping. Before the Files.ask correction, a warm build
+trapped in O7Files.Register because DarwinBootFiles refused ordinary
+writable replacements. The platform test checks writable replacement,
+read-only and symlink refusal, and publication at a new destination.
+
+For GUI confirmation on physical Apple Silicon: install the original O7
+and Micro subsystems into the rebuilt application, compile the O7 modules
+using their BlackBox 2 instructions (without +), execute both full
+commands from Micro/Docu/Quick-Start.odc, then repeat both without deleting
+the output files. Expected: no traps, no compilation errors, and both
+architectures' object files retained. This verifies host cross-compilation;
+the resulting Cortex-M programs still need separate target execution tests.

@@ -1397,3 +1397,11 @@ temporary C structs) when changing metadata. For the currently selected
   Never use compatibility mode to bypass pointer, index, allocation or GC
   invariants. `Check/DarwinArm64/run-native-o7` checks the user's original O7
   archive, both mappings, output bytes and strict/compatibility arithmetic.
+
+- Run `Check/DarwinArm64/run-native-o7 --full IMAGE O7.zip` for both
+  Micro/Docu/Quick-Start compiler lists: clean trees, alternate QEMU
+  mappings, both target orders and warm rebuilds. Keep O7 sources
+  unmodified and externally supplied. Validate the symbol and object
+  structures and compare output bytes. `Files.ask` permits replacing
+  ordinary writable files (as in LinFiles); no retry/cancel UI exists
+  in DarwinBootFiles, so protected destinations must still return errors.

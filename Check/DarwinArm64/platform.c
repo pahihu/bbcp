@@ -7,9 +7,46 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
+
+static int move(const char *from,const char *to)
+{
+    uint16_t a[1024],b[1024];
+    size_t ac=strlen(from)+1,bc=strlen(to)+1;
+    assert(ac<=1024 && bc<=1024);
+    for (size_t i=0;i<ac;i++) a[i]=(unsigned char)from[i];
+    for (size_t i=0;i<bc;i++) b[i]=(unsigned char)to[i];
+    return bbcp_platform_file_move((long long)(uintptr_t)a,(int)ac,
+                                   (long long)(uintptr_t)b,(int)bc,1);
+}
+
+static void test_file_replace(void)
+{
+    char from[]="/tmp/bbcp-from-XXXXXX",to[]="/tmp/bbcp-to-XXXXXX";
+    int fd=mkstemp(from); assert(fd>=0);
+    assert(write(fd,"new",3)==3 && close(fd)==0);
+    fd=mkstemp(to); assert(fd>=0);
+    assert(write(fd,"old",3)==3 && close(fd)==0);
+    assert(chmod(to,0400)==0);
+    assert(move(from,to)==4 && access(from,F_OK)==0);
+    char data[4]={0};
+    FILE *f=fopen(to,"rb"); assert(f && fread(data,1,3,f)==3 && fclose(f)==0);
+    assert(!strcmp(data,"old"));
+    assert(chmod(to,0600)==0);
+    assert(move(from,to)==0 && access(from,F_OK)!=0);
+    f=fopen(to,"rb"); assert(f && fread(data,1,3,f)==3 && fclose(f)==0);
+    assert(!strcmp(data,"new"));
+    assert(symlink(to,from)==0);
+    assert(move(to,from)==3 && access(to,F_OK)==0);
+    assert(unlink(from)==0);
+    assert(move(to,from)==0 && access(to,F_OK)!=0);
+    assert(unlink(from)==0);
+    puts("Files.ask: writable replacement, protected file and symlink refusal, new destination: OK");
+}
 
 int main(void)
 {
+    test_file_replace();
     int p = bbcp_platform_page_size();
     assert(p >= 4096);
     assert(!bbcp_platform_map(-1));
@@ -89,6 +126,7 @@ int main(void)
     ssize_t n=read(fds[0],output,sizeof output);
     close(fds[0]);
     assert(n==(ssize_t)(sizeof expected-1) && !memcmp(output,expected,(size_t)n));
+    fflush(stdout);
     pid_t child=fork();
     assert(child>=0);
     if (!child) bbcp_platform_exit(37);
