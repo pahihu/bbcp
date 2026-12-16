@@ -60,6 +60,8 @@ MODULE DarwinKernelLib ["bbcp-kernel"];
 			low, high: SYSTEM.ADDRESS): INTEGER;
 	PROCEDURE [ccall] TryNativeAddress* ["bbcp_kernel_try_native_address"]
 		(body, a, b, c, handler, low, high: SYSTEM.ADDRESS): INTEGER;
+	PROCEDURE [ccall] RegisterCode* ["bbcp_kernel_register_code"]
+		(low, high: SYSTEM.ADDRESS): INTEGER;
 	PROCEDURE [ccall] NativeContext* ["bbcp_kernel_native_context"]
 		(VAR pc, sp, fp: SYSTEM.ADDRESS): INTEGER;
 	PROCEDURE [ccall] TrapInfo* ["bbcp_kernel_trap_info"]

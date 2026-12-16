@@ -1405,3 +1405,15 @@ temporary C structs) when changing metadata. For the currently selected
   structures and compare output bytes. `Files.ask` permits replacing
   ordinary writable files (as in LinFiles); no retry/cancel UI exists
   in DarwinBootFiles, so protected destinations must still return errors.
+
+- DarwinPlatform.Start must protect and restart the original Loop after a
+  recoverable trap (normal return exits). Register the trusted statically
+  linked CP module ranges as well as the dynamic RX loader ranges; do not
+  recover arbitrary foreign code or out-of-scope signals. Keep nested
+  Kernel.Try and Services.Try recovery local. LinInitConfig.InstallDebug
+  always initializes StdDebug even when DevDebug is present; without a
+  viewer Kernel.HandleTrap calls FatalError. Rebuild DarwinPlatform,
+  DarwinPlatformHooks, their foreign bindings and the linked Mach-O; a dylib
+  replacement alone cannot fix this. Run run-native-loop-trap on the full
+  rebuilt app, and run-native-o7 --expect-trap IMAGE O7.zip to deliberately
+  reproduce and recover the original strict O7 arithmetic trap.

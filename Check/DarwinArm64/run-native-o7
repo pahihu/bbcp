@@ -3,9 +3,12 @@
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$tests/../.." && pwd)
-full=no
-if [ "${1:-}" = --full ]; then full=yes; shift; fi
-[ "$#" = 2 ] || { echo "Usage: $0 [--full] patched-image-or-application.app O7.zip" >&2; exit 2; }
+full=no; expect_trap=no
+case "${1:-}" in
+ --full) full=yes; shift;;
+ --expect-trap) expect_trap=yes; shift;;
+esac
+[ "$#" = 2 ] || { echo "Usage: $0 [--full|--expect-trap] patched-image-or-application.app O7.zip" >&2; exit 2; }
 source=$(CDPATH= cd -- "$1" && pwd)
 archive=$(realpath "$2")
 work=$(mktemp -d)
@@ -69,6 +72,20 @@ case "$(uname -s):$(uname -m)" in
  *) echo "Unsupported host" >&2; exit 1;;
 esac
 ulimit -c 0
+if [ "$expect_trap" = yes ]; then
+ # Intentionally use the strict CLI mode to regenerate the original fault.
+ # The normal O7 build uses the editor's compatible integer arithmetic.
+ test -s "$image/Dev/Code/Debug.ocf"
+ test -s "$image/Std/Code/Debug.ocf"
+ cp "$tests/NativeO7Caught.cp" "$image/"
+ run 0 compile O7Files.cp O7Texts.cp O7Oberon.cp O7S.cp O7B.cp O7ARMv6M.cp O7ARMv6MG.cp O7ARMv6MP.cp NativeTestFonts.cp NativeO7Caught.cp
+ for mode in 0 1; do
+  [ "$mode" = 0 ] || [ "$(uname -s)" = Linux ] || continue
+  run "$mode" NativeO7Caught Run
+ done
+ echo 'Original O7 trap recovered'
+ exit 0
+fi
 run 0 compile NativeO7Build.cp
 if [ "$full" = yes ]; then
  run 0 NativeO7Build All

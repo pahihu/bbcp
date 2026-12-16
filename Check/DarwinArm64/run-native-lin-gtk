@@ -111,8 +111,8 @@ if [ "$rebuild" = yes ]; then
     if [ "$buildApplication" = yes ]; then
         python3 "$repo/Dev/Arm64/prepare-trap-stack.py" "$image/Kernel.cp"
         python3 "$repo/Dev/Arm64/prepare-packed-debug-refs.py" "$image/Loader.cp"
-        cp "$repo/Darwin/Mod/DarwinKernelLib.cp" "$repo/Darwin/Mod/DarwinPlatformHooks.cp" "$image/"
-        run 0 compile Kernel.cp DarwinKernelLib.cp DarwinPlatformHooks.cp Loader.cp
+        cp "$repo/Darwin/Mod/DarwinKernelLib.cp" "$repo/Darwin/Mod/DarwinPlatformHooks.cp" "$repo/Darwin/Mod/DarwinPlatform.cp" "$image/"
+        run 0 compile Kernel.cp DarwinKernelLib.cp DarwinPlatformHooks.cp DarwinPlatform.cp Loader.cp
     else
         run 0 compile Kernel.cp
     fi

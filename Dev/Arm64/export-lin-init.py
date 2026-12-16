@@ -27,8 +27,10 @@ s = s[:start] + s[end:]
 start = s.index('\t\tIF ~ SearchVar("appConfigProcedure"')
 end = s.index("\n\t\tres_ := GLib.g_timeout_add", start)
 s = s[:start] + "\t\tLinInitConfig.Configure;\n" + s[end:]
+replace('\t\tm := Kernel.ThisMod("DevDebug");\n\t\tIF m = NIL THEN Kernel.LoadMod("StdDebug") END;',
+        "\t\tLinInitConfig.InstallDebug;")
 replace("VAR res_: INTEGER; m: Kernel.Module; configCmd: Kernel.Name;",
-        "VAR source: GLib.guint; removed: GLib.gboolean; m: Kernel.Module;")
+        "VAR source: GLib.guint; removed: GLib.gboolean;")
 replace("res_ := GLib.g_timeout_add(Dialog.idlePeriod, Fake, 0);",
         "source := GLib.g_timeout_add(Dialog.idlePeriod, SYSTEM.ADR(Fake), 0); ASSERT(source#0);")
 replace("Loop.Start(FetchEvent, ValidateWindows, ExitCondition);",

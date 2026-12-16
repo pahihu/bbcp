@@ -5,6 +5,29 @@ MODULE DarwinPlatformHooks;
     does not replace the platform's memory, console or loader methods. *)
 IMPORT S := SYSTEM, Kernel, Host := DarwinKernelLib;
 
+CONST dyn = 17; (* Kernel.Module.opts: dynamically loaded code *)
+VAR linkedRegistered: BOOLEAN;
+
+PROCEDURE RegisterLinked;
+VAR m: Kernel.Module;
+BEGIN
+ IF ~linkedRegistered THEN
+  m:=Kernel.modList;
+  WHILE m#NIL DO
+   (* Dynamic pages are registered and revoked by the memory bridge.
+      The directly linked image is already RX, but the loader never
+      calls ProtectMemExec for its modules. *)
+   IF ~(dyn IN m.opts) & (m.code#0) & (m.csize>0) THEN
+    IF Host.RegisterCode(m.code,m.code+LONG(m.csize))=0 THEN
+     Kernel.FatalError(Kernel.trapMessage,"Cannot register linked ARM64 code for trap recovery")
+    END
+   END;
+   m:=m.next
+  END;
+  linkedRegistered:=TRUE
+ END
+END RegisterLinked;
+
 PROCEDURE Call(target, signature: S.ADDRESS; signatureBytes: INTEGER;
     values: S.ADDRESS; count: INTEGER; OUT result: LONGINT): BOOLEAN;
 BEGIN RETURN Host.SignatureCallCP(target,signature,signatureBytes,values,count,result) # 0
@@ -51,19 +74,41 @@ BEGIN
  Kernel.InstallTrapIndirectAt(TrapIndirectAt)
 END Bind;
 
-PROCEDURE Try*(h: Kernel.TryHandler; a,b,c: S.ADDRESS);
+PROCEDURE Protected(h: Kernel.TryHandler; a,b,c: S.ADDRESS): INTEGER;
 VAR m: Kernel.Module; offs,status: INTEGER; body,handler: S.ADDRESS;
 BEGIN
- ASSERT(h#NIL); body:=S.VAL(S.ADDRESS,h); handler:=S.ADR(Kernel.HandleTrap);
+ ASSERT(h#NIL); RegisterLinked; body:=S.VAL(S.ADDRESS,h); handler:=S.ADR(Kernel.HandleTrap);
  Kernel.SearchProcVar(body,m,offs);
  IF (m#NIL) & (m.csize>0) THEN
   status:=Host.TryNativeAddress(body,a,b,c,handler,m.code,m.code+LONG(m.csize))
  ELSE
   status:=Host.TryAddress(body,a,b,c,handler)
  END;
- (* -1 denotes setup failure; never execute an unprotected fallback. *)
- ASSERT(status>=0,20)
-END Try;
+ (* -1 denotes setup failure; never execute an unprotected fallback.
+    Report it even when no recovery scope has been installed yet. *)
+ IF status<0 THEN
+  Kernel.FatalError(Kernel.trapMessage,"Cannot install ARM64 trap recovery")
+ END;
+ RETURN status
+END Protected;
+
+PROCEDURE Try*(h: Kernel.TryHandler; a,b,c: S.ADDRESS);
+VAR status: INTEGER;
+BEGIN status:=Protected(h,a,b,c) END Try;
+
+PROCEDURE InvokeCommand(a,b,c: S.ADDRESS);
+VAR cmd: Kernel.Command;
+BEGIN cmd:=S.VAL(Kernel.Command,a); cmd() END InvokeCommand;
+
+PROCEDURE Start*(cmd: Kernel.Command);
+VAR status: INTEGER;
+BEGIN
+ ASSERT(cmd#NIL,20);
+ (* Like LinKernel.Start: restart the event loop after Kernel.HandleTrap
+    has reported and cleaned up the failed activation; normal return exits. *)
+ REPEAT status:=Protected(InvokeCommand,S.VAL(S.ADDRESS,cmd),0,0)
+ UNTIL status=1
+END Start;
 
 (* The concrete Platform.LoadDll and ThisDllObj methods delegate here.
    The OCF foreign fingerprint describes the declaration, not a runtime

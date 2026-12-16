@@ -808,3 +808,40 @@ commands from Micro/Docu/Quick-Start.odc, then repeat both without deleting
 the output files. Expected: no traps, no compilation errors, and both
 architectures' object files retained. This verifies host cross-compilation;
 the resulting Cortex-M programs still need separate target execution tests.
+
+### Application trap recovery (including the original O7 failure)
+
+Two independent startup defects were reproduced under QEMU: the old
+DarwinPlatform.Start ran the loop without a recovery scope (SIGTRAP,
+exit 133 on HALT), and LinInit skipped StdDebug when DevDebug was present.
+Since the ARM64 DevDebug export intentionally does not install its legacy
+viewer, Kernel.HandleTrap called FatalError (exit 1) even inside Kernel.Try.
+The corrected runtime uses a protected restart loop, registers linked CP
+code ranges and always loads StdDebug.
+
+Rebuild a new release, not just its dylib. On Apple Silicon:
+
+```sh
+Dev/Arm64/build-release --smoke --bundle-gtk "$PWD/BlackBox-traps.app"
+Check/DarwinArm64/run-native-loop-trap "$PWD/BlackBox-traps.app"
+Check/DarwinArm64/run-native-o7 --expect-trap "$PWD/BlackBox-traps.app" /absolute/path/O7.zip
+```
+
+The smoke build already runs the first regression. That test includes
+HALT(77), a trap in the statically linked Kernel, nested Kernel.Try,
+Services.Try narrowing trap 134, a hardware memory-read fault 203,
+trap cleanup, continued scheduled actions, and StdDebug recovery with
+the real DevDebug loaded. A headless view hook validates the trap text,
+source positions, deferred opening and recovery after an opening fault.
+The O7 regression deliberately **strictly** compiles the original O7
+compiler in a private copy and reproduces the exact CRC Commander
+argument; expected trap 134 in O7Files.WriteNum, recovered by Services.Try.
+Normal O7 compilation still uses editor-compatible arithmetic.
+
+Physical GUI verification: in the rebuilt app create a module containing
+a parameterless exported procedure with HALT(77), compile it, and invoke
+the command via a Commander. The trap window should open with the
+procedure and source offset; the app must remain usable. Close the trap
+window, invoke it again, and then invoke a normal command. This step
+checks real GTK2/Quartz event dispatch and window rendering, not covered
+by the QEMU headless view hook.

@@ -1,5 +1,5 @@
 MODULE NativeStdDebug;
-IMPORT NativeTestFonts, SYSTEM, Kernel, Dialog, Services, StdDebug, Views, Files,
+IMPORT NativeTestFonts, SYSTEM, Kernel, Dialog, Services, Views, Files,
  Converters, Documents, TextViews, NativeStdDebugProbe, Log := DevCompilerLog;
 
 TYPE Hook = POINTER TO RECORD (Views.ViewHook) END;
@@ -39,7 +39,7 @@ BEGIN
  completed := TRUE
 END Step;
 
-PROCEDURE Run*;
+PROCEDURE Check;
  VAR hook: Hook;
 BEGIN
  NEW(hook); Views.SetViewHook(hook);
@@ -61,7 +61,25 @@ BEGIN
  END;
  Views.SetViewHook(NIL);
  Log.String("StdDebug: deferred trap view, captured frame text and recovery after failed open OK"); Log.Ln
-END Run;
+END Check;
+
+PROCEDURE Run*;
+BEGIN Kernel.LoadMod("StdDebug"); Check END Run;
+
+PROCEDURE RunStartup*;
+ VAR m: Kernel.Module; install: Kernel.Command;
+BEGIN
+ (* Do not import StdDebug in this fixture: exercise the exact LinInit
+    selection when the optional, ported DevDebug is present. *)
+ ASSERT(Kernel.ThisLoadedMod("StdDebug")=NIL);
+ m:=Kernel.ThisMod("LinInitConfig"); ASSERT(m#NIL);
+ install:=Kernel.ThisCommand(m,"InstallDebug"); ASSERT(install#NIL);
+ install();
+ ASSERT(Kernel.ThisLoadedMod("DevDebug")#NIL);
+ ASSERT(Kernel.ThisLoadedMod("StdDebug")#NIL);
+ Check;
+ Log.String("LinInit debugger selection: DevDebug present, StdDebug reports and recovers"); Log.Ln
+END RunStartup;
 
 PROCEDURE RunValues*;
 BEGIN

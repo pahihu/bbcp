@@ -30,6 +30,15 @@ commands = commands.replace(old, "message")
 (out / "LinInitConfig.cp").write_text("""MODULE LinInitConfig;
 IMPORT Kernel, Meta, Dialog;
 """ + search + """
+    PROCEDURE InstallDebug*;
+    BEGIN
+        (* DevDebug is optional and its ARM64 build deliberately does not
+           install the legacy viewer. Always initialize StdDebug, even
+           when DevDebug loaded successfully. *)
+        Kernel.LoadMod("DevDebug");
+        Kernel.LoadMod("StdDebug")
+    END InstallDebug;
+
     PROCEDURE Select*(OUT configCmd: Kernel.Name);
     BEGIN
 """ + select + """

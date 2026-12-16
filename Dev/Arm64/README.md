@@ -907,10 +907,23 @@ A concrete Darwin platform must call Bind in Setup, return Try through
 Setup's try parameter and delegate GetTrapInfo. Its other OS methods
 (memory allocation/protection, console, dynamic loader, etc.) are still
 required. A bounded generated-code hardware Try uses the containing
-module's code range; a fault in another module is not recovered by this
-scope. Hardware faults report diagnostic PC but no stale live FP/SP;
-the original Kernel skips the live frame walk in that case. Software
-traps retain the live activation behavior.
+module's code range and, for the CP adapter, registered RX module ranges.
+The directly linked CP modules must also be registered: unlike dynamic
+OCFs, they do not pass through ProtectMemExec. This registration is on
+the BlackBox CP thread. Foreign-library PCs and unprotected faults are
+not recovered. Hardware faults report diagnostic PC but no stale live
+FP/SP; saved frames are read through the snapshot API. Software traps
+retain the live activation behavior.
+
+DarwinPlatform.Start establishes a protected event-loop invocation and
+restarts on a recovered trap, matching the original LinKernel.Start
+contract; normal return exits. Nested Kernel.Try/Services.Try retains
+its nearer recovery boundary. LinInitConfig.InstallDebug always loads
+StdDebug, even if the optional DevDebug loaded successfully: the ported
+DevDebug must not install its old stack walker. Missing a viewer causes
+Kernel.HandleTrap to call FatalError instead of returning. Test the
+relinked full application with Check/DarwinArm64/run-native-loop-trap.
+The --smoke release build also runs that regression.
 
 bbcp_kernel_call_signature_cp is separate from the bootstrap
 bbcp_kernel_call_signature: the native CP ABI flattens open arrays into

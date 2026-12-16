@@ -93,7 +93,7 @@ BEGIN RETURN Hooks.ThisDllObj(mode,fprint,dll,name)
 END ThisDllObj;
 
 PROCEDURE (VAR p: Platform) Start(cmd: Kernel.Command);
-BEGIN ASSERT(cmd#NIL); cmd()
+BEGIN Hooks.Start(cmd)
 END Start;
 
 PROCEDURE (VAR p: Platform) Terminate(exitCode: INTEGER);

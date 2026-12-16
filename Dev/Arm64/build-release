@@ -98,12 +98,13 @@ echo "External library references (not bundled; documented prerequisites):"
 for f in "$macos/BlackBox" "$macos/libbbcp-kernel.dylib" "$macos/bbcp-command.macho"; do
     otool -L "$f" | tail -n +2 | awk '{print $1}' | grep -v -e '^/usr/lib/' -e '^/System/' -e '^@rpath/' || true
 done | sort -u
-for t in "$seed"/Std/Code/Config.ocf "$seed"/Dev/Code/GuiCompile.ocf "$seed"/Lin/Code/Init.ocf; do
+for t in "$seed"/Std/Code/Config.ocf "$seed"/Std/Code/Debug.ocf "$seed"/Dev/Code/Debug.ocf "$seed"/Dev/Code/GuiCompile.ocf "$seed"/Lin/Code/Init.ocf; do
     [ -s "$t" ] || { echo "Missing $t" >&2; exit 1; }
 done
 if find "$seed" -name 'Native*' | grep -q .; then echo "Test modules leaked into bundle" >&2; exit 1; fi
 
 if [ "$smoke" = yes ]; then
+    "$repo/Check/DarwinArm64/run-native-loop-trap" "$app"
     echo "== Launch smoke (clean HOME, no BBCP_* overrides, 15 s)"
     home=$(mktemp -d)
     log=$work/smoke.log
