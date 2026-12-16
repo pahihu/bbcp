@@ -10,6 +10,16 @@ MODULE NativeStringJoin;
 	PROCEDURE Borrow(IN a: Str): INTEGER; BEGIN RETURN LEN(a$) END Borrow;
 	PROCEDURE Forward(name: ARRAY OF CHAR): INTEGER; BEGIN RETURN Value(name$) END Forward;
 
+	PROCEDURE Big (n: INTEGER): INTEGER;
+		(* A 40000 byte local exceeds the old 30000 byte frame limit. *)
+		VAR a: ARRAY 10000 OF INTEGER; i, sum: INTEGER;
+	BEGIN
+		FOR i := 0 TO LEN(a) - 1 DO a[i] := i END;
+		sum := 0; FOR i := 0 TO LEN(a) - 1 DO INC(sum, a[i] MOD 7) END;
+		IF n > 0 THEN sum := sum + Big(n - 1) END;
+		RETURN sum
+	END Big;
+
 	PROCEDURE Run*;
 		VAR s, u: ARRAY 32 OF CHAR; w: ARRAY 16 OF CHAR; n: ARRAY 12 OF SHORTCHAR; x, y: REAL;
 	BEGIN
@@ -26,6 +36,7 @@ MODULE NativeStringJoin;
 		ASSERT(Value(s$) = 5, 108); ASSERT(s = "hello", 109);
 		ASSERT(Borrow(s$) = 5, 110); ASSERT(Forward(s$) = 5, 111);
 		ASSERT(Value("p" + s$) = 6, 112);
+		ASSERT(Big(0) = 29994, 117); ASSERT(Big(50) = 51 * 29994, 118);
 		x := 2.5; y := 7.0;
 		ASSERT(MIN(x, y) = 2.5, 113); ASSERT(MAX(x, y) = 7.0, 114);
 		ASSERT(MIN(x * 4 + 0.5, 3.0) = 3.0, 115); ASSERT(MAX(-x, -y) = -2.5, 116)

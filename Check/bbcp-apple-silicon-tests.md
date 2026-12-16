@@ -626,16 +626,19 @@ Windows-only `Mdi` menu was shipped. Fixed by:
   compiles them in dependency order. `build-release` runs it after
   `build-application`; `run-native-lin-gtk --init` runs it for `StdStdCFrames`
   (and `Controls`) before `LinInit`, which again imports `StdStdCFrames` as in
-  the original. Known gaps are listed in `PENDING`: DevAnalyzer, DevBrowser
-  (need the original `DevCPM.Init(reader, log)`), DevHeapSpy, DevPacker,
-  FigModels and the Fig subsystem (30000 byte frame limit).
+  the original. The only remaining gap listed in `PENDING` is DevHeapSpy (it
+  keeps heap pointers in 4-byte `SYSTEM.VAL` conversions, valid only below
+  4 GB). DevBrowser and DevAnalyzer use the prepared frontend (`InitText`,
+  `Diagnostic`) through two small adaptations.
 - Backend: string concatenation `a + b + ...` in assignments, `x$` views passed
   to fixed-array value/IN and open-array formals, floating-point MIN/MAX, and
-  larger code buffers (modules like StdStdCFrames have 8000 lines).
+  larger code buffers (modules like StdStdCFrames have 8000 lines), and frames
+  up to 256 KB (was 32 KB; FigModels has a 40000 byte local) whose pages are
+  touched in order so the stack guard is still hit.
   `NativeStringJoin` (in `run-native-language`) checks results and 202 traps.
 - Packaging copies only the Linux distribution subsystems that have ported
-  code (Dev, Docu, Form, Lin, Obx, Std, System, Text, Xhtml) and the top-level
-  `Docu/` documents. `Mdi`, `Win`, `Ole`, `Ctl`, `Com`, BSD, `Fig`, `Sql`,
+  code (Dev, Docu, Fig, Form, Lin, Obx, Std, System, Text, Xhtml) and the top-level
+  `Docu/` documents. `Mdi`, `Win`, `Ole`, `Ctl`, `Com`, BSD, `Sql`,
   `Paket`, `Comm`, `Cons` are left out.
 - `Controls` computes `-c.min` for a default INTEGER up-down field; the export
   keeps the original (wrapped) result instead of trapping. `DevDebug` no longer
@@ -652,4 +655,6 @@ Check/DarwinArm64/run-native-language --require-trap-stack /path/BlackBox.app
 `check-menu-commands.py` also runs inside `build-release`: every module named by
 an installed `Rsrc/Menus.odc` must have an OCF. Pending physical checks: click
 through every menu item; Edit > Preferences controls, Text > Find/Replace
-dialog interaction, Obx examples, Dev > Loaded Modules view.
+dialog interaction, Obx examples, Dev > Loaded Modules view, the Client Interface browser output,
+the DevAnalyzer marker results and the Fig menu (only compiled and opened by
+`run-native-menu-commands`, not exercised).

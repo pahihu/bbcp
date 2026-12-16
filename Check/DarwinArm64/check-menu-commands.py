@@ -18,9 +18,6 @@ repo = Path(__file__).resolve().parents[2]
 read = run_path(str(repo / "Dev/Arm64/export-foundation.py"))["read"]
 
 PENDING = {
-    "DevAnalyzer": "needs the original DevCPM.Init(reader, log) frontend interface",
-    "DevBrowser": "needs the original DevCPM.Init(reader, log) frontend interface",
-    "FigCmds": "FigModels exceeds the 30000 byte local frame limit",
     "DevDebugCmds": "not part of the original distribution",
     "OleClient": "Windows OLE only",
 }

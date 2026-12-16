@@ -217,8 +217,7 @@ read/write, then mprotect read/execute) needs neither.
 `build-release` also compiles the remaining original framework modules
 (`Dev/Arm64/port-original-modules.py`) and checks that every installed menu
 entry has code (`Check/DarwinArm64/check-menu-commands.py`). Not yet available
-on Apple Silicon: Dev > Client Interface / Analyze (DevBrowser, DevAnalyzer),
-the Fig subsystem, and the Sql, Paket, Comm and Cons subsystems.
+on Apple Silicon: DevHeapSpy and the Sql, Paket, Comm and Cons subsystems.
 
 ##### GTK dependencies and bundling
 

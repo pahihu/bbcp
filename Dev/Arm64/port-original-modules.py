@@ -32,19 +32,13 @@ SUBSYSTEMS = ["Dev", "Std", "System", "Text", "Form", "Fig", "Obx", "Xhtml"]
 # Platform-specific or toolchain modules that have no meaning for the ARM64
 # application (x86/AMD64 code generators, PE/ELF linkers, 32-bit variants).
 EXCLUDE_PATTERNS = [r"DevCP.*", r"DevCompiler64", r"DevLnk.*", r"DevLinker.*",
-                    r"DevBootLinker", r"DevDecoder386", r"SMath",
+                    r"DevBootLinker", r"SMath",
                     r"Kernel64", r"Files64", r"Stores64"]
 
 # Compile or runtime gaps that are known and documented; they are reported
 # but are not errors. See Check/bbcp-apple-silicon-tests.md.
 PENDING = {
-    "DevAnalyzer": "needs the original DevCPM.Init(reader, log) frontend interface",
-    "DevBrowser": "needs the original DevCPM.Init(reader, log) frontend interface",
-    "DevHeapSpy": "walks heap tags with 4-byte SYSTEM.VAL conversions of pointers",
-    "DevPacker": "local variable larger than the 30000 byte frame limit",
-    "FigModels": "local ARRAY 5000 OF Store exceeds the 30000 byte frame limit",
-    "FigViews": "imports FigModels", "FigBasic": "imports FigModels",
-    "FigCmds": "imports FigModels", "FigPoints": "imports FigModels",
+    "DevHeapSpy": "keeps heap pointers in 4-byte SYSTEM.VAL conversions (assumes addresses below 4 GB)",
 }
 
 # module -> list of (old, new); each old string must occur exactly once.
@@ -53,6 +47,42 @@ ADAPT = {
     "Controls": [
         ("\t\t\tm := -c.min;\n",
          "\t\t\tIF c.min = MIN(INTEGER) THEN m := MIN(INTEGER) ELSE m := -c.min END;\n"),
+    ],
+    "DevAnalyzer": [
+        # The prepared frontend reads a character array (InitText) and reports
+        # diagnostics through DevCPM.Diagnostic, as the native DevCompiler does.
+        ("\t\tsourceR: TextModels.Reader;", "\t\tsourceR: TextModels.Reader; sourceFirst: INTEGER;"),
+        ("\t\tCPM.Init(source, log);\n", "\t\tReadSource(source);\n"),
+        ("CPM.InsertMarks(source.Base());", "InsertDiagnostics(source.Base());"),
+        ("\tPROCEDURE ProcessModule (",
+         "\tPROCEDURE ReadSource (r: TextModels.Reader);\n"
+         "\t\tVAR a: POINTER TO ARRAY OF CHAR; n, i: INTEGER;\n"
+         "\tBEGIN\n"
+         "\t\tsourceFirst := r.Pos(); n := r.Base().Length() - sourceFirst;\n"
+         "\t\tNEW(a, n + 1);\n"
+         "\t\tFOR i := 0 TO n - 1 DO\n"
+         "\t\t\tr.Read;\n"
+         "\t\t\tIF r.view # NIL THEN a[i] := \" \" ELSE a[i] := r.char END\n"
+         "\t\tEND;\n"
+         "\t\ta[n] := 0X; CPM.InitText(a^, n)\n"
+         "\tEND ReadSource;\n\n"
+         "\tPROCEDURE InsertDiagnostics (t: TextModels.Model);\n"
+         "\t\tVAR i, j, number, offset: INTEGER; offsets: ARRAY 64 OF INTEGER;\n"
+         "\tBEGIN\n"
+         "\t\ti := 0;\n"
+         "\t\tWHILE (i < LEN(offsets)) & CPM.Diagnostic(i, number, offset) DO\n"
+         "\t\t\toffset := sourceFirst + offset; offsets[i] := offset;\n"
+         "\t\t\tFOR j := 0 TO i - 1 DO IF offsets[j] <= offsets[i] THEN INC(offset) END END;\n"
+         "\t\t\tDevMarkers.Insert(t, offset, DevMarkers.dir.New(number)); INC(i)\n"
+         "\t\tEND\n"
+         "\tEND InsertDiagnostics;\n\n"
+         "\tPROCEDURE ProcessModule ("),
+    ],
+    "DevBrowser": [
+        # The prepared headless frontend has no TextModels reader interface;
+        # the browser only needs an initialized, empty frontend to import
+        # symbol files.
+        ("DevCPM.Init(null.NewReader(NIL), null);", 'DevCPM.InitText("", 0);'),
     ],
     "DevDebug": [
         # The ARM64 trap viewer is StdDebug (Kernel.GetTrapFrame). DevDebug's

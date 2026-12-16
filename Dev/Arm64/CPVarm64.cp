@@ -1763,7 +1763,7 @@ MODULE DevCPVarm64;
 		IF o.mode IN {var,varPar} THEN
 			IF OpenView(o.typ) THEN size := (8+4*(o.typ.n+1)+7) DIV 8*8
 			ELSIF RecordParameter(o) THEN size := 16 ELSE size := Layout(o.typ) END;
-			IF ~(Storage(o.typ) OR OpenView(o.typ)) OR (size < 0) OR (size > 30000-locals) THEN Error("unsupported or oversized local type")
+			IF ~(Storage(o.typ) OR OpenView(o.typ)) OR (size < 0) OR (size > 250000-locals) THEN Error("unsupported or oversized local type")
 			ELSE o.adr := locals;
 				IF OpenView(o.typ) OR RecordParameter(o) THEN INC(locals,size)
 				ELSIF o.mode = varPar THEN INC(locals,8)
@@ -1910,7 +1910,7 @@ MODULE DevCPVarm64;
 		info := procs;
 		WHILE (info # NIL) & ~failed DO
 			locals := 8; Scope(info.node.obj.scope.right); info.localBytes := locals;
-			IF locals > 30000 THEN Error("local storage exceeds standalone frame") END;
+			IF locals > 250000 THEN Error("local storage exceeds standalone frame") END;
 			info := info.next
 		END;
 		IF failed THEN RETURN END;

@@ -12,7 +12,7 @@ app=$(CDPATH= cd -- "$1" && pwd)
 macho=$app/Contents/MacOS/bbcp-command.macho
 work=$(mktemp -d); trap 'rm -rf "$work"; pkill -f "$macho NativeMenuCommands" 2>/dev/null || true' EXIT
 cp -R "$app/Contents/Resources/BlackBox" "$work/ws"
-cp "$tests/NativeMenuCommands.cp" "$work/ws/"
+cp "$tests/NativeMenuCommands.cp" "$tests/NativeMenuCommandsSteps.cp" "$work/ws/"
 mkdir "$work/home"
 if [ -d "$app/Contents/Frameworks" ]; then
     f=$app/Contents/Frameworks; g=$app/Contents/Resources/gtk
@@ -31,7 +31,7 @@ else
         BBCP_PANGOCAIRO_LIBRARY="$l/libpangocairo-1.0.0.dylib" BBCP_CAIRO_LIBRARY="$l/libcairo.2.dylib" \
         BBCP_GDK_PIXBUF_LIBRARY="$l/libgdk_pixbuf-2.0.0.dylib"
 fi
-( cd "$work/ws"; "$@" "$macho" compile NativeMenuCommands.cp >/dev/null 2>&1 ) \
+( cd "$work/ws"; "$@" "$macho" compile NativeMenuCommandsSteps.cp NativeMenuCommands.cp >/dev/null 2>&1 ) \
     || { echo "harness compile failed" >&2; exit 1; }
 ( cd "$work/ws"; "$@" "$macho" NativeMenuCommands > "$work/out.txt" 2>&1 ) &
 pid=$!
@@ -40,4 +40,4 @@ kill -0 "$pid" 2>/dev/null && { kill "$pid" 2>/dev/null || true; echo "Harness d
 if grep -q "TRAP REPORT" "$work/out.txt"; then cat "$work/out.txt" >&2; echo "Trap during menu command" >&2; exit 1; fi
 if grep -q "^FAILED \|^NOWINDOW " "$work/out.txt"; then cat "$work/out.txt" >&2; echo "Menu command failed" >&2; exit 1; fi
 grep -q "^== final" "$work/out.txt" || { cat "$work/out.txt" >&2; echo "Harness did not finish" >&2; exit 1; }
-echo "Native menu commands: About, Preferences, Find, Loaded Modules, Help, Language Report, Examples OK"
+echo "Native menu commands: About, Preferences, Find, Loaded Modules, Help, Language Report, Examples, Client Interface, Analyze OK"

@@ -7,6 +7,7 @@ MODULE DevCPCarm64;
 	IMPORT L := DevCPLarm64;
 
 	CONST
+		maxFrame = 262144;
 		branch26 = 0; link26 = 1; cond19 = 2; zero19 = 3; nonzero19 = 4;
 		relCall26* = 1; relJump26* = 2; relPage21* = 3; relLow12* = 4;
 		argGpr* = 0; argFpr* = 1; argStack* = 2;
@@ -431,9 +432,17 @@ MODULE DevCPCarm64;
 	BEGIN
 		ASSERT((bytes >= 0) & (bytes MOD 16 = 0), 20);
 		WHILE bytes >= 4096 DO
-			pages := MIN(4095, bytes DIV 4096);
-			Emit(c, L.AddSubImm(L.w64, allocate, FALSE, L.sp, L.sp, pages, 12));
-			DEC(bytes, pages * 4096)
+			IF allocate THEN
+				(* Touch every page in order so that the stack guard is hit
+				   instead of being skipped by a large frame. *)
+				Emit(c, L.AddSubImm(L.w64, TRUE, FALSE, L.sp, L.sp, 1, 12));
+				Emit(c, L.LoadStore(FALSE, FALSE, 8, L.zr, L.sp, 0));
+				DEC(bytes, 4096)
+			ELSE
+				pages := MIN(4095, bytes DIV 4096);
+				Emit(c, L.AddSubImm(L.w64, FALSE, FALSE, L.sp, L.sp, pages, 12));
+				DEC(bytes, pages * 4096)
+			END
 		END;
 		IF bytes # 0 THEN Emit(c, L.AddSubImm(L.w64, allocate, FALSE, L.sp, L.sp, bytes, 0)) END
 	END AdjustSP;
@@ -443,10 +452,10 @@ MODULE DevCPCarm64;
 	BEGIN
 		offset := f.localBytes;
 		FOR i := L.x19 TO L.x28 DO
-			IF i IN f.gprs THEN Emit(c, L.LoadStore(load, FALSE, 8, i, L.sp, offset)); INC(offset, 8) END
+			IF i IN f.gprs THEN Memory(c, load, FALSE, 8, i, L.sp, offset, L.x16); INC(offset, 8) END
 		END;
 		FOR i := 8 TO 15 DO
-			IF i IN f.fprs THEN Emit(c, L.LoadStore(load, TRUE, 8, i, L.sp, offset)); INC(offset, 8) END
+			IF i IN f.fprs THEN Memory(c, load, TRUE, 8, i, L.sp, offset, L.x16); INC(offset, 8) END
 		END
 	END SaveRegs;
 
@@ -454,13 +463,13 @@ MODULE DevCPCarm64;
 		VAR i, n: INTEGER;
 	BEGIN
 		ASSERT((gprs - savedGprs = {}) & (fprs - savedFprs = {}), 20);
-		ASSERT((localBytes >= 0) & (localBytes <= 32768), 20);
+		ASSERT((localBytes >= 0) & (localBytes <= maxFrame), 20);
 		f.localBytes := Round(localBytes, 8); n := f.localBytes;
 		FOR i := 0 TO 31 DO
 			IF i IN gprs THEN INC(n, 8) END;
 			IF i IN fprs THEN INC(n, 8) END
 		END;
-		f.size := Round(n, 16); ASSERT(f.size <= 32768, 20);
+		f.size := Round(n, 16); ASSERT(f.size <= maxFrame, 20);
 		f.gprs := gprs; f.fprs := fprs; f.valid := TRUE;
 		Emit(c, L.Pair(FALSE, FALSE, 8, L.fp, L.lr, L.sp, -16, L.preIndex));
 		Emit(c, L.AddSubImm(L.w64, FALSE, FALSE, L.fp, L.sp, 0, 0));
@@ -495,8 +504,8 @@ MODULE DevCPCarm64;
 	   to FP (stable even while reserving outgoing argument space). *)
 		VAR i, locals: INTEGER;
 	BEGIN
-		ASSERT((localBytes >= 0) & (localBytes <= 32768) &
-			(maxValues > 0) & (maxValues <= (32768 - Round(localBytes, 8)) DIV 8), 20);
+		ASSERT((localBytes >= 0) & (localBytes <= maxFrame) &
+			(maxValues > 0) & (maxValues <= (maxFrame - Round(localBytes, 8)) DIV 8), 20);
 		NEW(a); NEW(a.values, maxValues); a.code := c;
 		locals := Round(localBytes, 8);
 		BeginFrame(c, locals + maxValues * 8, {}, {}, a.frame);

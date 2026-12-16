@@ -46,6 +46,12 @@ BEGIN
   ELSIF step = 7 THEN Cmd("StdCmds.OpenBrowser('Docu/CP-Lang', 'Language Report')", TRUE)
   ELSIF step = 8 THEN Cmd("StdCmds.OpenBrowser('Obx/Docu/Sys-Map', 'Examples')", TRUE)
   ELSIF step = 9 THEN Cmd("ObxHello0.Do", FALSE)
+  ELSIF step = 10 THEN Cmd("StdCmds.New", TRUE)
+  ELSIF step = 11 THEN Cmd("NativeMenuCommandsSteps.SetText('Files')", FALSE)
+  ELSIF step = 12 THEN Cmd("DevBrowser.ShowInterface('')", TRUE)
+  ELSIF step = 13 THEN Cmd("StdCmds.New", TRUE)
+  ELSIF step = 14 THEN Cmd("NativeMenuCommandsSteps.SetText('MODULE AnalyzeMe; VAR x: INTEGER; PROCEDURE P*; BEGIN x := 1 END P; END AnalyzeMe.')", FALSE)
+  ELSIF step = 15 THEN Cmd("DevAnalyzer.Analyze", FALSE)
   ELSE Console.WriteStr("== final"); Console.WriteLn; Kernel.Quit(0); RETURN
   END;
   Services.DoLater(a, Services.Ticks() + 2 * Services.resolution)
