@@ -586,6 +586,15 @@ Pending: Developer ID + notarization + stapling, quarantined download under
 Gatekeeper, a Mac without Homebrew, input-method (im-quartz) and printing
 use, and the Finder edit/compile/trap checklist on the bundled app.
 
+The bundled build runs `run-native-textconv` before packaging. The check
+exports to an existing writable .cp file with `Files.ask`, checks the new
+bytes, then restores the original with `Files.dontAsk` for a byte-for-byte
+comparison. Expect `Writable document replacement with Files.ask and
+Files.dontAsk OK`, followed by the reflective import, compilation, export
+and GC success message. Apple Silicon verification of this updated check
+is pending. `Check/DarwinArm64/run-platform` also verifies that `Files.ask`
+preserves a read-only destination.
+
 ### SET membership with out-of-range elements
 
 `x IN s` is FALSE (not a trap) when x is outside 0..31; INCL/EXCL still trap.
