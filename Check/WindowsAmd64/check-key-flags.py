@@ -30,3 +30,12 @@ assert assignment(native) == original, "WmKeydown must not narrow INTEGER flags 
 assert re.search(r"contextCode\s*=\s*29;", native)
 assert re.search(r"IF contextCode IN keystrokeFlags THEN.*?INCL\(b, Controllers.pick\)", native)
 print("WinBackends key flags: original and x64 paths preserve Alt context bit 29")
+
+# Custom menu shortcuts must stop at the application, not be processed again
+# by USER32. Alt+Space remains an ordinary native system-menu request.
+assert re.search(r"IF it # NIL THEN\s*h\.handled := TRUE; done := TRUE; StdMenuTool\.dir\.Execute\(it\)", native)
+assert re.search(r"RETURN key\.handled\s*END WmKeydown", native)
+assert re.search(r"done := WmKeydown\(wnd, SHORT\(wParam\), SHORT\(lParam\)\)", native)
+assert re.search(r"\| WinApi\.WM_SYSKEYUP:\s*done := wParam = WinApi\.VK_MENU", native)
+assert re.search(r'\| WinApi\.WM_SYSCHAR:\s*done := \(29 IN BITS\(SHORT\(lParam\)\)\) & \(wParam # ORD\(" "\)\)', native)
+print("WinBackends: custom menu key and translated system character are consumed")
