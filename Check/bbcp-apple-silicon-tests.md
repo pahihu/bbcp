@@ -871,3 +871,18 @@ compilation after a normal compilation, and exercises both a lone
 alternate filename and a canonical/alternate pair. With both sources
 present, the automatic list builds alternates before the canonical
 provider and importers; explicit compile lists can choose either file.
+
+### WAF compiler limits
+
+Rebuild the ARM64 compiler and application with the updated Dev/Arm64
+sources. In an initialized, disposable BlackBox workspace, copy
+`Check/DarwinArm64/NativeWafCompilerLimits.cp` to the workspace root.
+Run (using the rebuilt native command executable):
+
+    /path/to/bbcp-command.macho compile-compat NativeWafCompilerLimits.cp
+    /path/to/bbcp-command.macho NativeWafCompilerLimits Run
+
+Expected: `WAF compiler limits: large frame, GC and covariant IN array OK`.
+The witness exercises three 65536-element local arrays (over 256 KiB),
+nested access, zero initialization, two typed pointer arrays passed to
+IN ARRAY OF ANYPTR, and live local pointers across Kernel.Collect.

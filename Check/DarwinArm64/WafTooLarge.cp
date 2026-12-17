@@ -1,0 +1,5 @@
+MODULE WafTooLarge;
+PROCEDURE Run*;
+VAR a: ARRAY 1000001 OF BYTE;
+BEGIN a[0] := 1 END Run;
+END WafTooLarge.

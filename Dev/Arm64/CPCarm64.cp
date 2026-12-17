@@ -7,7 +7,7 @@ MODULE DevCPCarm64;
 	IMPORT L := DevCPLarm64;
 
 	CONST
-		maxFrame = 262144;
+		maxFrame = 1048576;
 		branch26 = 0; link26 = 1; cond19 = 2; zero19 = 3; nonzero19 = 4;
 		relCall26* = 1; relJump26* = 2; relPage21* = 3; relLow12* = 4;
 		argGpr* = 0; argFpr* = 1; argStack* = 2;

@@ -26,7 +26,7 @@ MODULE DevCPVarm64;
         (* Existing LP64 symbol-file/frontend dialect, not the OCF processor.
            The writer always emits processor 13. *)
         lp64Symbols = 12;
-		maxArgs = 32; maxValues = 64; maxRoots = 65536; maxObjectGlobals = 1000000H;
+		maxArgs = 32; maxValues = 64; maxLocals = 1000000; maxRoots = 65536; maxObjectGlobals = 1000000H;
 		union = 7; interface = 10;
 
 	TYPE
@@ -923,7 +923,10 @@ MODULE DevCPVarm64;
                     IF (at # rt) & ~((at # NIL) & Integral(at) & Integral(rt) & (at.form = rt.form) & (Bytes(at) = Bytes(rt))) &
                         ~((at # NIL) & (at.form = T.Pointer) & (rt.form = T.Pointer) &
                            (at.sysflag = rt.sysflag) & (at.untagged = rt.untagged) &
-                           Scalar(at) & Scalar(rt) & T.EqualType(at,rt)) THEN
+                           Scalar(at) & Scalar(rt) & T.EqualType(at,rt)) &
+                        ~((at # NIL) & (formal.mode = varPar) & (formal.vis = inPar) &
+                           (rt = T.anyptrtyp) & (at.form = T.Pointer) &
+                           Scalar(at) & Scalar(rt) & T.Extends(at,rt)) THEN
                         StdLog.String("open array formal "); StdLog.String(LONG(formal.name^));
                         StdLog.String(" actual form "); StdLog.Int(arg.typ.form);
                         StdLog.String(" class "); StdLog.Int(arg.class); StdLog.String(" subcl "); StdLog.Int(arg.subcl);
@@ -1799,7 +1802,7 @@ MODULE DevCPVarm64;
 		IF o.mode IN {var,varPar} THEN
 			IF OpenView(o.typ) THEN size := (8+4*(o.typ.n+1)+7) DIV 8*8
 			ELSIF RecordParameter(o) THEN size := 16 ELSE size := Layout(o.typ) END;
-			IF ~(Storage(o.typ) OR OpenView(o.typ)) OR (size < 0) OR (size > 250000-locals) THEN Error("unsupported or oversized local type")
+			IF ~(Storage(o.typ) OR OpenView(o.typ)) OR (size < 0) OR (size > maxLocals-locals) THEN Error("unsupported or oversized local type")
 			ELSE o.adr := locals;
 				IF OpenView(o.typ) OR RecordParameter(o) THEN INC(locals,size)
 				ELSIF o.mode = varPar THEN INC(locals,8)
@@ -1946,7 +1949,7 @@ MODULE DevCPVarm64;
 		info := procs;
 		WHILE (info # NIL) & ~failed DO
 			locals := 8; Scope(info.node.obj.scope.right); info.localBytes := locals;
-			IF locals > 250000 THEN Error("local storage exceeds standalone frame") END;
+			IF locals > maxLocals THEN Error("local storage exceeds standalone frame") END;
 			info := info.next
 		END;
 		IF failed THEN RETURN END;
@@ -1982,9 +1985,22 @@ MODULE DevCPVarm64;
 		WHILE (info # NIL) & ~failed DO
 			p := info.node.obj; level := p.mnolev+1; locals := info.localBytes;
 			info.codeOffset := C.Position(code); C.Bind(code,p.adr); C.BeginAllocator(code,locals,maxValues,alloc);
-			i := 0;
-			WHILE i < locals DO
-				C.Memory(code,FALSE,FALSE,8,L.zr,L.fp,C.LocalOffset(alloc,i),16); INC(i,8)
+			IF locals <= 256 THEN
+				i := 0;
+				WHILE i < locals DO
+					C.Memory(code,FALSE,FALSE,8,L.zr,L.fp,C.LocalOffset(alloc,i),16); INC(i,8)
+				END
+			ELSE
+				(* Clear local homes before copying arguments. x16 and x17
+				   are scratch registers, not incoming argument registers. *)
+				C.LoadConstant(code,64,16,C.LocalOffset(alloc,0));
+				C.Emit(code,L.AddExtended(FALSE,FALSE,16,L.fp,16));
+				C.LoadConstant(code,64,17,locals DIV 8);
+				i := C.NewLabel(code); C.Bind(code,i);
+				C.Emit(code,L.LoadStore(FALSE,FALSE,8,L.zr,16,0));
+				C.Emit(code,L.AddSubImm(L.w64,FALSE,FALSE,16,16,8,0));
+				C.Emit(code,L.AddSubImm(L.w64,TRUE,FALSE,17,17,1,0));
+				C.JumpZero(code,L.w64,17,i,TRUE)
 			END;
 			IF p.mnolev > 0 THEN C.Memory(code,FALSE,FALSE,8,8,L.fp,C.LocalOffset(alloc,0),16) END;
 			C.InitArgs(a,TRUE); f := p.link;
